@@ -61,6 +61,7 @@ export interface Sale {
   customerName?: string;
   customerPhone?: string;
   status: 'completed' | 'refunded';
+  isOfflineQueued?: boolean;
 }
 
 export interface StoreSubscription {

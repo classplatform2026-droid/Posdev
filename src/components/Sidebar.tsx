@@ -7,6 +7,7 @@ import {
   Settings,
   PanelLeftClose,
   PanelLeftOpen,
+  BookOpen,
 } from 'lucide-react';
 import { usePos, ScreenType } from '../context/PosContext';
 import { ShopMasterLogo } from './ShopMasterLogo';
@@ -17,10 +18,13 @@ export const Sidebar: React.FC = () => {
     setActiveScreen,
     storeInfo,
     cartItemCount,
+    customers,
     isPageEnabled,
     isSidebarCollapsed,
     toggleSidebar,
   } = usePos();
+
+  const dueCount = customers.filter((c) => (c.totalDue || 0) > 0).length;
 
   const navItems: {
     id: ScreenType;
@@ -30,6 +34,7 @@ export const Sidebar: React.FC = () => {
   }[] = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'pos', label: 'POS', icon: ShoppingBag, badge: cartItemCount },
+    { id: 'due', label: 'বাকি খাতা', icon: BookOpen, badge: dueCount > 0 ? dueCount : undefined },
     { id: 'products', label: 'Products', icon: Package },
     { id: 'sales', label: 'Sales', icon: Receipt },
     { id: 'settings', label: 'Settings', icon: Settings },

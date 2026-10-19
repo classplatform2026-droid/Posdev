@@ -8,6 +8,7 @@ import {
   PaymentsRepo,
   PlansRepo,
   SupportRepo,
+  CustomersRepo,
   getDbStatus,
   enforcePlanLimits,
 } from '../db';
@@ -646,6 +647,85 @@ posRouter.post(
   }
 );
 
+// POST /api/sales/sync-offline - Bulk sync offline queued sales
+posRouter.post(
+  '/sales/sync-offline',
+  authenticateToken as any,
+  requirePermission('pos.checkout') as any,
+  requireActiveSubscription as any,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const storeId = req.user!.storeId;
+      const { sales } = req.body;
+
+      if (!Array.isArray(sales) || sales.length === 0) {
+        return res.json({ success: true, syncedIds: [], count: 0 });
+      }
+
+      const syncedIds: string[] = [];
+
+      for (const item of sales) {
+        try {
+          const invoiceNo = item.invoiceNo || (await SalesRepo.generateNextInvoiceNo(storeId));
+
+          await SalesRepo.create({
+            storeId,
+            invoiceNo,
+            createdAt: item.createdAt || new Date().toISOString(),
+            items: item.items || [],
+            subtotal: Number(item.subtotal) || 0,
+            discountType: item.discountType || 'flat',
+            discountValue: Number(item.discountValue) || 0,
+            discountAmount: Number(item.discountAmount) || 0,
+            taxAmount: Number(item.taxAmount) || 0,
+            total: Number(item.total) || 0,
+            paymentMethod: item.paymentMethod || 'Cash',
+            amountReceived: item.amountReceived !== undefined ? Number(item.amountReceived) : undefined,
+            changeGiven: item.changeGiven !== undefined ? Number(item.changeGiven) : undefined,
+            cashierId: item.cashierId || req.user!._id,
+            cashierName: item.cashierName || req.user!.name,
+            customerName: item.customerName,
+            customerPhone: item.customerPhone,
+            status: 'completed',
+          });
+
+          if (item.offlineId) {
+            syncedIds.push(item.offlineId);
+          }
+        } catch (itemErr) {
+          console.error('[OfflineSync] Error processing item:', itemErr);
+        }
+      }
+
+      if (syncedIds.length > 0) {
+        cache.invalidateSales(storeId);
+        cache.invalidateProducts(storeId);
+
+        await AuditRepo.log({
+          storeId,
+          userId: req.user!._id,
+          userName: req.user!.name,
+          action: 'OFFLINE_SALES_SYNCED',
+          details: `Synchronized ${syncedIds.length} offline sale(s) to cloud database for store ${storeId}`,
+        });
+
+        try {
+          emitToStore(storeId, 'SALES_SYNCED', { count: syncedIds.length, storeId });
+        } catch {}
+      }
+
+      return res.json({
+        success: true,
+        syncedIds,
+        count: syncedIds.length,
+      });
+    } catch (err: any) {
+      console.error('[OfflineSync] Error:', err);
+      return res.status(500).json({ error: err.message || 'Failed to sync offline sales.' });
+    }
+  }
+);
+
 posRouter.post(
   '/sales/:id/refund',
   authenticateToken as any,
@@ -772,4 +852,109 @@ posRouter.post(
     }
   }
 );
+
+// ----------------------------------------------------
+// CUSTOMER & DUE BOOK (বাকি খাতা) ROUTES
+// ----------------------------------------------------
+
+// GET /api/customers - List all customers with due
+posRouter.get('/customers', authenticateToken as any, async (req: AuthRequest, res: Response) => {
+  try {
+    const storeId = await resolveStoreId(req);
+    if (!storeId) return res.status(400).json({ error: 'Store not found.' });
+    const customers = await CustomersRepo.getAll(storeId);
+    return res.json({ customers });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || 'Failed to fetch customers.' });
+  }
+});
+
+// GET /api/customers/:id - Single customer with ledger
+posRouter.get('/customers/:id', authenticateToken as any, async (req: AuthRequest, res: Response) => {
+  try {
+    const storeId = await resolveStoreId(req);
+    const customer = await CustomersRepo.findById(storeId, req.params.id);
+    if (!customer) return res.status(404).json({ error: 'Customer not found.' });
+    return res.json({ customer });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || 'Failed to fetch customer.' });
+  }
+});
+
+// POST /api/customers - Create or update customer
+posRouter.post('/customers', authenticateToken as any, async (req: AuthRequest, res: Response) => {
+  try {
+    const storeId = await resolveStoreId(req);
+    if (!storeId) return res.status(400).json({ error: 'Store not found.' });
+    const { name, phone, address, initialDue } = req.body;
+    if (!name?.trim()) return res.status(400).json({ error: 'Customer name is required.' });
+    if (!phone?.trim()) return res.status(400).json({ error: 'Customer phone number is required.' });
+
+    const customer = await CustomersRepo.createOrUpdate(storeId, {
+      name: name.trim(),
+      phone: phone.trim(),
+      address: address?.trim(),
+      initialDue: Number(initialDue) || 0,
+    });
+    return res.status(201).json({ customer });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || 'Failed to create customer.' });
+  }
+});
+
+// POST /api/customers/:id/payment - Collect payment towards due
+posRouter.post('/customers/:id/payment', authenticateToken as any, async (req: AuthRequest, res: Response) => {
+  try {
+    const storeId = await resolveStoreId(req);
+    const { amount, paymentMethod, note } = req.body;
+    const paymentAmount = Number(amount);
+    if (!paymentAmount || paymentAmount <= 0) {
+      return res.status(400).json({ error: 'Valid payment amount is required.' });
+    }
+    const result = await CustomersRepo.addPaymentTransaction(storeId, req.params.id, {
+      amount: paymentAmount,
+      paymentMethod: paymentMethod || 'Cash',
+      note: note?.trim(),
+      receivedBy: req.user?.name || 'Staff',
+    });
+    return res.json({ success: true, customer: result.customer, transaction: result.transaction });
+  } catch (err: any) {
+    return res.status(400).json({ error: err.message || 'Failed to record payment.' });
+  }
+});
+
+// POST /api/customers/:id/due - Manual due add
+posRouter.post('/customers/:id/due', authenticateToken as any, async (req: AuthRequest, res: Response) => {
+  try {
+    const storeId = await resolveStoreId(req);
+    const customer = await CustomersRepo.findById(storeId, req.params.id);
+    if (!customer) return res.status(404).json({ error: 'Customer not found.' });
+    const { amount, note } = req.body;
+    const dueAmount = Number(amount);
+    if (!dueAmount || dueAmount <= 0) {
+      return res.status(400).json({ error: 'Valid due amount is required.' });
+    }
+    const updated = await CustomersRepo.addDueTransaction(storeId, {
+      customerName: customer.name,
+      customerPhone: customer.phone,
+      amount: dueAmount,
+      note: note?.trim() || 'ম্যানুয়াল বকেয়া যোগ',
+    });
+    return res.json({ success: true, customer: updated });
+  } catch (err: any) {
+    return res.status(400).json({ error: err.message || 'Failed to add due.' });
+  }
+});
+
+// DELETE /api/customers/:id - Delete customer
+posRouter.delete('/customers/:id', authenticateToken as any, async (req: AuthRequest, res: Response) => {
+  try {
+    const storeId = await resolveStoreId(req);
+    await CustomersRepo.delete(storeId, req.params.id);
+    return res.json({ success: true });
+  } catch (err: any) {
+    return res.status(400).json({ error: err.message || 'Failed to delete customer.' });
+  }
+});
+
 

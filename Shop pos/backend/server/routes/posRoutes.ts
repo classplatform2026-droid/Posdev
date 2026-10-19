@@ -646,6 +646,85 @@ posRouter.post(
   }
 );
 
+// POST /api/sales/sync-offline - Bulk sync offline queued sales
+posRouter.post(
+  '/sales/sync-offline',
+  authenticateToken as any,
+  requirePermission('pos.checkout') as any,
+  requireActiveSubscription as any,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const storeId = req.user!.storeId;
+      const { sales } = req.body;
+
+      if (!Array.isArray(sales) || sales.length === 0) {
+        return res.json({ success: true, syncedIds: [], count: 0 });
+      }
+
+      const syncedIds: string[] = [];
+
+      for (const item of sales) {
+        try {
+          const invoiceNo = item.invoiceNo || (await SalesRepo.generateNextInvoiceNo(storeId));
+
+          await SalesRepo.create({
+            storeId,
+            invoiceNo,
+            createdAt: item.createdAt || new Date().toISOString(),
+            items: item.items || [],
+            subtotal: Number(item.subtotal) || 0,
+            discountType: item.discountType || 'flat',
+            discountValue: Number(item.discountValue) || 0,
+            discountAmount: Number(item.discountAmount) || 0,
+            taxAmount: Number(item.taxAmount) || 0,
+            total: Number(item.total) || 0,
+            paymentMethod: item.paymentMethod || 'Cash',
+            amountReceived: item.amountReceived !== undefined ? Number(item.amountReceived) : undefined,
+            changeGiven: item.changeGiven !== undefined ? Number(item.changeGiven) : undefined,
+            cashierId: item.cashierId || req.user!._id,
+            cashierName: item.cashierName || req.user!.name,
+            customerName: item.customerName,
+            customerPhone: item.customerPhone,
+            status: 'completed',
+          });
+
+          if (item.offlineId) {
+            syncedIds.push(item.offlineId);
+          }
+        } catch (itemErr) {
+          console.error('[OfflineSync] Error processing item:', itemErr);
+        }
+      }
+
+      if (syncedIds.length > 0) {
+        cache.invalidateSales(storeId);
+        cache.invalidateProducts(storeId);
+
+        await AuditRepo.log({
+          storeId,
+          userId: req.user!._id,
+          userName: req.user!.name,
+          action: 'OFFLINE_SALES_SYNCED',
+          details: `Synchronized ${syncedIds.length} offline sale(s) to cloud database for store ${storeId}`,
+        });
+
+        try {
+          emitToStore(storeId, 'SALES_SYNCED', { count: syncedIds.length, storeId });
+        } catch {}
+      }
+
+      return res.json({
+        success: true,
+        syncedIds,
+        count: syncedIds.length,
+      });
+    } catch (err: any) {
+      console.error('[OfflineSync] Error:', err);
+      return res.status(500).json({ error: err.message || 'Failed to sync offline sales.' });
+    }
+  }
+);
+
 posRouter.post(
   '/sales/:id/refund',
   authenticateToken as any,

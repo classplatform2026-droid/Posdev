@@ -8,12 +8,26 @@ import {
   AlertCircle,
   X,
   Download,
+  WifiOff,
+  RefreshCw,
+  DollarSign,
+  TrendingUp,
 } from 'lucide-react';
 import { usePos } from '../context/PosContext';
 import { PaymentMethod, Sale } from '../types';
 
 export const SalesScreen: React.FC = () => {
-  const { sales, storeInfo, setSelectedSaleForReceipt, refundSale } = usePos();
+  const {
+    sales,
+    products,
+    storeInfo,
+    setSelectedSaleForReceipt,
+    refundSale,
+    isOnline,
+    pendingOfflineCount,
+    isSyncing,
+    syncOfflineNow,
+  } = usePos();
   const [activeTab, setActiveTab] = useState<'today' | 'previous'>('today');
   const [search, setSearch] = useState('');
   const [paymentFilter, setPaymentFilter] = useState<'All' | PaymentMethod>('All');
@@ -22,6 +36,44 @@ export const SalesScreen: React.FC = () => {
   const [isRefunding, setIsRefunding] = useState(false);
 
   const todayDateString = new Date().toDateString();
+
+  const productCostMap = useMemo(() => {
+    const map = new Map<string, number>();
+    (products || []).forEach((p) => {
+      map.set(p.id, typeof p.costPrice === 'number' && p.costPrice >= 0 ? p.costPrice : 0);
+    });
+    return map;
+  }, [products]);
+
+  // Helper to calculate profit for a sale based on buying price (costPrice)
+  const getSaleProfit = (sale: Sale) => {
+    if (!sale.items || sale.items.length === 0) return 0;
+    let profit = 0;
+    sale.items.forEach((item) => {
+      const cost =
+        typeof item.costPrice === 'number' && item.costPrice >= 0
+          ? item.costPrice
+          : (productCostMap.get(item.productId) ?? 0);
+      profit += (item.unitPrice - cost) * (item.quantity || 1);
+    });
+    if (sale.discountAmount) {
+      profit -= sale.discountAmount;
+    }
+    return Math.round(profit);
+  };
+
+  const getSaleCost = (sale: Sale) => {
+    if (!sale.items || sale.items.length === 0) return 0;
+    let cost = 0;
+    sale.items.forEach((item) => {
+      const itemCost =
+        typeof item.costPrice === 'number' && item.costPrice >= 0
+          ? item.costPrice
+          : (productCostMap.get(item.productId) ?? 0);
+      cost += itemCost * (item.quantity || 1);
+    });
+    return Math.round(cost);
+  };
 
   const filteredSales = useMemo(() => {
     return sales.filter((s) => {
@@ -41,6 +93,23 @@ export const SalesScreen: React.FC = () => {
   const currentSalesTotal = filteredSales
     .filter((s) => s.status === 'completed')
     .reduce((sum, s) => sum + s.total, 0);
+
+  const currentSalesProfit = useMemo(() => {
+    return filteredSales
+      .filter((s) => s.status === 'completed')
+      .reduce((sum, s) => sum + getSaleProfit(s), 0);
+  }, [filteredSales, productCostMap]);
+
+  const currentSalesCost = useMemo(() => {
+    return filteredSales
+      .filter((s) => s.status === 'completed')
+      .reduce((sum, s) => sum + getSaleCost(s), 0);
+  }, [filteredSales, productCostMap]);
+
+  const currentProfitMargin = currentSalesTotal > 0
+    ? Math.round((currentSalesProfit / currentSalesTotal) * 100)
+    : 0;
+
   const completedCount = filteredSales.filter((s) => s.status === 'completed').length;
   const avgOrderValue = completedCount > 0 ? Math.round(currentSalesTotal / completedCount) : 0;
 
@@ -59,6 +128,8 @@ export const SalesScreen: React.FC = () => {
       'Discount',
       'Tax',
       'Total Amount',
+      'Total Buying Cost',
+      'Net Profit',
       'Payment Method',
       'Cashier',
     ];
@@ -91,6 +162,8 @@ export const SalesScreen: React.FC = () => {
         escapeCsv(sale.discountAmount || 0),
         escapeCsv(sale.taxAmount || 0),
         escapeCsv(sale.total),
+        escapeCsv(getSaleCost(sale)),
+        escapeCsv(getSaleProfit(sale)),
         escapeCsv(sale.paymentMethod),
         escapeCsv(sale.cashierName || 'Staff'),
       ].join(',');
@@ -159,13 +232,53 @@ export const SalesScreen: React.FC = () => {
         </div>
       </div>
 
-      {/* Summary KPI Cards - Responsive Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+      {/* Pending Offline Sales Sync Banner */}
+      {pendingOfflineCount > 0 && (
+        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-2xs">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0">
+              <WifiOff className="w-5 h-5" />
+            </div>
+            <div>
+              <h4 className="text-sm font-bold text-amber-950">
+                {pendingOfflineCount}টি অফলাইন বিক্রয় ক্লাউডে সিঙ্কের অপেক্ষায় রয়েছে
+              </h4>
+              <p className="text-xs text-amber-800">
+                এই বিক্রয়গুলো ব্রাউজারে নিরাপদে সংরক্ষিত আছে। ইন্টারনেট সংযোগ পাওয়া গেলে স্বয়ংক্রিয়ভাবে সিঙ্ক হবে, অথবা এখনই সিঙ্ক করুন।
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => syncOfflineNow()}
+            disabled={isSyncing}
+            className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-2 cursor-pointer disabled:opacity-50 shrink-0 self-end sm:self-auto"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+            <span>{isSyncing ? 'সিঙ্ক হচ্ছে...' : 'এখনই সিঙ্ক করুন'}</span>
+          </button>
+        </div>
+      )}
+
+      {/* Summary KPI Cards - 4 Cards including Net Profit */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-2xs">
           <span className="text-[11px] font-bold text-slate-400">Total Volume (মোট বিক্রি)</span>
           <p className="text-lg sm:text-xl font-mono font-black text-slate-900 mt-1 tabular-nums">
             {storeInfo.currency} {currentSalesTotal.toLocaleString()}
           </p>
+        </div>
+        <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-2xs">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold text-slate-400">Net Profit (নিট লাভ)</span>
+            <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
+              {currentProfitMargin}%
+            </span>
+          </div>
+          <p className="text-lg sm:text-xl font-mono font-black text-emerald-600 mt-1 tabular-nums">
+            {currentSalesProfit >= 0 ? '+' : ''}{storeInfo.currency} {currentSalesProfit.toLocaleString()}
+          </p>
+          <span className="text-[10px] text-slate-400">ক্রয় খরচ বাদ দিয়ে</span>
         </div>
         <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-2xs">
           <span className="text-[11px] font-bold text-slate-400">Completed Orders (অর্ডার)</span>
@@ -175,7 +288,7 @@ export const SalesScreen: React.FC = () => {
         </div>
         <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-2xs">
           <span className="text-[11px] font-bold text-slate-400">Avg Ticket Size (গড় বিক্রি)</span>
-          <p className="text-lg sm:text-xl font-mono font-black text-emerald-600 mt-1 tabular-nums">
+          <p className="text-lg sm:text-xl font-mono font-black text-slate-800 mt-1 tabular-nums">
             {storeInfo.currency} {avgOrderValue.toLocaleString()}
           </p>
         </div>
@@ -228,6 +341,7 @@ export const SalesScreen: React.FC = () => {
                 minute: '2-digit',
               });
               const isRefunded = sale.status === 'refunded';
+              const saleProfit = getSaleProfit(sale);
 
               return (
                 <div
@@ -251,6 +365,11 @@ export const SalesScreen: React.FC = () => {
                             Refunded
                           </span>
                         )}
+                        {sale.isOfflineQueued && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
+                            অফলাইন (Pending Sync)
+                          </span>
+                        )}
                       </div>
                       <div className="flex items-center gap-2 text-xs text-slate-500 mt-0.5">
                         <span>{formattedDate}, {formattedTime}</span>
@@ -267,8 +386,21 @@ export const SalesScreen: React.FC = () => {
                       <div className="text-xs sm:text-base font-bold font-mono text-slate-900 tabular-nums">
                         {storeInfo.currency} {sale.total.toLocaleString()}
                       </div>
-                      <div className="text-[10px] sm:text-[11px] text-slate-400 truncate max-w-[80px] sm:max-w-none">
-                        by {sale.cashierName}
+                      <div className="flex items-center justify-end gap-1 mt-0.5">
+                        <span
+                          className={`text-[10px] font-mono font-bold px-1.5 py-0.2 rounded-md ${
+                            saleProfit > 0
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/60'
+                              : saleProfit < 0
+                              ? 'bg-rose-50 text-rose-700 border border-rose-200/60'
+                              : 'bg-slate-100 text-slate-600'
+                          }`}
+                        >
+                          লাভ: {saleProfit > 0 ? '+' : ''}{storeInfo.currency}{saleProfit.toLocaleString()}
+                        </span>
+                        <span className="text-[10px] sm:text-[11px] text-slate-400 truncate max-w-[80px] sm:max-w-none">
+                          by {sale.cashierName}
+                        </span>
                       </div>
                     </div>
                     <button

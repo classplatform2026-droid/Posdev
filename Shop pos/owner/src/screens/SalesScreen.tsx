@@ -8,12 +8,23 @@ import {
   AlertCircle,
   X,
   Download,
+  WifiOff,
+  RefreshCw,
 } from 'lucide-react';
 import { usePos } from '../context/PosContext';
 import { PaymentMethod, Sale } from '../types';
 
 export const SalesScreen: React.FC = () => {
-  const { sales, storeInfo, setSelectedSaleForReceipt, refundSale } = usePos();
+  const {
+    sales,
+    storeInfo,
+    setSelectedSaleForReceipt,
+    refundSale,
+    isOnline,
+    pendingOfflineCount,
+    isSyncing,
+    syncOfflineNow,
+  } = usePos();
   const [activeTab, setActiveTab] = useState<'today' | 'previous'>('today');
   const [search, setSearch] = useState('');
   const [paymentFilter, setPaymentFilter] = useState<'All' | PaymentMethod>('All');
@@ -159,6 +170,34 @@ export const SalesScreen: React.FC = () => {
         </div>
       </div>
 
+      {/* Pending Offline Sales Sync Banner */}
+      {pendingOfflineCount > 0 && (
+        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-2xs">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0">
+              <WifiOff className="w-5 h-5" />
+            </div>
+            <div>
+              <h4 className="text-sm font-bold text-amber-950">
+                {pendingOfflineCount}টি অফলাইন বিক্রয় ক্লাউডে সিঙ্কের অপেক্ষায় রয়েছে
+              </h4>
+              <p className="text-xs text-amber-800">
+                এই বিক্রয়গুলো ব্রাউজারে নিরাপদে সংরক্ষিত আছে। ইন্টারনেট সংযোগ পাওয়া গেলে স্বয়ংক্রিয়ভাবে সিঙ্ক হবে, অথবা এখনই সিঙ্ক করুন।
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => syncOfflineNow()}
+            disabled={isSyncing}
+            className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-2 cursor-pointer disabled:opacity-50 shrink-0 self-end sm:self-auto"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+            <span>{isSyncing ? 'সিঙ্ক হচ্ছে...' : 'এখনই সিঙ্ক করুন'}</span>
+          </button>
+        </div>
+      )}
+
       {/* Summary KPI Cards - Responsive Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
         <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-2xs">
@@ -249,6 +288,11 @@ export const SalesScreen: React.FC = () => {
                         {isRefunded && (
                           <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700">
                             Refunded
+                          </span>
+                        )}
+                        {sale.isOfflineQueued && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
+                            অফলাইন (Pending Sync)
                           </span>
                         )}
                       </div>

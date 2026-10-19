@@ -7,6 +7,7 @@ import {
   Eye,
   EyeOff,
   RefreshCw,
+  WifiOff,
 } from 'lucide-react';
 import { usePos } from '../context/PosContext';
 import { ShopMasterLogo } from '../components/ShopMasterLogo';
@@ -88,6 +89,18 @@ export const LoginScreen: React.FC = () => {
             <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700 flex items-start gap-2 animate-in fade-in">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
               <span className="leading-relaxed font-medium">{error}</span>
+            </div>
+          )}
+
+          {typeof navigator !== 'undefined' && !navigator.onLine && (
+            <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800 flex items-start gap-2 animate-in fade-in">
+              <WifiOff className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+              <div>
+                <p className="font-bold text-amber-900">ইন্টারনেট সংযোগ নেই (Offline)</p>
+                <p className="mt-0.5 text-amber-700 leading-relaxed">
+                  পূর্বে এই ডিভাইসে লগইন করা থাকলে নিজের মোবাইল নম্বর ও পাসওয়ার্ড দিয়ে অফলাইন মোডে প্রবেশ করতে পারবেন।
+                </p>
+              </div>
             </div>
           )}
 

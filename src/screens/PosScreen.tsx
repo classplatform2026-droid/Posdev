@@ -15,9 +15,14 @@ import {
   ShoppingBag,
   AlertCircle,
   User,
+  TrendingUp,
+  Check,
+  Edit2,
+  Sparkles,
 } from 'lucide-react';
 import { usePos } from '../context/PosContext';
 import { ProductThumb } from '../components/ProductThumb';
+import { Product } from '../types';
 
 interface PosScreenProps {
   searchQuery?: string;
@@ -53,6 +58,9 @@ export const PosScreen: React.FC<PosScreenProps> = ({
     setIsMobileCartOpen,
     categories: contextCategories,
     isFeatureEnabled,
+    customers,
+    addProduct,
+    updateProduct,
   } = usePos();
 
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
@@ -65,6 +73,48 @@ export const PosScreen: React.FC<PosScreenProps> = ({
   const [showCustomerInput, setShowCustomerInput] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [isSubmittingSale, setIsSubmittingSale] = useState(false);
+
+  // Quick Add Product Modal in POS
+  const [quickAddModalOpen, setQuickAddModalOpen] = useState(false);
+  const [quickProdName, setQuickProdName] = useState('');
+  const [quickProdCategory, setQuickProdCategory] = useState('Grocery');
+  const [quickProdCostPrice, setQuickProdCostPrice] = useState('70');
+  const [quickProdPrice, setQuickProdPrice] = useState('100');
+  const [quickProdStock, setQuickProdStock] = useState('50');
+  const [quickProdUnit, setQuickProdUnit] = useState('Pcs');
+  const [quickAddDirectlyToCart, setQuickAddDirectlyToCart] = useState(true);
+  const [isSavingQuickProd, setIsSavingQuickProd] = useState(false);
+  const [quickProdError, setQuickProdError] = useState<string | null>(null);
+
+  // Quick Edit Price/Cost for a Cart Item
+  const [editingCartProduct, setEditingCartProduct] = useState<Product | null>(null);
+  const [editCartCostPrice, setEditCartCostPrice] = useState('');
+  const [editCartSellingPrice, setEditCartSellingPrice] = useState('');
+  const [isSavingCartEdit, setIsSavingCartEdit] = useState(false);
+
+  // Live Cart Profit based on Buying Price (costPrice)
+  const cartProfit = useMemo(() => {
+    const grossProfit = cart.reduce((sum, item) => {
+      const cost =
+        typeof item.product.costPrice === 'number' && item.product.costPrice >= 0
+          ? item.product.costPrice
+          : 0;
+      const profitPerUnit = item.product.price - cost;
+      return sum + profitPerUnit * item.quantity;
+    }, 0);
+    return Math.round(grossProfit - (discountAmount || 0));
+  }, [cart, discountAmount]);
+
+  const cartMarginPercent = useMemo(() => {
+    if (cartTotal <= 0) return 0;
+    return Math.round((cartProfit / cartTotal) * 100);
+  }, [cartProfit, cartTotal]);
+
+  const matchedCustomer = useMemo(() => {
+    const p = customerPhone.trim();
+    if (!p || !customers) return null;
+    return customers.find((c) => c.phone === p || (c.phone && c.phone.endsWith(p) && p.length >= 6)) || null;
+  }, [customerPhone, customers]);
 
   const categories = useMemo(() => {
     const set = new Set<string>(['All', ...(contextCategories || [])]);
@@ -102,9 +152,82 @@ export const PosScreen: React.FC<PosScreenProps> = ({
     setDiscountModalOpen(false);
   };
 
+  const handleSaveQuickProduct = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickProdName.trim()) {
+      setQuickProdError('পণ্যের নাম লিখুন।');
+      return;
+    }
+    setIsSavingQuickProd(true);
+    setQuickProdError(null);
+    try {
+      const buyPrice = parseFloat(quickProdCostPrice) || 0;
+      const sellPrice = parseFloat(quickProdPrice) || 0;
+      const stockNum = parseInt(quickProdStock, 10) || 50;
+
+      const payload = {
+        name: quickProdName.trim(),
+        category: quickProdCategory || 'Grocery',
+        sku: `PRD-${Math.floor(1000 + Math.random() * 9000)}`,
+        barcode: `890${Date.now().toString().slice(-5)}`,
+        costPrice: buyPrice,
+        price: sellPrice,
+        stock: stockNum,
+        lowStockThreshold: 5,
+        unit: quickProdUnit.trim() || 'Pcs',
+        iconType: 'rice',
+        color: '#3B82F6',
+        storeType: (storeInfo.storeType as any) || 'grocery',
+      };
+
+      await addProduct(payload);
+
+      if (quickAddDirectlyToCart) {
+        const addedProduct = {
+          ...payload,
+          id: `prod_${Date.now()}`,
+        };
+        addToCart(addedProduct as any);
+      }
+
+      setQuickAddModalOpen(false);
+    } catch (err: any) {
+      setQuickProdError(err.message || 'পণ্য যোগ করা সম্ভব হয়নি।');
+    } finally {
+      setIsSavingQuickProd(false);
+    }
+  };
+
+  const handleSaveCartEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingCartProduct) return;
+    setIsSavingCartEdit(true);
+    try {
+      const cost = parseFloat(editCartCostPrice) || 0;
+      const price = parseFloat(editCartSellingPrice) || 0;
+      await updateProduct(editingCartProduct.id, {
+        costPrice: cost,
+        price: price,
+      });
+      setEditingCartProduct(null);
+    } catch {
+      // ignore
+    } finally {
+      setIsSavingCartEdit(false);
+    }
+  };
+
   const handleCompleteSale = async () => {
     if (cart.length === 0 || isSubmittingSale) return;
     setCheckoutError(null);
+
+    const isDueSale = paymentMethod === 'Due' || (cashReceived && parseFloat(cashReceived) < cartTotal);
+    if (isDueSale && !customerPhone.trim() && !customerName.trim()) {
+      setShowCustomerInput(true);
+      setCheckoutError('বাকি বিক্রয়ের জন্য কাস্টমারের ফোন বা নাম লিখুন');
+      return;
+    }
+
     setIsSubmittingSale(true);
     try {
       await completeSale({
@@ -197,6 +320,28 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                         <span className="text-[10px] text-slate-400 font-sans">({item.product.unit})</span>
                       )}
                     </div>
+                    {/* Live Buying Price & Profit Indicator for Cashier */}
+                    {(() => {
+                      const cost = typeof item.product.costPrice === 'number' && item.product.costPrice >= 0 ? item.product.costPrice : 0;
+                      const unitProfit = item.product.price - cost;
+                      return (
+                        <div
+                          onClick={() => {
+                            setEditingCartProduct(item.product);
+                            setEditCartCostPrice(cost.toString());
+                            setEditCartSellingPrice(item.product.price.toString());
+                          }}
+                          className="flex items-center gap-1.5 text-[10px] text-slate-400 font-mono mt-0.5 cursor-pointer hover:text-blue-600 transition-colors"
+                          title="ক্রয় ও বিক্রয় মূল্য পরিবর্তন করতে ক্লিক করুন"
+                        >
+                          <span className="underline decoration-dotted decoration-slate-300">ক্রয়: {storeInfo.currency}{cost.toLocaleString()}</span>
+                          <span>•</span>
+                          <span className={unitProfit > 0 ? 'text-emerald-600 font-bold' : unitProfit < 0 ? 'text-rose-600 font-bold' : 'text-slate-400'}>
+                            লাভ: {unitProfit > 0 ? '+' : ''}{storeInfo.currency}{(unitProfit * item.quantity).toLocaleString()}
+                          </span>
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
 
@@ -304,13 +449,30 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                   </button>
                 </div>
                 <div className="grid grid-cols-2 gap-1.5">
-                  <input
-                    type="text"
-                    placeholder="Phone নম্বর"
-                    value={customerPhone}
-                    onChange={(e) => setCustomerPhone(e.target.value)}
-                    className="w-full px-2 py-1 bg-white border border-slate-200 rounded-lg text-xs font-mono"
-                  />
+                  <div className="relative">
+                    <input
+                      type="text"
+                      list="customer-phone-list"
+                      placeholder="Phone নম্বর"
+                      value={customerPhone}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setCustomerPhone(val);
+                        const match = customers?.find((c) => c.phone === val.trim());
+                        if (match && !customerName) {
+                          setCustomerName(match.name);
+                        }
+                      }}
+                      className="w-full px-2 py-1 bg-white border border-slate-200 rounded-lg text-xs font-mono"
+                    />
+                    <datalist id="customer-phone-list">
+                      {(customers || []).map((c) => (
+                        <option key={c.id} value={c.phone}>
+                          {c.name} {c.totalDue > 0 ? `(বাকি: ৳${c.totalDue})` : ''}
+                        </option>
+                      ))}
+                    </datalist>
+                  </div>
                   <input
                     type="text"
                     placeholder="Customer Name"
@@ -319,6 +481,14 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                     className="w-full px-2 py-1 bg-white border border-slate-200 rounded-lg text-xs"
                   />
                 </div>
+                {matchedCustomer && (
+                  <div className="flex items-center justify-between text-[11px] pt-0.5 text-slate-500">
+                    <span className="font-medium truncate">{matchedCustomer.name}</span>
+                    <span className={`font-mono font-bold ${matchedCustomer.totalDue > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
+                      {matchedCustomer.totalDue > 0 ? `বর্তমান বাকি: ${storeInfo.currency} ${matchedCustomer.totalDue.toLocaleString()}` : 'কোনো বকেয়া নেই'}
+                    </span>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -363,12 +533,28 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                 {storeInfo.currency} {cartTotal.toLocaleString()}
               </span>
             </div>
+
+            {/* Live Profit Calculation based on Buying Price */}
+            <div className="flex justify-between items-center text-[11px] pt-1.5 border-t border-dashed border-slate-200">
+              <span className="text-emerald-800 font-bold flex items-center gap-1">
+                <TrendingUp className="w-3 h-3 text-emerald-600" />
+                <span>নিট লাভ (Gross Profit)</span>
+              </span>
+              <div className="flex items-center gap-1.5 font-mono">
+                <span className={`font-black ${cartProfit > 0 ? 'text-emerald-600' : cartProfit < 0 ? 'text-rose-600' : 'text-slate-500'}`}>
+                  {cartProfit > 0 ? '+' : ''}{storeInfo.currency} {cartProfit.toLocaleString()}
+                </span>
+                <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100/90 px-1.5 py-0.2 rounded">
+                  {cartMarginPercent}%
+                </span>
+              </div>
+            </div>
           </div>
 
           {/* Payment Method - Compact Segmented Bar */}
           <div className="space-y-1.5">
             {isFeatureEnabled('feat_multi_payment') ? (
-              <div className="grid grid-cols-3 gap-1 bg-slate-100 p-0.5 rounded-xl border border-slate-200/60">
+              <div className="grid grid-cols-4 gap-1 bg-slate-100 p-0.5 rounded-xl border border-slate-200/60">
                 <button
                   type="button"
                   onClick={() => setPaymentMethod('Cash')}
@@ -403,6 +589,21 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                 >
                   <span>Nagad</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPaymentMethod('Due');
+                    setShowCustomerInput(true);
+                    setCashReceived('0');
+                  }}
+                  className={`py-1 rounded-lg text-xs font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
+                    paymentMethod === 'Due'
+                      ? 'bg-rose-600 text-white shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <span>Due (বাকি)</span>
+                </button>
               </div>
             ) : (
               <div className="flex items-center justify-between px-2 py-1 rounded-lg bg-emerald-50 text-[11px] text-emerald-800 font-bold border border-emerald-200/60">
@@ -411,6 +612,13 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                   <span>Cash Payment (নগদ পেমেন্ট)</span>
                 </span>
                 <span className="text-[10px] text-slate-400 font-semibold font-mono">Standard</span>
+              </div>
+            )}
+
+            {paymentMethod === 'Due' && (
+              <div className="p-2 bg-rose-50 border border-rose-200 rounded-xl flex items-center justify-between text-xs">
+                <span className="font-semibold text-rose-800">বাকি বিক্রয় (কাস্টমার লেজারে যোগ হবে)</span>
+                <span className="font-mono font-black text-rose-700">{storeInfo.currency} {cartTotal.toLocaleString()}</span>
               </div>
             )}
 
@@ -578,6 +786,28 @@ export const PosScreen: React.FC<PosScreenProps> = ({
               <span className="hidden sm:inline">Scan</span>
             </button>
           )}
+
+          {/* Quick Add Product Button in POS */}
+          <button
+            type="button"
+            onClick={() => {
+              setQuickProdName('');
+              setQuickProdCategory(selectedCategory === 'All' ? 'Grocery' : selectedCategory);
+              setQuickProdCostPrice('70');
+              setQuickProdPrice('100');
+              setQuickProdStock('50');
+              setQuickProdUnit('Pcs');
+              setQuickAddDirectlyToCart(true);
+              setQuickProdError(null);
+              setQuickAddModalOpen(true);
+            }}
+            className="flex items-center gap-1.5 px-3 py-2 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white rounded-xl text-xs font-bold transition-all cursor-pointer shrink-0 shadow-xs"
+            title="নতুন পণ্য যোগ করুন (ক্রয় মূল্য ও বিক্রয় মূল্য সহ)"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">পণ্য যোগ (+ Product)</span>
+            <span className="sm:hidden">পণ্য +</span>
+          </button>
         </div>
 
         <div className="px-4 sm:px-6 py-2.5 bg-white border-b border-slate-200/60 overflow-x-auto flex items-center gap-2 shrink-0">
@@ -769,6 +999,338 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                   className="flex-1 py-2 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-xs transition-colors cursor-pointer"
                 >
                   Apply Discount
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* QUICK ADD PRODUCT MODAL IN POS */}
+      {quickAddModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in">
+          <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden animate-in zoom-in-95">
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center font-bold">
+                  <Plus className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-slate-900 text-sm sm:text-base">
+                    Quick Add Product (নতুন পণ্য যোগ)
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    ক্রয় মূল্য ও বিক্রয় মূল্য নির্ধারণ করুন
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQuickAddModalOpen(false)}
+                className="p-1 rounded-xl text-slate-400 hover:text-slate-700 transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveQuickProduct} className="p-5 space-y-3.5">
+              {quickProdError && (
+                <div className="p-2.5 bg-rose-50 border border-rose-200 text-rose-800 rounded-xl text-xs font-semibold">
+                  {quickProdError}
+                </div>
+              )}
+
+              <div>
+                <label className="text-xs font-bold text-slate-700 block mb-1">
+                  Product Name (পণ্যের নাম) *
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  value={quickProdName}
+                  onChange={(e) => setQuickProdName(e.target.value)}
+                  placeholder="যেমন: চিনি (১ কেজি), মিনিকেট চাল, চা..."
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="text-xs font-bold text-slate-700 block mb-1">
+                    Category (ক্যাটাগরি)
+                  </label>
+                  <select
+                    value={quickProdCategory}
+                    onChange={(e) => setQuickProdCategory(e.target.value)}
+                    className="w-full px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                  >
+                    {categories.filter((c) => c !== 'All').map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                    {!categories.includes('Grocery') && <option value="Grocery">Grocery</option>}
+                  </select>
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-slate-700 block mb-1">
+                    Stock & Unit
+                  </label>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <input
+                      type="number"
+                      min="0"
+                      value={quickProdStock}
+                      onChange={(e) => setQuickProdStock(e.target.value)}
+                      placeholder="50"
+                      className="w-full px-2 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold"
+                    />
+                    <input
+                      type="text"
+                      value={quickProdUnit}
+                      onChange={(e) => setQuickProdUnit(e.target.value)}
+                      placeholder="Pcs"
+                      className="w-full px-2 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Buying Price & Selling Price Block */}
+              <div className="p-3 bg-gradient-to-br from-blue-50/70 to-indigo-50/50 border border-blue-200/80 rounded-2xl space-y-2.5 shadow-2xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                    <TrendingUp className="w-3.5 h-3.5 text-blue-600" />
+                    <span>মূল্য ও প্রফিট হিসাব (Pricing & Profit)</span>
+                  </span>
+                  <span className="text-[10px] text-blue-700 font-semibold bg-white px-1.5 py-0.5 rounded border border-blue-200/60">
+                    লাভ নির্ভর করবে ক্রয় মূল্যের উপর
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="text-xs font-bold text-slate-700 block mb-1">
+                      Buying Price / ক্রয় মূল্য ({storeInfo.currency}) *
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-mono font-bold text-slate-400">
+                        {storeInfo.currency}
+                      </span>
+                      <input
+                        type="number"
+                        step="any"
+                        min="0"
+                        required
+                        value={quickProdCostPrice}
+                        onChange={(e) => setQuickProdCostPrice(e.target.value)}
+                        placeholder="70"
+                        className="w-full pl-7 pr-2 py-2 bg-white border border-slate-200 rounded-xl text-xs sm:text-sm font-mono font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="text-xs font-bold text-slate-700 block mb-1">
+                      Selling Price / বিক্রয় মূল্য ({storeInfo.currency}) *
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-mono font-bold text-blue-600">
+                        {storeInfo.currency}
+                      </span>
+                      <input
+                        type="number"
+                        step="any"
+                        min="0"
+                        required
+                        value={quickProdPrice}
+                        onChange={(e) => setQuickProdPrice(e.target.value)}
+                        placeholder="100"
+                        className="w-full pl-7 pr-2 py-2 bg-white border border-blue-300 rounded-xl text-xs sm:text-sm font-mono font-bold text-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Live Profit Preview */}
+                {(() => {
+                  const buy = parseFloat(quickProdCostPrice) || 0;
+                  const sell = parseFloat(quickProdPrice) || 0;
+                  const unitProfit = sell - buy;
+                  const margin = sell > 0 ? ((unitProfit / sell) * 100).toFixed(1) : '0';
+
+                  return (
+                    <div className={`p-2.5 rounded-xl border text-xs flex items-center justify-between ${
+                      unitProfit > 0
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                        : unitProfit < 0
+                        ? 'bg-rose-50 border-rose-200 text-rose-900'
+                        : 'bg-white border-slate-200 text-slate-600'
+                    }`}>
+                      <div className="flex items-center gap-1.5 font-bold">
+                        <span>একক নিট লাভ:</span>
+                        <span className="font-mono font-black text-sm">
+                          {unitProfit > 0 ? '+' : ''}{storeInfo.currency} {unitProfit.toLocaleString()}
+                        </span>
+                      </div>
+                      <span className="font-mono font-bold px-2 py-0.5 rounded bg-white/80 border border-slate-200/60 text-[11px]">
+                        {margin}% মার্জিন
+                      </span>
+                    </div>
+                  );
+                })()}
+              </div>
+
+              {/* Checkbox to add directly to cart */}
+              <label className="flex items-center gap-2 p-2 bg-slate-50 border border-slate-200/80 rounded-xl cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={quickAddDirectlyToCart}
+                  onChange={(e) => setQuickAddDirectlyToCart(e.target.checked)}
+                  className="w-4 h-4 text-blue-600 rounded border-slate-300 focus:ring-blue-500 cursor-pointer"
+                />
+                <span className="text-xs font-semibold text-slate-800">
+                  সংরক্ষণের পর সরাসরি এই বিক্রয়ের কার্টেও যোগ করুন
+                </span>
+              </label>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setQuickAddModalOpen(false)}
+                  className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl border border-slate-200 transition-colors cursor-pointer"
+                >
+                  বাতিল (Cancel)
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingQuickProd}
+                  className="px-4 py-2 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <span>{isSavingQuickProd ? 'যোগ হচ্ছে...' : 'সংরক্ষণ করুন (Save)'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* QUICK EDIT PRICE & COST MODAL FOR CART ITEM */}
+      {editingCartProduct && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in">
+          <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden animate-in zoom-in-95">
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center font-bold">
+                  <TrendingUp className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-slate-900 text-sm">
+                    ক্রয় ও বিক্রয় মূল্য পরিবর্তন
+                  </h3>
+                  <p className="text-xs text-slate-400 truncate max-w-[200px]">
+                    {editingCartProduct.name}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingCartProduct(null)}
+                className="p-1 rounded-xl text-slate-400 hover:text-slate-700 transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveCartEdit} className="p-5 space-y-3">
+              <div className="p-2.5 bg-blue-50 border border-blue-200 rounded-xl text-[11px] text-blue-900">
+                ক্রয় মূল্যের পার্থক্যের উপর ভিত্তি করে পণ্যের নিট লাভ হিসাব হবে।
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-slate-700 block mb-1">
+                  ক্রয় মূল্য (Buying Price) *
+                </label>
+                <div className="relative">
+                  <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-mono font-bold text-slate-400">
+                    {storeInfo.currency}
+                  </span>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    required
+                    autoFocus
+                    value={editCartCostPrice}
+                    onChange={(e) => setEditCartCostPrice(e.target.value)}
+                    className="w-full pl-7 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-mono font-bold text-slate-900"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-slate-700 block mb-1">
+                  বিক্রয় মূল্য (Selling Price) *
+                </label>
+                <div className="relative">
+                  <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-mono font-bold text-blue-600">
+                    {storeInfo.currency}
+                  </span>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    required
+                    value={editCartSellingPrice}
+                    onChange={(e) => setEditCartSellingPrice(e.target.value)}
+                    className="w-full pl-7 pr-3 py-2 bg-slate-50 border border-blue-300 rounded-xl text-xs sm:text-sm font-mono font-bold text-blue-600"
+                  />
+                </div>
+              </div>
+
+              {/* Profit Preview */}
+              {(() => {
+                const buy = parseFloat(editCartCostPrice) || 0;
+                const sell = parseFloat(editCartSellingPrice) || 0;
+                const unitProfit = sell - buy;
+                const margin = sell > 0 ? ((unitProfit / sell) * 100).toFixed(1) : '0';
+
+                return (
+                  <div className={`p-2.5 rounded-xl border text-xs flex items-center justify-between ${
+                    unitProfit > 0
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                      : unitProfit < 0
+                      ? 'bg-rose-50 border-rose-200 text-rose-900'
+                      : 'bg-slate-50 border-slate-200 text-slate-600'
+                  }`}>
+                    <div>
+                      <span className="block text-[10px] text-slate-400">সম্ভাব্য মুনাফা:</span>
+                      <span className="font-mono font-black text-xs sm:text-sm">
+                        {unitProfit > 0 ? '+' : ''}{storeInfo.currency} {unitProfit.toLocaleString()}
+                      </span>
+                    </div>
+                    <span className="font-mono font-bold px-2 py-0.5 rounded bg-white border border-slate-200 text-[11px]">
+                      {margin}% মার্জিন
+                    </span>
+                  </div>
+                );
+              })()}
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setEditingCartProduct(null)}
+                  className="px-3.5 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl border border-slate-200 transition-colors cursor-pointer"
+                >
+                  বাতিল
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingCartEdit}
+                  className="px-4 py-1.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-xs transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <span>{isSavingCartEdit ? 'সেভ হচ্ছে...' : 'সেভ করুন'}</span>
                 </button>
               </div>
             </form>

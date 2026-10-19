@@ -212,7 +212,12 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             <p className="text-xs font-semibold text-slate-600 mt-0.5">
               Invoice #{sale.invoiceNo}
             </p>
-            <p className="text-[11px] text-slate-400">
+            {(sale.isOfflineQueued || sale.invoiceNo?.startsWith('OFF-')) && (
+              <span className="inline-block mt-1 px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold border border-amber-200">
+                অফলাইন বিক্রয় (Pending Cloud Sync)
+              </span>
+            )}
+            <p className="text-[11px] text-slate-400 mt-0.5">
               {formattedDate} • {formattedTime}
             </p>
           </div>

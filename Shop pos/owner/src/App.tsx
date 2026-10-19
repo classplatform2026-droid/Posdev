@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Lock, ArrowRight } from 'lucide-react';
+import { Lock, ArrowRight, WifiOff, RefreshCw } from 'lucide-react';
 import { PosProvider, usePos, ScreenType } from './context/PosContext';
 import { Sidebar } from './components/Sidebar';
 import { TopHeader } from './components/TopHeader';
@@ -27,6 +27,10 @@ const MainLayout: React.FC = () => {
     subscriptionExpired,
     isPageEnabled,
     isInitialLoading,
+    isOnline,
+    pendingOfflineCount,
+    isSyncing,
+    syncOfflineNow,
   } = usePos();
 
   const [headerSearch, setHeaderSearch] = useState('');
@@ -110,6 +114,34 @@ const MainLayout: React.FC = () => {
               >
                 Subscription Details
               </button>
+            </div>
+          )}
+
+          {!isOnline && (
+            <div className="bg-gradient-to-r from-amber-600 to-amber-700 text-white px-4 py-2.5 text-xs font-medium flex flex-wrap items-center justify-between gap-2 shadow-xs shrink-0 z-10 border-b border-amber-800">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-6 h-6 rounded-lg bg-amber-500/80 flex items-center justify-center shrink-0">
+                  <WifiOff className="w-3.5 h-3.5 text-white" />
+                </div>
+                <div className="text-xs">
+                  <span className="font-bold">অফলাইন মোড চালু:</span>
+                  <span className="ml-1 opacity-90">
+                    ইন্টারনেট সংযোগ ছাড়াও আপনার সকল বিক্রয় ও ক্যাশমেমো প্রিন্ট কাজ করবে।
+                    {pendingOfflineCount > 0 ? ` (${pendingOfflineCount}টি বিক্রয় স্থানীয়ভাবে জমা রয়েছে, ইন্টারনেট পেলে স্বয়ংক্রিয়ভাবে সিঙ্ক হবে)` : ' ইন্টারনেট এলে বিক্রয়গুলো স্বয়ংক্রিয়ভাবে ক্লাউডে সিঙ্ক হবে।'}
+                  </span>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 ml-auto shrink-0">
+                <button
+                  type="button"
+                  onClick={() => syncOfflineNow()}
+                  disabled={isSyncing}
+                  className="px-3 py-1 bg-white/20 hover:bg-white/30 active:bg-white/40 text-white font-bold rounded-lg transition-colors flex items-center gap-1.5 text-xs cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3 h-3 ${isSyncing ? 'animate-spin' : ''}`} />
+                  <span>{isSyncing ? 'সিঙ্ক হচ্ছে...' : 'কানেকশন চেক'}</span>
+                </button>
+              </div>
             </div>
           )}
 

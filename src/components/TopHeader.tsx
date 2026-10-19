@@ -22,6 +22,9 @@ import {
   Sparkles,
   Camera,
   QrCode,
+  Wifi,
+  WifiOff,
+  RefreshCw,
 } from 'lucide-react';
 import { usePos } from '../context/PosContext';
 import { playSound } from '../utils/sound';
@@ -56,6 +59,10 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     products,
     sales,
     setSelectedSaleForReceipt,
+    isOnline,
+    pendingOfflineCount,
+    isSyncing,
+    syncOfflineNow,
   } = usePos();
 
   const [userMenuOpen, setUserMenuOpen] = useState(false);
@@ -320,6 +327,51 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-blue-100 text-blue-700 font-mono font-bold">
               {currentUser.storeId}
             </span>
+          )}
+        </div>
+
+        {/* Real-time Online / Offline Status Pill */}
+        <div className="flex items-center">
+          {isOnline ? (
+            pendingOfflineCount > 0 ? (
+              <button
+                type="button"
+                onClick={() => syncOfflineNow()}
+                disabled={isSyncing}
+                title={`অনলাইন সংযোগ সক্রিয় - ${pendingOfflineCount}টি অফলাইন বিক্রয় সিঙ্ক করার অপেক্ষায়। ক্লিক করে এখনই সিঙ্ক করুন।`}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-xl text-xs font-bold transition-all cursor-pointer shadow-2xs"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 text-blue-600 ${isSyncing ? 'animate-spin' : ''}`} />
+                <span className="hidden sm:inline">{isSyncing ? 'সিঙ্ক হচ্ছে...' : 'সিঙ্ক করুন'}</span>
+                <span className="px-1.5 py-0.5 bg-blue-600 text-white rounded-full text-[10px] font-mono leading-none">
+                  {pendingOfflineCount}
+                </span>
+              </button>
+            ) : (
+              <div
+                title="অনলাইন মোড: সার্ভার সংযোগ সক্রিয় ও রিয়েলটাইমে সিঙ্ক হচ্ছে"
+                className="flex items-center gap-1.5 px-2.5 py-1.5 bg-emerald-50 text-emerald-700 border border-emerald-200/80 rounded-xl text-xs font-semibold"
+              >
+                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                <span className="hidden sm:inline">অনলাইন</span>
+              </div>
+            )
+          ) : (
+            <button
+              type="button"
+              onClick={() => syncOfflineNow()}
+              disabled={isSyncing}
+              title="অফলাইন মোড সক্রিয়: ইন্টারনেট ছাড়া বিক্রয় ও ক্যাশমেমো প্রিন্ট চলবে। ইন্টারনেট সংযোগ ফিরলে স্বয়ংক্রিয় সিঙ্ক হবে। সংযোগ পরীক্ষা করতে ক্লিক করুন।"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-xs font-bold transition-all cursor-pointer shadow-xs"
+            >
+              <WifiOff className="w-3.5 h-3.5" />
+              <span>অফলাইন</span>
+              {pendingOfflineCount > 0 && (
+                <span className="px-1.5 py-0.5 bg-white text-amber-900 rounded-full text-[10px] font-mono font-black leading-none">
+                  {pendingOfflineCount}
+                </span>
+              )}
+            </button>
           )}
         </div>
 
