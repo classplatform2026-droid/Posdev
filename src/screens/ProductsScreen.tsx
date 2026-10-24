@@ -22,8 +22,6 @@ import {
   Hash,
   Sparkles,
   AlertCircle,
-  LayoutGrid,
-  List,
 } from 'lucide-react';
 import { usePos } from '../context/PosContext';
 import { ProductThumb } from '../components/ProductThumb';
@@ -106,7 +104,6 @@ export const ProductsScreen: React.FC = () => {
   const [formThreshold, setFormThreshold] = useState('5');
   const [imageUploadLoading, setImageUploadLoading] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -498,60 +495,48 @@ export const ProductsScreen: React.FC = () => {
         </div>
       </div>
 
-      {/* Inventory Valuation & Potential Profit Cards (Flex) */}
+      {/* Inventory Valuation & Potential Profit Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
-        <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-2xs flex flex-col justify-between">
+        <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-2xs">
           <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
             <span>মোট ইনভেন্টরি পণ্য</span>
-            <div className="w-7 h-7 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
-              <Package className="w-4 h-4" />
-            </div>
+            <Package className="w-4 h-4 text-blue-600" />
           </div>
-          <div className="flex items-baseline gap-2 mt-2">
+          <div className="flex items-baseline gap-2 mt-1.5">
             <span className="text-xl sm:text-2xl font-mono font-black text-slate-900">
               {products.length}
             </span>
-            <span className="text-xs text-slate-400 font-medium">আইটেম রেজিস্টার্ড</span>
+            <span className="text-xs text-slate-400 font-medium">আইটেম</span>
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-2xs flex flex-col justify-between">
+        <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-2xs">
           <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
-            <span>মোট ক্রয়মূল্য ইনভেস্টমেন্ট</span>
-            <div className="w-7 h-7 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center">
-              <TrendingDown className="w-4 h-4" />
-            </div>
+            <span>মোট ক্রয়মূল্য স্টক ইনভেস্টমেন্ট</span>
+            <TrendingDown className="w-4 h-4 text-slate-500" />
           </div>
-          <div className="mt-2">
-            <div className="flex items-baseline gap-1">
-              <span className="text-xl sm:text-2xl font-mono font-black text-slate-800">
-                {storeInfo.currency} {inventoryStats.totalBuyingValue.toLocaleString()}
-              </span>
-            </div>
-            <div className="text-[11px] text-slate-400 mt-0.5">
-              কেনা দাম অনুযায়ী মজুদ পণ্যের মোট মূল্য
-            </div>
+          <div className="flex items-baseline gap-1 mt-1.5">
+            <span className="text-xl sm:text-2xl font-mono font-black text-slate-800">
+              {storeInfo.currency} {inventoryStats.totalBuyingValue.toLocaleString()}
+            </span>
+          </div>
+          <div className="text-[11px] text-slate-400 mt-0.5">
+            কেনা দাম অনুযায়ী মজুদ পণ্যের মোট মূল্য
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl p-4 border border-emerald-200/80 bg-gradient-to-br from-white to-emerald-50/30 shadow-2xs flex flex-col justify-between">
-          <div className="flex items-center justify-between text-xs font-semibold text-emerald-800">
+        <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-2xs">
+          <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
             <span>সম্ভাব্য মোট মুনাফা (Potential Profit)</span>
-            <div className="w-7 h-7 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center">
-              <TrendingUp className="w-4 h-4" />
-            </div>
+            <TrendingUp className="w-4 h-4 text-emerald-600" />
           </div>
-          <div className="mt-2">
-            <div className="flex items-baseline gap-1">
-              <span className="text-xl sm:text-2xl font-mono font-black text-emerald-600">
-                +{storeInfo.currency} {inventoryStats.potentialProfit.toLocaleString()}
-              </span>
-            </div>
-            <div className="text-[11px] text-emerald-700 font-bold mt-0.5 flex items-center gap-1.5">
-              <span>গড় মার্জিন: {inventoryStats.overallMargin}%</span>
-              <span>•</span>
-              <span className="font-normal text-emerald-600">ক্রয় মূল্যের ভিত্তিতে</span>
-            </div>
+          <div className="flex items-baseline gap-1 mt-1.5">
+            <span className="text-xl sm:text-2xl font-mono font-black text-emerald-600">
+              +{storeInfo.currency} {inventoryStats.potentialProfit.toLocaleString()}
+            </span>
+          </div>
+          <div className="text-[11px] text-emerald-700 font-bold mt-0.5">
+            গড় মার্জিন: {inventoryStats.overallMargin}%
           </div>
         </div>
       </div>
@@ -569,85 +554,48 @@ export const ProductsScreen: React.FC = () => {
               className="w-full pl-9 pr-3 py-2 bg-slate-50 text-xs sm:text-sm rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
             />
           </div>
-
-          <div className="flex items-center gap-2 shrink-0 self-start sm:self-auto flex-wrap">
-            {/* Stock Status Filter Pills */}
-            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl text-xs">
-              <button
-                type="button"
-                onClick={() => setFilterStockStatus('all')}
-                className={`px-3 py-1.5 rounded-lg font-semibold transition-colors cursor-pointer ${
-                  filterStockStatus === 'all'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                All ({products.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setFilterStockStatus('low')}
-                className={`px-3 py-1.5 rounded-lg font-semibold transition-colors flex items-center gap-1.5 cursor-pointer ${
-                  filterStockStatus === 'low'
-                    ? 'bg-white text-amber-700 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <AlertTriangle className="w-3 h-3 text-amber-500" />
-                <span>Low Stock</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setFilterStockStatus('instock')}
-                className={`px-3 py-1.5 rounded-lg font-semibold transition-colors cursor-pointer ${
-                  filterStockStatus === 'instock'
-                    ? 'bg-white text-emerald-700 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <span>In Stock</span>
-              </button>
-            </div>
-
-            {/* Layout Toggle (Cards vs Table) */}
-            <div className="flex items-center p-1 bg-slate-100 rounded-xl text-xs">
-              <button
-                type="button"
-                onClick={() => setViewMode('cards')}
-                title="কার্ড ভিউ (Flex Cards - Mobile Friendly)"
-                className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg font-semibold transition-all cursor-pointer ${
-                  viewMode === 'cards'
-                    ? 'bg-white text-blue-600 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <LayoutGrid className="w-3.5 h-3.5" />
-                <span className="text-xs">Cards</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('table')}
-                title="টেবিল ভিউ (Detailed Table)"
-                className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg font-semibold transition-all cursor-pointer ${
-                  viewMode === 'table'
-                    ? 'bg-white text-blue-600 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <List className="w-3.5 h-3.5" />
-                <span className="text-xs hidden sm:inline">Table</span>
-              </button>
-            </div>
+          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl shrink-0 self-start sm:self-auto text-xs">
+            <button
+              onClick={() => setFilterStockStatus('all')}
+              className={`px-3 py-1.5 rounded-lg font-semibold transition-colors ${
+                filterStockStatus === 'all'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              All ({products.length})
+            </button>
+            <button
+              onClick={() => setFilterStockStatus('low')}
+              className={`px-3 py-1.5 rounded-lg font-semibold transition-colors flex items-center gap-1.5 ${
+                filterStockStatus === 'low'
+                  ? 'bg-white text-amber-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <AlertTriangle className="w-3 h-3 text-amber-500" />
+              <span>Low Stock</span>
+            </button>
+            <button
+              onClick={() => setFilterStockStatus('instock')}
+              className={`px-3 py-1.5 rounded-lg font-semibold transition-colors ${
+                filterStockStatus === 'instock'
+                  ? 'bg-white text-emerald-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <span>In Stock</span>
+            </button>
           </div>
         </div>
 
         {/* Category Filter Pills */}
-        <div className="flex items-center gap-2 overflow-x-auto pt-2 border-t border-slate-100 scrollbar-none">
+        <div className="flex items-center gap-2 overflow-x-auto pt-2 border-t border-slate-100">
           {allCategories.map((cat) => (
             <button
               key={cat}
               onClick={() => setSelectedCategory(cat)}
-              className={`px-3 py-1 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors flex items-center gap-1.5 cursor-pointer ${
+              className={`px-3 py-1 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors flex items-center gap-1.5 ${
                 selectedCategory === cat
                   ? 'bg-blue-600 text-white shadow-xs'
                   : 'bg-slate-50 text-slate-600 hover:bg-slate-100'
@@ -659,7 +607,7 @@ export const ProductsScreen: React.FC = () => {
         </div>
       </div>
 
-      {/* Product List: Responsive Mobile-friendly Flex Cards & Desktop Table */}
+      {/* Product List: Responsive Mobile Cards (< md) & Desktop Table (>= md) */}
       <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs overflow-hidden">
         {filteredProducts.length === 0 ? (
           <div className="p-12 text-center text-slate-400">
@@ -668,507 +616,267 @@ export const ProductsScreen: React.FC = () => {
           </div>
         ) : (
           <>
-            {/* VIEW MODE: CARDS (Default on mobile and available everywhere) */}
-            {viewMode === 'cards' && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-3 2xl:grid-cols-4 gap-3.5 p-3.5 sm:p-5 bg-slate-50/60">
-                {filteredProducts.map((p) => {
-                  const isLow = p.stock <= p.lowStockThreshold;
-                  const cost = typeof p.costPrice === 'number' ? p.costPrice : 0;
-                  const profit = p.price - cost;
-                  const margin = p.price > 0 ? Math.round((profit / p.price) * 100) : 0;
-                  return (
-                    <div
-                      key={p.id}
-                      className="flex flex-col justify-between bg-white rounded-2xl border border-slate-200/90 p-3.5 sm:p-4 shadow-2xs hover:shadow-xs hover:border-blue-300 transition-all gap-3 group relative"
-                    >
-                      {/* Top: Product Info & Stock (Flex) */}
-                      <div className="flex items-start justify-between gap-2.5">
-                        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
-                          <ProductThumb
-                            iconType={p.iconType}
-                            name={p.name}
-                            category={p.category}
-                            color={p.color}
-                            size="md"
-                            className="shrink-0 ring-1 ring-slate-100"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <h4
-                              className="font-bold text-slate-900 text-sm sm:text-base leading-tight truncate"
-                              title={p.name}
-                            >
-                              {p.name}
-                            </h4>
-                            <div className="flex flex-wrap items-center gap-1.5 mt-1 text-xs">
-                              <span className="bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md font-sans text-[10px] font-semibold">
-                                {p.category}
-                              </span>
-                              <span className="text-slate-300">•</span>
-                              <span
-                                className="font-mono text-[11px] text-slate-500 truncate max-w-[120px]"
-                                title={p.sku}
-                              >
-                                {p.sku}
-                              </span>
-                              {p.unit && (
-                                <>
-                                  <span className="text-slate-300">•</span>
-                                  <span className="text-[10px] bg-blue-50 text-blue-700 px-1.5 py-0.5 rounded font-medium">
-                                    {p.unit}
-                                  </span>
-                                </>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Stock Badge */}
-                        <div className="shrink-0 flex flex-col items-end gap-1">
-                          <span
-                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-mono font-bold ${
-                              isLow
-                                ? 'bg-amber-100 text-amber-800 border border-amber-200'
-                                : 'bg-slate-100 text-slate-700 border border-slate-200/60'
-                            }`}
-                          >
-                            {isLow && <AlertTriangle className="w-3 h-3 text-amber-600 shrink-0" />}
-                            <span>Stock: {p.stock}</span>
-                          </span>
-                          {isLow && (
-                            <span className="text-[10px] font-bold text-amber-600">
-                              কম স্টক
+            {/* 1. Mobile Cards View (< md) */}
+            <div className="md:hidden divide-y divide-slate-100">
+              {filteredProducts.map((p) => {
+                const isLow = p.stock <= p.lowStockThreshold;
+                const cost = typeof p.costPrice === 'number' ? p.costPrice : 0;
+                const profit = p.price - cost;
+                return (
+                  <div key={p.id} className="p-3.5 space-y-2.5 flex flex-col justify-between">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                        <ProductThumb
+                          iconType={p.iconType}
+                          name={p.name}
+                          category={p.category}
+                          color={p.color}
+                          size="sm"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="font-bold text-slate-900 text-sm truncate">{p.name}</p>
+                          <div className="flex items-center gap-1.5 text-xs text-slate-400 font-mono mt-0.5">
+                            <span className="bg-slate-100 text-slate-700 px-1.5 py-0.2 rounded font-sans text-[10px]">
+                              {p.category}
                             </span>
-                          )}
+                            <span>•</span>
+                            <span className="truncate">{p.sku}</span>
+                          </div>
                         </div>
                       </div>
 
-                      {/* Middle: Pricing, Buying Price & Profit Box (Flex) */}
-                      <div className="flex flex-wrap items-center justify-between gap-2.5 p-2.5 sm:p-3 rounded-xl bg-slate-50/90 border border-slate-100">
-                        <div className="flex items-center gap-3">
-                          {/* Selling Price */}
-                          <div className="flex flex-col">
-                            <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">
-                              বিক্রয় মূল্য
-                            </span>
-                            <span className="font-mono font-black text-sm sm:text-base text-slate-900">
-                              {storeInfo.currency} {p.price.toLocaleString()}
-                            </span>
-                          </div>
-
-                          <div className="h-6 w-px bg-slate-200" />
-
-                          {/* Buying Price (Click to edit) */}
-                          <button
-                            type="button"
-                            onClick={() => openQuickPriceModal(p)}
-                            className="flex flex-col text-left group/buy cursor-pointer"
-                            title="ক্রয় মূল্য পরিবর্তন করতে ক্লিক করুন (Click to edit buying price)"
-                          >
-                            <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider flex items-center gap-1">
-                              <span>ক্রয় (Cost)</span>
-                              <TrendingUp className="w-2.5 h-2.5 text-blue-500 group-hover/buy:translate-x-0.5 transition-transform" />
-                            </span>
-                            <span className="font-mono font-bold text-xs sm:text-sm text-slate-700 group-hover/buy:text-blue-600 group-hover/buy:underline decoration-dotted">
-                              {storeInfo.currency} {cost.toLocaleString()}
-                            </span>
-                          </button>
+                      <div
+                        onClick={() => openQuickPriceModal(p)}
+                        className="text-right shrink-0 cursor-pointer p-1 -m-1 rounded-xl hover:bg-blue-50/60 transition-colors"
+                        title="ক্রয় মূল্য ও বিক্রয় মূল্য পরিবর্তন করুন (Click to edit)"
+                      >
+                        <span className="font-mono font-bold text-sm text-slate-900 block">
+                          {storeInfo.currency} {p.price.toLocaleString()}
+                        </span>
+                        <div className="text-[10px] text-slate-500 font-mono mt-0.5">
+                          ক্রয়: {storeInfo.currency} {cost.toLocaleString()}
                         </div>
-
-                        {/* Profit Badge (Click to edit) */}
-                        <button
-                          type="button"
-                          onClick={() => openQuickPriceModal(p)}
-                          className="flex flex-col items-end text-right group/profit cursor-pointer"
-                          title="মুনাফা দেখতে বা ক্রয় মূল্য পরিবর্তন করতে ক্লিক করুন"
+                        <span
+                          className={`text-[10px] font-bold font-mono px-1.5 py-0.5 rounded inline-block mt-0.5 ${
+                            profit > 0
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : profit < 0
+                              ? 'bg-rose-50 text-rose-700'
+                              : 'bg-slate-100 text-slate-600'
+                          }`}
                         >
-                          <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">
-                            মুনাফা (Profit)
-                          </span>
-                          <span
-                            className={`inline-flex items-center gap-1 text-xs font-mono font-black px-2 py-0.5 rounded-lg border mt-0.5 ${
-                              profit > 0
-                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80 group-hover/profit:bg-emerald-100'
-                                : profit < 0
-                                ? 'bg-rose-50 text-rose-700 border-rose-200/80 group-hover/profit:bg-rose-100'
-                                : 'bg-slate-100 text-slate-600 border-slate-200'
-                            } transition-colors`}
-                          >
-                            <span>{profit > 0 ? '+' : ''}{storeInfo.currency}{profit.toLocaleString()}</span>
-                            <span className="text-[10px] font-normal opacity-85">({margin}%)</span>
-                          </span>
-                        </button>
-                      </div>
-
-                      {/* Bottom Action Bar (Flex) */}
-                      <div className="flex items-center justify-between pt-2 border-t border-slate-100 gap-2">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          {/* Quick +Stock button */}
-                          {isFeatureEnabled('feat_stock_adjust') && (
-                            <button
-                              type="button"
-                              onClick={() => openAdjustStockModal(p, 'add')}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 active:bg-emerald-200 border border-emerald-200/80 rounded-xl transition-colors cursor-pointer"
-                            >
-                              <Plus className="w-3.5 h-3.5" />
-                              <span>+Stock</span>
-                            </button>
-                          )}
-
-                          {/* Quick Price/Profit Edit Pill Button */}
-                          <button
-                            type="button"
-                            onClick={() => openQuickPriceModal(p)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 active:bg-blue-200 border border-blue-200/80 rounded-xl transition-colors cursor-pointer"
-                            title="ক্রয় মূল্য ও বিক্রয় মূল্য পরিবর্তন করুন"
-                          >
-                            <TrendingUp className="w-3.5 h-3.5" />
-                            <span>মূল্য/লাভ</span>
-                          </button>
-                        </div>
-
-                        {/* Action Icons (Adjust, Edit, Delete) */}
-                        <div className="flex items-center gap-1 shrink-0">
-                          {isFeatureEnabled('feat_stock_adjust') && (
-                            <button
-                              type="button"
-                              title="Adjust Stock (+ / - / Set Exact)"
-                              onClick={() => openAdjustStockModal(p, 'add')}
-                              className="p-2 text-slate-500 hover:text-blue-600 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
-                            >
-                              <RefreshCw className="w-4 h-4" />
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            title="Edit Product Details"
-                            onClick={() => openEditModal(p)}
-                            className="p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
-                          >
-                            <Edit2 className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            title="Delete Product"
-                            onClick={() => handleInitiateDeleteProduct(p)}
-                            className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors cursor-pointer"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
+                          লাভ: {profit > 0 ? '+' : ''}{storeInfo.currency}{profit.toLocaleString()}
+                        </span>
                       </div>
                     </div>
-                  );
-                })}
-              </div>
-            )}
 
-            {/* VIEW MODE: TABLE (On mobile screens it defaults to mobile-friendly flex cards, on desktop it shows the detailed table) */}
-            {viewMode === 'table' && (
-              <>
-                {/* Mobile Fallback: Flex Cards on small screens */}
-                <div className="md:hidden flex flex-col gap-3 p-3 bg-slate-50/60">
+                    {/* Stock & Action Bar on Mobile */}
+                    <div className="flex items-center justify-between pt-1 border-t border-slate-50 gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`font-mono font-bold px-2 py-0.5 rounded-md text-xs ${
+                            isLow
+                              ? 'bg-amber-100 text-amber-700 border border-amber-200'
+                              : 'bg-slate-100 text-slate-800'
+                          }`}
+                        >
+                          Stock: {p.stock}
+                        </span>
+                        {isFeatureEnabled('feat_stock_adjust') && (
+                          <button
+                            type="button"
+                            onClick={() => openAdjustStockModal(p, 'add')}
+                            className="px-2 py-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 active:bg-emerald-100 border border-emerald-200/80 rounded-lg transition-colors cursor-pointer"
+                          >
+                            + Stock
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1">
+                        {isFeatureEnabled('feat_stock_adjust') && (
+                          <button
+                            type="button"
+                            title="Adjust Stock"
+                            onClick={() => openAdjustStockModal(p, 'add')}
+                            className="p-1.5 text-slate-500 hover:text-blue-600 bg-slate-50 rounded-lg transition-colors"
+                          >
+                            <RefreshCw className="w-4 h-4" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          title="Edit Product"
+                          onClick={() => openEditModal(p)}
+                          className="p-1.5 text-slate-500 hover:text-slate-800 bg-slate-50 rounded-lg transition-colors"
+                        >
+                          <Edit2 className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          title="Delete Product"
+                          onClick={() => handleInitiateDeleteProduct(p)}
+                          className="p-1.5 text-slate-500 hover:text-rose-600 bg-slate-50 rounded-lg transition-colors"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* 2. Desktop Table View (>= md) */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left text-xs sm:text-sm">
+                <thead className="bg-slate-50/80 text-[11px] font-bold text-slate-400 uppercase tracking-wider border-b border-slate-200/80">
+                  <tr>
+                    <th className="py-3.5 px-4 sm:px-6">Product</th>
+                    <th className="py-3.5 px-4">Category</th>
+                    <th className="py-3.5 px-4">SKU / Barcode</th>
+                    <th className="py-3.5 px-4 text-right">ক্রয় মূল্য (Cost)</th>
+                    <th className="py-3.5 px-4 text-right">বিক্রয় মূল্য (Price)</th>
+                    <th className="py-3.5 px-4 text-right">মুনাফা (Profit)</th>
+                    <th className="py-3.5 px-4 text-center">Stock</th>
+                    <th className="py-3.5 px-4 sm:px-6 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
                   {filteredProducts.map((p) => {
                     const isLow = p.stock <= p.lowStockThreshold;
                     const cost = typeof p.costPrice === 'number' ? p.costPrice : 0;
                     const profit = p.price - cost;
                     const margin = p.price > 0 ? Math.round((profit / p.price) * 100) : 0;
                     return (
-                      <div
-                        key={p.id}
-                        className="flex flex-col justify-between bg-white rounded-2xl border border-slate-200/90 p-3.5 shadow-2xs gap-3 group relative"
-                      >
-                        {/* Header Row */}
-                        <div className="flex items-start justify-between gap-2.5">
-                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      <tr key={p.id} className="hover:bg-slate-50/60 transition-colors">
+                        <td className="py-3 px-4 sm:px-6">
+                          <div className="flex items-center gap-3">
                             <ProductThumb
                               iconType={p.iconType}
                               name={p.name}
                               category={p.category}
                               color={p.color}
-                              size="md"
-                              className="shrink-0"
+                              size="sm"
                             />
-                            <div className="min-w-0 flex-1">
-                              <h4 className="font-bold text-slate-900 text-sm leading-tight truncate">
-                                {p.name}
-                              </h4>
-                              <div className="flex flex-wrap items-center gap-1.5 mt-1 text-xs">
-                                <span className="bg-slate-100 text-slate-700 px-2 py-0.2 rounded-md font-sans text-[10px] font-semibold">
-                                  {p.category}
-                                </span>
-                                <span className="text-slate-300">•</span>
-                                <span className="font-mono text-[11px] text-slate-500 truncate max-w-[110px]">
-                                  {p.sku}
-                                </span>
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="shrink-0 flex flex-col items-end gap-1">
-                            <span
-                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-mono font-bold ${
-                                isLow
-                                  ? 'bg-amber-100 text-amber-800 border border-amber-200'
-                                  : 'bg-slate-100 text-slate-700'
-                              }`}
-                            >
-                              {isLow && <AlertTriangle className="w-3 h-3 text-amber-600 shrink-0" />}
-                              <span>Stock: {p.stock}</span>
-                            </span>
-                          </div>
-                        </div>
-
-                        {/* Pricing & Profit Box */}
-                        <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50/90 border border-slate-100">
-                          <div className="flex items-center gap-2.5">
-                            <div className="flex flex-col">
-                              <span className="text-[10px] text-slate-400 font-bold uppercase">বিক্রয়</span>
-                              <span className="font-mono font-bold text-sm text-slate-900">
-                                {storeInfo.currency} {p.price.toLocaleString()}
+                            <div className="min-w-0">
+                              <span className="font-bold text-slate-900 block truncate">{p.name}</span>
+                              <span className="text-[10px] text-slate-400 font-mono">
+                                Unit: {p.unit || 'Pcs'}
                               </span>
                             </div>
-                            <div className="h-5 w-px bg-slate-200" />
-                            <button
-                              type="button"
-                              onClick={() => openQuickPriceModal(p)}
-                              className="flex flex-col text-left group/buy cursor-pointer"
-                              title="ক্রয় মূল্য পরিবর্তন করুন"
-                            >
-                              <span className="text-[10px] text-slate-400 font-bold uppercase flex items-center gap-0.5">
-                                <span>ক্রয়</span>
-                                <TrendingUp className="w-2.5 h-2.5 text-blue-500" />
-                              </span>
-                              <span className="font-mono font-bold text-xs text-slate-700 group-hover/buy:text-blue-600 group-hover/buy:underline decoration-dotted">
-                                {storeInfo.currency} {cost.toLocaleString()}
-                              </span>
-                            </button>
                           </div>
-
-                          <button
-                            type="button"
-                            onClick={() => openQuickPriceModal(p)}
-                            className="flex flex-col items-end text-right group/profit cursor-pointer"
+                        </td>
+                        <td className="py-3 px-4">
+                          <span className="bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md text-xs">
+                            {p.category}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 font-mono text-[11px] text-slate-500">
+                          <div>{p.sku}</div>
+                          {p.barcode && <div className="text-[10px] text-slate-400">{p.barcode}</div>}
+                        </td>
+                        <td
+                          onClick={() => openQuickPriceModal(p)}
+                          className="py-3 px-4 text-right font-mono text-slate-600 text-xs cursor-pointer hover:bg-blue-50/50 transition-colors group"
+                          title="ক্রয় মূল্য পরিবর্তন করতে ক্লিক করুন"
+                        >
+                          <span className="group-hover:text-blue-600 group-hover:underline decoration-dotted font-semibold">
+                            {storeInfo.currency} {cost.toLocaleString()}
+                          </span>
+                        </td>
+                        <td
+                          onClick={() => openQuickPriceModal(p)}
+                          className="py-3 px-4 text-right font-mono font-bold text-slate-900 cursor-pointer hover:bg-blue-50/50 transition-colors group"
+                          title="বিক্রয় মূল্য পরিবর্তন করতে ক্লিক করুন"
+                        >
+                          <span className="group-hover:text-blue-600 group-hover:underline decoration-dotted">
+                            {storeInfo.currency} {p.price.toLocaleString()}
+                          </span>
+                        </td>
+                        <td
+                          onClick={() => openQuickPriceModal(p)}
+                          className="py-3 px-4 text-right font-mono cursor-pointer hover:bg-blue-50/50 transition-colors group"
+                          title="মুনাফা দেখতে বা ক্রয় মূল্য পরিবর্তন করতে ক্লিক করুন"
+                        >
+                          <span
+                            className={`font-black text-xs block group-hover:underline decoration-dotted ${
+                              profit > 0 ? 'text-emerald-600' : profit < 0 ? 'text-rose-600' : 'text-slate-500'
+                            }`}
                           >
-                            <span className="text-[10px] text-slate-400 font-bold uppercase">মুনাফা</span>
+                            {profit > 0 ? '+' : ''}{storeInfo.currency}{profit.toLocaleString()}
+                          </span>
+                          <span className="text-[10px] text-slate-400">
+                            {margin}% margin
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-center">
+                          <div className="inline-flex items-center gap-1.5">
                             <span
-                              className={`inline-flex items-center gap-1 text-xs font-mono font-black px-2 py-0.5 rounded-lg border mt-0.5 ${
-                                profit > 0
-                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80'
-                                  : profit < 0
-                                  ? 'bg-rose-50 text-rose-700 border-rose-200/80'
-                                  : 'bg-slate-100 text-slate-600 border-slate-200'
+                              className={`font-mono font-bold px-2.5 py-0.5 rounded-md text-xs ${
+                                isLow ? 'bg-amber-100 text-amber-700 border border-amber-200' : 'bg-slate-100 text-slate-800'
                               }`}
                             >
-                              <span>{profit > 0 ? '+' : ''}{storeInfo.currency}{profit.toLocaleString()}</span>
-                              <span className="text-[10px] font-normal opacity-80">({margin}%)</span>
+                              {p.stock}
                             </span>
-                          </button>
-                        </div>
-
-                        {/* Bottom Actions */}
-                        <div className="flex items-center justify-between pt-1.5 border-t border-slate-100 gap-2">
-                          <div className="flex items-center gap-1.5">
+                            {/* Quick inline +Stock button */}
                             {isFeatureEnabled('feat_stock_adjust') && (
                               <button
                                 type="button"
+                                title="+ Add Stock to this product"
                                 onClick={() => openAdjustStockModal(p, 'add')}
-                                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200/80 rounded-lg cursor-pointer"
+                                className="px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200/80 rounded-md transition-colors"
                               >
-                                <Plus className="w-3 h-3" />
-                                <span>+Stock</span>
+                                +Stock
                               </button>
                             )}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 sm:px-6 text-right">
+                          <div className="flex items-center justify-end gap-1">
+                            {/* Quick Price & Cost Edit Button */}
                             <button
                               type="button"
+                              title="ক্রয় ও বিক্রয় মূল্য পরিবর্তন (Set Buying Price & Profit)"
                               onClick={() => openQuickPriceModal(p)}
-                              className="inline-flex items-center gap-1 px-2 py-1 text-xs font-bold text-blue-700 bg-blue-50 border border-blue-200/80 rounded-lg cursor-pointer"
+                              className="p-1.5 text-slate-400 hover:text-emerald-600 rounded-lg hover:bg-emerald-50 transition-colors cursor-pointer"
                             >
-                              <TrendingUp className="w-3 h-3" />
-                              <span>মূল্য</span>
+                              <TrendingUp className="w-4 h-4" />
                             </button>
-                          </div>
-
-                          <div className="flex items-center gap-1">
                             {isFeatureEnabled('feat_stock_adjust') && (
                               <button
                                 type="button"
+                                title="Adjust Stock (+ / - / Set Exact)"
                                 onClick={() => openAdjustStockModal(p, 'add')}
-                                className="p-1.5 text-slate-500 hover:text-blue-600 bg-slate-50 rounded-lg"
+                                className="p-1.5 text-slate-400 hover:text-blue-600 rounded-lg hover:bg-slate-100 transition-colors"
                               >
-                                <RefreshCw className="w-3.5 h-3.5" />
+                                <RefreshCw className="w-4 h-4" />
                               </button>
                             )}
                             <button
                               type="button"
+                              title="Edit Product"
                               onClick={() => openEditModal(p)}
-                              className="p-1.5 text-slate-500 hover:text-slate-900 bg-slate-50 rounded-lg"
+                              className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100 transition-colors"
                             >
-                              <Edit2 className="w-3.5 h-3.5" />
+                              <Edit2 className="w-4 h-4" />
                             </button>
                             <button
                               type="button"
+                              title="Delete Product (Double-Check)"
                               onClick={() => handleInitiateDeleteProduct(p)}
-                              className="p-1.5 text-slate-400 hover:text-rose-600 bg-rose-50/60 rounded-lg"
+                              className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition-colors"
                             >
-                              <Trash2 className="w-3.5 h-3.5" />
+                              <Trash2 className="w-4 h-4" />
                             </button>
                           </div>
-                        </div>
-                      </div>
+                        </td>
+                      </tr>
                     );
                   })}
-                </div>
-
-                {/* Desktop Table View (>= md) */}
-                <div className="hidden md:block overflow-x-auto">
-                  <table className="w-full text-left text-xs sm:text-sm">
-                    <thead className="bg-slate-50/80 text-[11px] font-bold text-slate-400 uppercase tracking-wider border-b border-slate-200/80">
-                      <tr>
-                        <th className="py-3.5 px-4 sm:px-6">Product</th>
-                        <th className="py-3.5 px-4">Category</th>
-                        <th className="py-3.5 px-4">SKU / Barcode</th>
-                        <th className="py-3.5 px-4 text-right">ক্রয় মূল্য (Cost)</th>
-                        <th className="py-3.5 px-4 text-right">বিক্রয় মূল্য (Price)</th>
-                        <th className="py-3.5 px-4 text-right">মুনাফা (Profit)</th>
-                        <th className="py-3.5 px-4 text-center">Stock</th>
-                        <th className="py-3.5 px-4 sm:px-6 text-right">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
-                      {filteredProducts.map((p) => {
-                        const isLow = p.stock <= p.lowStockThreshold;
-                        const cost = typeof p.costPrice === 'number' ? p.costPrice : 0;
-                        const profit = p.price - cost;
-                        const margin = p.price > 0 ? Math.round((profit / p.price) * 100) : 0;
-                        return (
-                          <tr key={p.id} className="hover:bg-slate-50/60 transition-colors">
-                            <td className="py-3 px-4 sm:px-6">
-                              <div className="flex items-center gap-3">
-                                <ProductThumb
-                                  iconType={p.iconType}
-                                  name={p.name}
-                                  category={p.category}
-                                  color={p.color}
-                                  size="sm"
-                                />
-                                <div className="min-w-0">
-                                  <span className="font-bold text-slate-900 block truncate">{p.name}</span>
-                                  <span className="text-[10px] text-slate-400 font-mono">
-                                    Unit: {p.unit || 'Pcs'}
-                                  </span>
-                                </div>
-                              </div>
-                            </td>
-                            <td className="py-3 px-4">
-                              <span className="bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md text-xs">
-                                {p.category}
-                              </span>
-                            </td>
-                            <td className="py-3 px-4 font-mono text-[11px] text-slate-500">
-                              <div>{p.sku}</div>
-                              {p.barcode && <div className="text-[10px] text-slate-400">{p.barcode}</div>}
-                            </td>
-                            <td
-                              onClick={() => openQuickPriceModal(p)}
-                              className="py-3 px-4 text-right font-mono text-slate-600 text-xs cursor-pointer hover:bg-blue-50/50 transition-colors group"
-                              title="ক্রয় মূল্য পরিবর্তন করতে ক্লিক করুন"
-                            >
-                              <span className="group-hover:text-blue-600 group-hover:underline decoration-dotted font-semibold">
-                                {storeInfo.currency} {cost.toLocaleString()}
-                              </span>
-                            </td>
-                            <td
-                              onClick={() => openQuickPriceModal(p)}
-                              className="py-3 px-4 text-right font-mono font-bold text-slate-900 cursor-pointer hover:bg-blue-50/50 transition-colors group"
-                              title="বিক্রয় মূল্য পরিবর্তন করতে ক্লিক করুন"
-                            >
-                              <span className="group-hover:text-blue-600 group-hover:underline decoration-dotted">
-                                {storeInfo.currency} {p.price.toLocaleString()}
-                              </span>
-                            </td>
-                            <td
-                              onClick={() => openQuickPriceModal(p)}
-                              className="py-3 px-4 text-right font-mono cursor-pointer hover:bg-blue-50/50 transition-colors group"
-                              title="মুনাফা দেখতে বা ক্রয় মূল্য পরিবর্তন করতে ক্লিক করুন"
-                            >
-                              <span
-                                className={`font-black text-xs block group-hover:underline decoration-dotted ${
-                                  profit > 0 ? 'text-emerald-600' : profit < 0 ? 'text-rose-600' : 'text-slate-500'
-                                }`}
-                              >
-                                {profit > 0 ? '+' : ''}{storeInfo.currency}{profit.toLocaleString()}
-                              </span>
-                              <span className="text-[10px] text-slate-400">
-                                {margin}% margin
-                              </span>
-                            </td>
-                            <td className="py-3 px-4 text-center">
-                              <div className="inline-flex items-center gap-1.5">
-                                <span
-                                  className={`font-mono font-bold px-2.5 py-0.5 rounded-md text-xs ${
-                                    isLow ? 'bg-amber-100 text-amber-700 border border-amber-200' : 'bg-slate-100 text-slate-800'
-                                  }`}
-                                >
-                                  {p.stock}
-                                </span>
-                                {isFeatureEnabled('feat_stock_adjust') && (
-                                  <button
-                                    type="button"
-                                    title="+ Add Stock to this product"
-                                    onClick={() => openAdjustStockModal(p, 'add')}
-                                    className="px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200/80 rounded-md transition-colors cursor-pointer"
-                                  >
-                                    +Stock
-                                  </button>
-                                )}
-                              </div>
-                            </td>
-                            <td className="py-3 px-4 sm:px-6 text-right">
-                              <div className="flex items-center justify-end gap-1">
-                                <button
-                                  type="button"
-                                  title="ক্রয় ও বিক্রয় মূল্য পরিবর্তন (Set Buying Price & Profit)"
-                                  onClick={() => openQuickPriceModal(p)}
-                                  className="p-1.5 text-slate-400 hover:text-emerald-600 rounded-lg hover:bg-emerald-50 transition-colors cursor-pointer"
-                                >
-                                  <TrendingUp className="w-4 h-4" />
-                                </button>
-                                {isFeatureEnabled('feat_stock_adjust') && (
-                                  <button
-                                    type="button"
-                                    title="Adjust Stock (+ / - / Set Exact)"
-                                    onClick={() => openAdjustStockModal(p, 'add')}
-                                    className="p-1.5 text-slate-400 hover:text-blue-600 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
-                                  >
-                                    <RefreshCw className="w-4 h-4" />
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  title="Edit Product"
-                                  onClick={() => openEditModal(p)}
-                                  className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
-                                >
-                                  <Edit2 className="w-4 h-4" />
-                                </button>
-                                <button
-                                  type="button"
-                                  title="Delete Product (Double-Check)"
-                                  onClick={() => handleInitiateDeleteProduct(p)}
-                                  className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition-colors cursor-pointer"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </>
-            )}
+                </tbody>
+              </table>
+            </div>
           </>
         )}
       </div>

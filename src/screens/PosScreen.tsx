@@ -221,7 +221,9 @@ export const PosScreen: React.FC<PosScreenProps> = ({
     if (cart.length === 0 || isSubmittingSale) return;
     setCheckoutError(null);
 
-    const isDueSale = paymentMethod === 'Due' || (cashReceived && parseFloat(cashReceived) < cartTotal);
+    const isDueSale =
+      paymentMethod === 'Due' ||
+      (paymentMethod === 'Cash' && !!cashReceived.trim() && parseFloat(cashReceived) < cartTotal);
     if (isDueSale && !customerPhone.trim() && !customerName.trim()) {
       setShowCustomerInput(true);
       setCheckoutError('বাকি বিক্রয়ের জন্য কাস্টমারের ফোন বা নাম লিখুন');
@@ -569,7 +571,10 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setPaymentMethod('bKash')}
+                  onClick={() => {
+                    setPaymentMethod('bKash');
+                    setCashReceived('');
+                  }}
                   className={`py-1 rounded-lg text-xs font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
                     paymentMethod === 'bKash'
                       ? 'bg-[#E2136E] text-white shadow-2xs'
@@ -580,7 +585,10 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setPaymentMethod('Nagad')}
+                  onClick={() => {
+                    setPaymentMethod('Nagad');
+                    setCashReceived('');
+                  }}
                   className={`py-1 rounded-lg text-xs font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
                     paymentMethod === 'Nagad'
                       ? 'bg-[#F7941D] text-white shadow-2xs'

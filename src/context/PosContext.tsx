@@ -542,9 +542,20 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const completeSale = async (customerInfo?: { name?: string; phone?: string }): Promise<Sale | null> => {
     if (cart.length === 0) return null;
-    const receivedNum = cashReceived ? parseFloat(cashReceived) : undefined;
-    const changeGiven = receivedNum && receivedNum >= cartTotal ? receivedNum - cartTotal : 0;
-    const nextInvoiceNo = (1000 + sales.length + 1).toString();
+    const isDigital = paymentMethod === 'bKash' || paymentMethod === 'Nagad';
+    const isDue = paymentMethod === 'Due';
+    const receivedNum = isDigital
+      ? cartTotal
+      : isDue
+      ? 0
+      : cashReceived.trim() !== ''
+      ? parseFloat(cashReceived)
+      : undefined;
+    const changeGiven = !isDue && typeof receivedNum === 'number' && receivedNum >= cartTotal ? receivedNum - cartTotal : 0;
+    const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+    const nextInvoiceNo = isOffline
+      ? `OFF-${Date.now().toString().slice(-6)}${Math.floor(10 + Math.random() * 90)}`
+      : (1000 + sales.length + 1).toString();
 
     const salePayload = {
       invoiceNo: nextInvoiceNo,
@@ -572,8 +583,6 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       status: 'completed' as const,
     };
 
-    const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
-
     // 1. If currently offline, queue immediately and complete checkout locally
     if (isOffline) {
       const offlineSale = queueOfflineSale(salePayload);
@@ -592,7 +601,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setSelectedSaleForReceipt(offlineSale);
       playBeep('success');
 
-      if (salePayload.paymentMethod === 'Due' || (typeof salePayload.amountReceived === 'number' && salePayload.amountReceived < salePayload.total)) {
+      if (!isDigital && (salePayload.paymentMethod === 'Due' || (typeof salePayload.amountReceived === 'number' && salePayload.amountReceived < salePayload.total))) {
         const dueAmt = salePayload.paymentMethod === 'Due' ? salePayload.total : (salePayload.total - (salePayload.amountReceived || 0));
         if (dueAmt > 0 && (salePayload.customerPhone || salePayload.customerName)) {
           setCustomers((prev) => {
@@ -703,7 +712,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setSelectedSaleForReceipt(offlineSale);
         playBeep('success');
 
-        if (salePayload.paymentMethod === 'Due' || (typeof salePayload.amountReceived === 'number' && salePayload.amountReceived < salePayload.total)) {
+        if (!isDigital && (salePayload.paymentMethod === 'Due' || (typeof salePayload.amountReceived === 'number' && salePayload.amountReceived < salePayload.total))) {
           const dueAmt = salePayload.paymentMethod === 'Due' ? salePayload.total : (salePayload.total - (salePayload.amountReceived || 0));
           if (dueAmt > 0 && (salePayload.customerPhone || salePayload.customerName)) {
             setCustomers((prev) => {
@@ -1205,6 +1214,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setSales((prev) => prev.map((s) => (s.id === saleId ? res.sale : s)));
       const prodRes = await api.getProducts();
       setProducts(prodRes.products);
+      await fetchCustomers();
     } catch (err: any) {
       console.error('Failed to refund sale on server:', err);
       throw new Error(err?.message || 'Failed to refund sale. Permission denied or sale already refunded.');

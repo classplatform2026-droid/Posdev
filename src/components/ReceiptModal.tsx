@@ -354,8 +354,42 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                 </span>
               </div>
 
-              {/* Cash Paid & Change Returned */}
-              {sale.paymentMethod === 'Cash' && typeof sale.amountReceived === 'number' && sale.amountReceived > 0 && (
+              {/* Cash Paid & Change Returned or Due Breakdown */}
+              {sale.paymentMethod === 'Due' && (
+                <>
+                  <div className="flex justify-between text-[11px] text-slate-600 pt-0.5">
+                    <span>Paid Amount (পরিশোধিত)</span>
+                    <span className="font-mono tabular-nums font-semibold text-slate-800">
+                      {storeInfo.currency} 0
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-[11px] text-rose-700 font-bold">
+                    <span>Due Amount (বকেয়া/বাকি)</span>
+                    <span className="font-mono tabular-nums">
+                      {storeInfo.currency} {sale.total.toLocaleString()}
+                    </span>
+                  </div>
+                </>
+              )}
+
+              {sale.paymentMethod !== 'Due' && typeof sale.amountReceived === 'number' && sale.amountReceived < sale.total && (
+                <>
+                  <div className="flex justify-between text-[11px] text-slate-600 pt-0.5">
+                    <span>Paid Amount (পরিশোধিত)</span>
+                    <span className="font-mono tabular-nums font-semibold text-slate-800">
+                      {storeInfo.currency} {sale.amountReceived.toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-[11px] text-rose-700 font-bold">
+                    <span>Due Amount (অবশিষ্ট বাকি)</span>
+                    <span className="font-mono tabular-nums">
+                      {storeInfo.currency} {(sale.total - sale.amountReceived).toLocaleString()}
+                    </span>
+                  </div>
+                </>
+              )}
+
+              {sale.paymentMethod === 'Cash' && typeof sale.amountReceived === 'number' && sale.amountReceived >= sale.total && (
                 <>
                   <div className="flex justify-between text-[11px] text-slate-600 pt-0.5">
                     <span>Cash Paid (টাকা গ্রহন)</span>
@@ -372,6 +406,15 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                     </div>
                   )}
                 </>
+              )}
+
+              {(sale.paymentMethod === 'bKash' || sale.paymentMethod === 'Nagad') && (
+                <div className="flex justify-between text-[11px] text-slate-600 pt-0.5">
+                  <span>Digital Paid (পরিশোধিত)</span>
+                  <span className="font-mono tabular-nums font-semibold text-slate-800">
+                    {storeInfo.currency} {sale.total.toLocaleString()}
+                  </span>
+                </div>
               )}
             </div>
 

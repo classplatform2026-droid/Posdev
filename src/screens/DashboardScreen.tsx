@@ -68,7 +68,7 @@ export const DashboardScreen: React.FC = () => {
   const productCostMap = useMemo(() => {
     const map = new Map<string, number>();
     products.forEach((p) => {
-      map.set(p.id, typeof p.costPrice === 'number' && p.costPrice > 0 ? p.costPrice : p.price * 0.7);
+      map.set(p.id, typeof p.costPrice === 'number' && p.costPrice >= 0 ? p.costPrice : 0);
     });
     return map;
   }, [products]);
@@ -290,10 +290,17 @@ export const DashboardScreen: React.FC = () => {
     };
   }, [filteredSales, productCostMap]);
 
+  const netSalesRevenue = useMemo(() => {
+    return filteredSales.reduce((acc, s) => {
+      const net = (s.total || 0) - (s.taxAmount || 0);
+      return acc + Math.max(0, net);
+    }, 0);
+  }, [filteredSales]);
+
   const profitMarginPercent = useMemo(() => {
-    if (salesTotal <= 0) return 0;
-    return Math.round((profitTotal / salesTotal) * 100);
-  }, [profitTotal, salesTotal]);
+    if (netSalesRevenue <= 0) return 0;
+    return Math.round((profitTotal / netSalesRevenue) * 100);
+  }, [profitTotal, netSalesRevenue]);
 
   const missingCostCount = useMemo(() => {
     return products.filter((p) => typeof p.costPrice !== 'number' || p.costPrice <= 0).length;

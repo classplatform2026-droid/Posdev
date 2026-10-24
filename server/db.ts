@@ -2042,10 +2042,13 @@ export const SalesRepo = {
     cache.invalidateSales(sale.storeId);
     cache.invalidateProducts(sale.storeId);
 
-    // Auto-record in Due Book / Customer Ledger if paymentMethod is 'Due' or partial
+    // Auto-record in Due Book / Customer Ledger if paymentMethod is 'Due' or partial cash payment
+    const isDigital = sale.paymentMethod === 'bKash' || sale.paymentMethod === 'Nagad';
     const dueAmount =
       sale.paymentMethod === 'Due'
         ? sale.total
+        : isDigital
+        ? 0
         : typeof sale.amountReceived === 'number' && sale.amountReceived < sale.total
         ? sale.total - sale.amountReceived
         : 0;
@@ -2087,8 +2090,34 @@ export const SalesRepo = {
       await ProductsRepo.incrementStock(storeId, item.productId, item.quantity);
     }
 
+    // Auto-reverse customer due if the refunded sale was Due or had an unpaid balance
+    const wasDigital = sale.paymentMethod === 'bKash' || sale.paymentMethod === 'Nagad';
+    const dueAmountToReverse =
+      sale.paymentMethod === 'Due'
+        ? sale.total
+        : wasDigital
+        ? 0
+        : typeof sale.amountReceived === 'number' && sale.amountReceived < sale.total
+        ? sale.total - sale.amountReceived
+        : 0;
+
+    if (dueAmountToReverse > 0 && (sale.customerPhone || sale.customerName)) {
+      try {
+        await CustomersRepo.reverseDueTransaction(storeId, {
+          customerPhone: sale.customerPhone,
+          customerName: sale.customerName,
+          amount: dueAmountToReverse,
+          invoiceNo: sale.invoiceNo,
+          note: `রিফান্ড সমন্বয় - বকেয়া কর্তন (Invoice #${sale.invoiceNo})`,
+        });
+      } catch (err) {
+        console.warn('[CustomersRepo] Failed to reverse due for refund:', err);
+      }
+    }
+
     cache.invalidateSales(storeId);
     cache.invalidateProducts(storeId);
+    cache.invalidateCustomers(storeId);
     return normalizeDoc<SaleDoc>(sale);
   },
 };
@@ -2363,6 +2392,77 @@ export const CustomersRepo = {
     cache.invalidateCustomers(storeId);
     const updated = (await CustomersRepo.findById(storeId, customer._id))!;
     return { customer: updated, transaction: newTx };
+  },
+
+  async reverseDueTransaction(
+    storeId: string,
+    params: {
+      customerPhone?: string;
+      customerName?: string;
+      amount: number;
+      invoiceNo?: string;
+      note?: string;
+    }
+  ): Promise<CustomerDoc | null> {
+    const cleanPhone = (params.customerPhone || '').trim();
+    if (!cleanPhone && !params.customerName) return null;
+
+    let customer: CustomerDoc | null = null;
+    if (cleanPhone && cleanPhone !== 'N/A') {
+      customer = await CustomersRepo.findByPhone(storeId, cleanPhone);
+    }
+    if (!customer && params.customerName && params.customerName !== 'Customer') {
+      const all = await CustomersRepo.getAll(storeId);
+      customer = all.find((c) => c.name.toLowerCase() === params.customerName!.trim().toLowerCase()) || null;
+    }
+
+    if (!customer) return null;
+
+    const reverseAmount = Math.max(0, Number(params.amount) || 0);
+    if (reverseAmount <= 0) return customer;
+
+    const now = new Date().toISOString();
+    const newDue = Math.max(0, (customer.totalDue || 0) - reverseAmount);
+
+    const newTx: CustomerTransactionDoc = {
+      _id: `tx_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+      customerId: customer._id,
+      storeId,
+      type: 'payment',
+      amount: reverseAmount,
+      balanceAfter: newDue,
+      date: now,
+      invoiceNo: params.invoiceNo,
+      note: params.note || (params.invoiceNo ? `রিফান্ড সমন্বয় - বকেয়া কর্তন (Invoice #${params.invoiceNo})` : 'রিফান্ড সমন্বয়'),
+    };
+
+    const transactions = [newTx, ...(customer.transactions || [])];
+
+    if (isUsingRemoteMongo && nativeDb) {
+      await nativeDb.collection<any>('customers').updateOne(
+        { _id: customer._id },
+        {
+          $set: {
+            totalDue: newDue,
+            lastTransactionDate: now,
+            updatedAt: now,
+            transactions,
+          },
+        }
+      );
+    } else {
+      const found = (localDb.customers || []).find((c) => c._id === customer!._id);
+      if (found) {
+        found.totalDue = newDue;
+        found.lastTransactionDate = now;
+        found.updatedAt = now;
+        found.transactions = transactions;
+        saveLocalDb();
+      }
+    }
+
+    cache.invalidateCustomers(storeId);
+    return (await CustomersRepo.findById(storeId, customer._id))!;
   },
 
   async delete(storeId: string, id: string): Promise<boolean> {

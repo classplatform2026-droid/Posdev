@@ -106,8 +106,14 @@ export const SalesScreen: React.FC = () => {
       .reduce((sum, s) => sum + getSaleCost(s), 0);
   }, [filteredSales, productCostMap]);
 
-  const currentProfitMargin = currentSalesTotal > 0
-    ? Math.round((currentSalesProfit / currentSalesTotal) * 100)
+  const currentSalesNetRevenue = useMemo(() => {
+    return filteredSales
+      .filter((s) => s.status === 'completed')
+      .reduce((sum, s) => sum + Math.max(0, (s.total || 0) - (s.taxAmount || 0)), 0);
+  }, [filteredSales]);
+
+  const currentProfitMargin = currentSalesNetRevenue > 0
+    ? Math.round((currentSalesProfit / currentSalesNetRevenue) * 100)
     : 0;
 
   const completedCount = filteredSales.filter((s) => s.status === 'completed').length;
