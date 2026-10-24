@@ -21,6 +21,7 @@ import {
   TrendingDown,
   Hash,
   Sparkles,
+  AlertCircle,
 } from 'lucide-react';
 import { usePos } from '../context/PosContext';
 import { ProductThumb } from '../components/ProductThumb';
@@ -141,6 +142,70 @@ export const ProductsScreen: React.FC = () => {
       return matchCat && matchQuery && matchStock;
     });
   }, [products, selectedCategory, search, filterStockStatus]);
+
+  // Quick Buying Price / Selling Price Update Modal
+  const [quickPriceProduct, setQuickPriceProduct] = useState<Product | null>(null);
+  const [quickCostPrice, setQuickCostPrice] = useState<string>('');
+  const [quickSellingPrice, setQuickSellingPrice] = useState<string>('');
+  const [isSavingQuickPrice, setIsSavingQuickPrice] = useState(false);
+
+  const openQuickPriceModal = (product: Product) => {
+    setQuickPriceProduct(product);
+    setQuickCostPrice((product.costPrice || 0).toString());
+    setQuickSellingPrice((product.price || 0).toString());
+  };
+
+  const handleSaveQuickPrice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickPriceProduct) return;
+    setIsSavingQuickPrice(true);
+    try {
+      const cost = parseFloat(quickCostPrice) || 0;
+      const price = parseFloat(quickSellingPrice) || 0;
+      await updateProduct(quickPriceProduct.id, {
+        costPrice: cost,
+        price: price,
+      });
+      showToast(`"${quickPriceProduct.name}" এর ক্রয় ও বিক্রয় মূল্য আপডেট হয়েছে!`);
+      setQuickPriceProduct(null);
+    } catch (err: any) {
+      showToast(err.message || 'ক্রয় মূল্য আপডেট করা সম্ভব হয়নি।');
+    } finally {
+      setIsSavingQuickPrice(false);
+    }
+  };
+
+  const inventoryStats = useMemo(() => {
+    let totalBuyingValue = 0;
+    let totalRetailValue = 0;
+    let lowStockCount = 0;
+    let missingCostCount = 0;
+
+    products.forEach((p) => {
+      const stock = Math.max(0, p.stock || 0);
+      const cost = typeof p.costPrice === 'number' && p.costPrice >= 0 ? p.costPrice : 0;
+      if (!p.costPrice || p.costPrice <= 0) {
+        missingCostCount += 1;
+      }
+      totalBuyingValue += cost * stock;
+      totalRetailValue += (p.price || 0) * stock;
+      if (stock <= (p.lowStockThreshold || 5)) {
+        lowStockCount += 1;
+      }
+    });
+
+    const potentialProfit = Math.max(0, totalRetailValue - totalBuyingValue);
+    const overallMargin = totalRetailValue > 0 ? ((potentialProfit / totalRetailValue) * 100).toFixed(1) : '0';
+
+    return {
+      totalBuyingValue,
+      totalRetailValue,
+      potentialProfit,
+      overallMargin,
+      lowStockCount,
+      missingCostCount,
+    };
+  }, [products]);
 
   const popularIcons = useMemo(() => {
     return PRODUCT_ICON_OPTIONS.filter((item) => POPULAR_ICON_IDS.includes(item.id));
@@ -430,6 +495,52 @@ export const ProductsScreen: React.FC = () => {
         </div>
       </div>
 
+      {/* Inventory Valuation & Potential Profit Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+        <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-2xs">
+          <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
+            <span>মোট ইনভেন্টরি পণ্য</span>
+            <Package className="w-4 h-4 text-blue-600" />
+          </div>
+          <div className="flex items-baseline gap-2 mt-1.5">
+            <span className="text-xl sm:text-2xl font-mono font-black text-slate-900">
+              {products.length}
+            </span>
+            <span className="text-xs text-slate-400 font-medium">আইটেম</span>
+          </div>
+        </div>
+
+        <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-2xs">
+          <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
+            <span>মোট ক্রয়মূল্য স্টক ইনভেস্টমেন্ট</span>
+            <TrendingDown className="w-4 h-4 text-slate-500" />
+          </div>
+          <div className="flex items-baseline gap-1 mt-1.5">
+            <span className="text-xl sm:text-2xl font-mono font-black text-slate-800">
+              {storeInfo.currency} {inventoryStats.totalBuyingValue.toLocaleString()}
+            </span>
+          </div>
+          <div className="text-[11px] text-slate-400 mt-0.5">
+            কেনা দাম অনুযায়ী মজুদ পণ্যের মোট মূল্য
+          </div>
+        </div>
+
+        <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-2xs">
+          <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
+            <span>সম্ভাব্য মোট মুনাফা (Potential Profit)</span>
+            <TrendingUp className="w-4 h-4 text-emerald-600" />
+          </div>
+          <div className="flex items-baseline gap-1 mt-1.5">
+            <span className="text-xl sm:text-2xl font-mono font-black text-emerald-600">
+              +{storeInfo.currency} {inventoryStats.potentialProfit.toLocaleString()}
+            </span>
+          </div>
+          <div className="text-[11px] text-emerald-700 font-bold mt-0.5">
+            গড় মার্জিন: {inventoryStats.overallMargin}%
+          </div>
+        </div>
+      </div>
+
       {/* Search & Filter Toolbar */}
       <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-2xs space-y-3">
         <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
@@ -509,8 +620,10 @@ export const ProductsScreen: React.FC = () => {
             <div className="md:hidden divide-y divide-slate-100">
               {filteredProducts.map((p) => {
                 const isLow = p.stock <= p.lowStockThreshold;
+                const cost = typeof p.costPrice === 'number' ? p.costPrice : 0;
+                const profit = p.price - cost;
                 return (
-                  <div key={p.id} className="p-3.5 space-y-2.5">
+                  <div key={p.id} className="p-3.5 space-y-2.5 flex flex-col justify-between">
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-center gap-2.5 min-w-0 flex-1">
                         <ProductThumb
@@ -532,12 +645,27 @@ export const ProductsScreen: React.FC = () => {
                         </div>
                       </div>
 
-                      <div className="text-right shrink-0">
+                      <div
+                        onClick={() => openQuickPriceModal(p)}
+                        className="text-right shrink-0 cursor-pointer p-1 -m-1 rounded-xl hover:bg-blue-50/60 transition-colors"
+                        title="ক্রয় মূল্য ও বিক্রয় মূল্য পরিবর্তন করুন (Click to edit)"
+                      >
                         <span className="font-mono font-bold text-sm text-slate-900 block">
                           {storeInfo.currency} {p.price.toLocaleString()}
                         </span>
-                        <span className="text-[10px] text-slate-400 font-mono">
-                          per {p.unit || 'Pcs'}
+                        <div className="text-[10px] text-slate-500 font-mono mt-0.5">
+                          ক্রয়: {storeInfo.currency} {cost.toLocaleString()}
+                        </div>
+                        <span
+                          className={`text-[10px] font-bold font-mono px-1.5 py-0.5 rounded inline-block mt-0.5 ${
+                            profit > 0
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : profit < 0
+                              ? 'bg-rose-50 text-rose-700'
+                              : 'bg-slate-100 text-slate-600'
+                          }`}
+                        >
+                          লাভ: {profit > 0 ? '+' : ''}{storeInfo.currency}{profit.toLocaleString()}
                         </span>
                       </div>
                     </div>
@@ -607,7 +735,9 @@ export const ProductsScreen: React.FC = () => {
                     <th className="py-3.5 px-4 sm:px-6">Product</th>
                     <th className="py-3.5 px-4">Category</th>
                     <th className="py-3.5 px-4">SKU / Barcode</th>
-                    <th className="py-3.5 px-4 text-right">Selling Price</th>
+                    <th className="py-3.5 px-4 text-right">ক্রয় মূল্য (Cost)</th>
+                    <th className="py-3.5 px-4 text-right">বিক্রয় মূল্য (Price)</th>
+                    <th className="py-3.5 px-4 text-right">মুনাফা (Profit)</th>
                     <th className="py-3.5 px-4 text-center">Stock</th>
                     <th className="py-3.5 px-4 sm:px-6 text-right">Actions</th>
                   </tr>
@@ -615,6 +745,9 @@ export const ProductsScreen: React.FC = () => {
                 <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
                   {filteredProducts.map((p) => {
                     const isLow = p.stock <= p.lowStockThreshold;
+                    const cost = typeof p.costPrice === 'number' ? p.costPrice : 0;
+                    const profit = p.price - cost;
+                    const margin = p.price > 0 ? Math.round((profit / p.price) * 100) : 0;
                     return (
                       <tr key={p.id} className="hover:bg-slate-50/60 transition-colors">
                         <td className="py-3 px-4 sm:px-6">
@@ -643,8 +776,39 @@ export const ProductsScreen: React.FC = () => {
                           <div>{p.sku}</div>
                           {p.barcode && <div className="text-[10px] text-slate-400">{p.barcode}</div>}
                         </td>
-                        <td className="py-3 px-4 text-right font-mono font-bold text-slate-900">
-                          {storeInfo.currency} {p.price.toLocaleString()}
+                        <td
+                          onClick={() => openQuickPriceModal(p)}
+                          className="py-3 px-4 text-right font-mono text-slate-600 text-xs cursor-pointer hover:bg-blue-50/50 transition-colors group"
+                          title="ক্রয় মূল্য পরিবর্তন করতে ক্লিক করুন"
+                        >
+                          <span className="group-hover:text-blue-600 group-hover:underline decoration-dotted font-semibold">
+                            {storeInfo.currency} {cost.toLocaleString()}
+                          </span>
+                        </td>
+                        <td
+                          onClick={() => openQuickPriceModal(p)}
+                          className="py-3 px-4 text-right font-mono font-bold text-slate-900 cursor-pointer hover:bg-blue-50/50 transition-colors group"
+                          title="বিক্রয় মূল্য পরিবর্তন করতে ক্লিক করুন"
+                        >
+                          <span className="group-hover:text-blue-600 group-hover:underline decoration-dotted">
+                            {storeInfo.currency} {p.price.toLocaleString()}
+                          </span>
+                        </td>
+                        <td
+                          onClick={() => openQuickPriceModal(p)}
+                          className="py-3 px-4 text-right font-mono cursor-pointer hover:bg-blue-50/50 transition-colors group"
+                          title="মুনাফা দেখতে বা ক্রয় মূল্য পরিবর্তন করতে ক্লিক করুন"
+                        >
+                          <span
+                            className={`font-black text-xs block group-hover:underline decoration-dotted ${
+                              profit > 0 ? 'text-emerald-600' : profit < 0 ? 'text-rose-600' : 'text-slate-500'
+                            }`}
+                          >
+                            {profit > 0 ? '+' : ''}{storeInfo.currency}{profit.toLocaleString()}
+                          </span>
+                          <span className="text-[10px] text-slate-400">
+                            {margin}% margin
+                          </span>
                         </td>
                         <td className="py-3 px-4 text-center">
                           <div className="inline-flex items-center gap-1.5">
@@ -670,6 +834,15 @@ export const ProductsScreen: React.FC = () => {
                         </td>
                         <td className="py-3 px-4 sm:px-6 text-right">
                           <div className="flex items-center justify-end gap-1">
+                            {/* Quick Price & Cost Edit Button */}
+                            <button
+                              type="button"
+                              title="ক্রয় ও বিক্রয় মূল্য পরিবর্তন (Set Buying Price & Profit)"
+                              onClick={() => openQuickPriceModal(p)}
+                              className="p-1.5 text-slate-400 hover:text-emerald-600 rounded-lg hover:bg-emerald-50 transition-colors cursor-pointer"
+                            >
+                              <TrendingUp className="w-4 h-4" />
+                            </button>
                             {isFeatureEnabled('feat_stock_adjust') && (
                               <button
                                 type="button"
@@ -1091,10 +1264,12 @@ export const ProductsScreen: React.FC = () => {
                 />
               </div>
 
-              {/* CATEGORY & SELLING PRICE */}
+              {/* CATEGORY & UNIT */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1">Category</label>
+                  <label className="text-xs font-bold text-slate-700 block mb-1">
+                    Category (ক্যাটাগরি) *
+                  </label>
                   <select
                     value={formCategory}
                     onChange={(e) => setFormCategory(e.target.value)}
@@ -1109,19 +1284,123 @@ export const ProductsScreen: React.FC = () => {
                 </div>
                 <div>
                   <label className="text-xs font-bold text-slate-700 block mb-1">
-                    Selling Price ({storeInfo.currency}) *
+                    Unit (পরিমাপ একক)
                   </label>
-                  <input
-                    type="number"
-                    step="any"
-                    min="0"
-                    required
-                    value={formPrice}
-                    onChange={(e) => setFormPrice(e.target.value)}
-                    placeholder="120"
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                  />
+                  <select
+                    value={formUnit}
+                    onChange={(e) => setFormUnit(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                  >
+                    {COMMON_UNITS.map((u) => (
+                      <option key={u} value={u}>
+                        {u}
+                      </option>
+                    ))}
+                  </select>
                 </div>
+              </div>
+
+              {/* PRICING & PROFIT BLOCK - PROMINENT & DIRECT */}
+              <div className="p-3.5 bg-gradient-to-br from-blue-50/70 to-indigo-50/50 border border-blue-200/80 rounded-2xl space-y-3 shadow-2xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                    <TrendingUp className="w-4 h-4 text-blue-600" />
+                    <span>মূল্য ও প্রফিট হিসাব (Pricing & Profit)</span>
+                  </span>
+                  <span className="text-[11px] text-blue-700 font-semibold bg-white/80 px-2 py-0.5 rounded-md border border-blue-200/50">
+                    লাভ নির্ভর করবে ক্রয় মূল্যের উপর
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-xs font-bold text-slate-700 block mb-1">
+                      Buying Price / ক্রয় মূল্য ({storeInfo.currency}) *
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-mono font-bold text-slate-400">
+                        {storeInfo.currency}
+                      </span>
+                      <input
+                        type="number"
+                        step="any"
+                        min="0"
+                        required
+                        value={formCostPrice}
+                        onChange={(e) => setFormCostPrice(e.target.value)}
+                        placeholder="70"
+                        className="w-full pl-8 pr-3 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-mono font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="text-xs font-bold text-slate-700 block mb-1">
+                      Selling Price / বিক্রয় মূল্য ({storeInfo.currency}) *
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-mono font-bold text-blue-600">
+                        {storeInfo.currency}
+                      </span>
+                      <input
+                        type="number"
+                        step="any"
+                        min="0"
+                        required
+                        value={formPrice}
+                        onChange={(e) => setFormPrice(e.target.value)}
+                        placeholder="100"
+                        className="w-full pl-8 pr-3 py-2.5 bg-white border border-blue-300 rounded-xl text-sm font-mono font-bold text-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* LIVE DYNAMIC PROFIT PREVIEW CARD */}
+                {(() => {
+                  const buy = parseFloat(formCostPrice) || 0;
+                  const sell = parseFloat(formPrice) || 0;
+                  const unitProfit = sell - buy;
+                  const margin = sell > 0 ? ((unitProfit / sell) * 100).toFixed(1) : '0';
+                  const markup = buy > 0 ? ((unitProfit / buy) * 100).toFixed(1) : '0';
+
+                  if (unitProfit > 0) {
+                    return (
+                      <div className="p-2.5 bg-emerald-50 border border-emerald-200/90 rounded-xl flex items-center justify-between text-xs animate-in fade-in">
+                        <div className="flex items-center gap-1.5">
+                          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                          <span className="font-bold text-emerald-900">একক নিট লাভ (Unit Profit):</span>
+                          <span className="font-mono font-black text-sm text-emerald-700">
+                            +{storeInfo.currency} {unitProfit.toLocaleString()}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1 font-mono font-bold text-[11px] text-emerald-800 bg-emerald-100/80 px-2 py-0.5 rounded-lg">
+                          <span>{margin}% মার্জিন</span>
+                          <span className="text-emerald-500">•</span>
+                          <span>+{markup}% লাভ</span>
+                        </div>
+                      </div>
+                    );
+                  } else if (unitProfit < 0) {
+                    return (
+                      <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl flex items-center justify-between text-xs text-rose-800 animate-in fade-in">
+                        <div className="flex items-center gap-1.5 font-bold">
+                          <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                          <span>সতর্কতা: বিক্রয় মূল্য ক্রয় মূল্যের চেয়ে কম!</span>
+                        </div>
+                        <span className="font-mono font-black text-rose-700">
+                          লোকসান: -{storeInfo.currency} {Math.abs(unitProfit).toLocaleString()}
+                        </span>
+                      </div>
+                    );
+                  } else {
+                    return (
+                      <div className="p-2 bg-white/80 border border-slate-200 rounded-xl text-xs text-slate-500 font-medium text-center">
+                        ক্রয় ও বিক্রয় মূল্য সমান (লাভ ৳০)
+                      </div>
+                    );
+                  }
+                })()}
               </div>
 
               {/* STOCK QUANTITY & BARCODE IN A BALANCED GRID */}
@@ -1174,7 +1453,7 @@ export const ProductsScreen: React.FC = () => {
                 </div>
               </div>
 
-              {/* COLLAPSIBLE MORE OPTIONS (BUYING PRICE, UNIT, THRESHOLD) */}
+              {/* COLLAPSIBLE MORE OPTIONS (LOW STOCK ALERT THRESHOLD) */}
               <div className="pt-1">
                 <button
                   type="button"
@@ -1189,57 +1468,23 @@ export const ProductsScreen: React.FC = () => {
                   ) : (
                     <>
                       <ChevronDown className="w-3.5 h-3.5" />
-                      <span>More options (Cost Price, Unit, Alert Threshold)</span>
+                      <span>More options (Low Stock Alert Threshold)</span>
                     </>
                   )}
                 </button>
 
                 {showMoreOptions && (
-                  <div className="mt-3 p-3.5 bg-slate-50/60 border border-slate-200/80 rounded-2xl space-y-3 animate-in fade-in duration-150">
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="text-[11px] font-bold text-slate-600 block mb-1">
-                          Buying Cost ({storeInfo.currency})
-                        </label>
-                        <input
-                          type="number"
-                          step="any"
-                          min="0"
-                          value={formCostPrice}
-                          onChange={(e) => setFormCostPrice(e.target.value)}
-                          className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-mono"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-[11px] font-bold text-slate-600 block mb-1">
-                          Unit
-                        </label>
-                        <select
-                          value={formUnit}
-                          onChange={(e) => setFormUnit(e.target.value)}
-                          className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold"
-                        >
-                          {COMMON_UNITS.map((u) => (
-                            <option key={u} value={u}>
-                              {u}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="text-[11px] font-bold text-slate-600 block mb-1">
-                        Low Stock Alert Threshold
-                      </label>
-                      <input
-                        type="number"
-                        min="1"
-                        value={formThreshold}
-                        onChange={(e) => setFormThreshold(e.target.value)}
-                        className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-mono"
-                      />
-                    </div>
+                  <div className="mt-3 p-3 bg-slate-50/60 border border-slate-200/80 rounded-2xl space-y-2 animate-in fade-in duration-150">
+                    <label className="text-[11px] font-bold text-slate-600 block mb-1">
+                      Low Stock Alert Threshold (কম স্টকের সতর্কবার্তা সীমা)
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      value={formThreshold}
+                      onChange={(e) => setFormThreshold(e.target.value)}
+                      className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-mono"
+                    />
                   </div>
                 )}
               </div>
@@ -1531,6 +1776,135 @@ export const ProductsScreen: React.FC = () => {
             showToast(`বারকোড স্ক্যান সম্পন্ন: ${code}`);
           }}
         />
+      )}
+
+      {/* QUICK BUYING & SELLING PRICE MODAL */}
+      {quickPriceProduct && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in">
+          <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden animate-in zoom-in-95">
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center font-bold">
+                  <TrendingUp className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-slate-900 text-sm sm:text-base">
+                    ক্রয় ও বিক্রয় মূল্য নির্ধারণ
+                  </h3>
+                  <p className="text-xs text-slate-400 truncate max-w-[240px]">
+                    {quickPriceProduct.name}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQuickPriceProduct(null)}
+                className="p-1 rounded-xl text-slate-400 hover:text-slate-700 transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveQuickPrice} className="p-5 space-y-4">
+              <div className="p-3 bg-blue-50/70 border border-blue-200/80 rounded-2xl text-xs text-blue-900 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+                <p className="leading-relaxed">
+                  পণ্য বিক্রির সময় <strong>ক্রয় মূল্য</strong> ও বিক্রয় মূল্যের পার্থক্যের উপর ভিত্তি করে স্বয়ংক্রিয়ভাবে আপনার <strong>নিট লাভ (Profit)</strong> হিসাব হবে।
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-bold text-slate-700 block mb-1">
+                    ক্রয় মূল্য (Buying Price) *
+                  </label>
+                  <div className="relative">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-mono font-bold text-slate-400">
+                      {storeInfo.currency}
+                    </span>
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      required
+                      autoFocus
+                      value={quickCostPrice}
+                      onChange={(e) => setQuickCostPrice(e.target.value)}
+                      placeholder="0"
+                      className="w-full pl-8 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="text-xs font-bold text-slate-700 block mb-1">
+                    বিক্রয় মূল্য (Selling Price) *
+                  </label>
+                  <div className="relative">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-mono font-bold text-blue-600">
+                      {storeInfo.currency}
+                    </span>
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      required
+                      value={quickSellingPrice}
+                      onChange={(e) => setQuickSellingPrice(e.target.value)}
+                      placeholder="0"
+                      className="w-full pl-8 pr-3 py-2 bg-slate-50 border border-blue-300 rounded-xl text-sm font-mono font-bold text-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Live Profit Preview */}
+              {(() => {
+                const buy = parseFloat(quickCostPrice) || 0;
+                const sell = parseFloat(quickSellingPrice) || 0;
+                const unitProfit = sell - buy;
+                const margin = sell > 0 ? ((unitProfit / sell) * 100).toFixed(1) : '0';
+
+                return (
+                  <div className={`p-3 rounded-2xl border text-xs flex items-center justify-between ${
+                    unitProfit > 0
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                      : unitProfit < 0
+                      ? 'bg-rose-50 border-rose-200 text-rose-900'
+                      : 'bg-slate-50 border-slate-200 text-slate-700'
+                  }`}>
+                    <div>
+                      <span className="font-semibold block text-[11px] text-slate-500">প্রতি এককে সম্ভাব্য মুনাফা:</span>
+                      <span className="font-mono font-black text-sm">
+                        {unitProfit > 0 ? '+' : ''}{storeInfo.currency} {unitProfit.toLocaleString()}
+                      </span>
+                    </div>
+                    <span className="font-mono font-bold px-2 py-1 rounded-lg bg-white border border-slate-200/80 text-[11px]">
+                      {margin}% মার্জিন
+                    </span>
+                  </div>
+                );
+              })()}
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setQuickPriceProduct(null)}
+                  className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl border border-slate-200 transition-colors cursor-pointer"
+                >
+                  বাতিল (Cancel)
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingQuickPrice}
+                  className="px-4 py-2 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition-colors shadow-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <span>{isSavingQuickPrice ? 'সংরক্ষণ হচ্ছে...' : 'সংরক্ষণ করুন (Save)'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );

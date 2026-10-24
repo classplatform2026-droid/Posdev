@@ -1,4 +1,4 @@
-import { Sale, Product } from '../types';
+import { Sale, Product, Customer } from '../types';
 
 export interface OfflineSaleItem {
   productId: string;
@@ -225,6 +225,21 @@ export function cacheSalesLocally(sales: Sale[]) {
 export function getLocallyCachedSales(): Sale[] | null {
   try {
     const raw = localStorage.getItem('shoppos_cached_sales');
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function cacheCustomersLocally(customers: Customer[]) {
+  try {
+    localStorage.setItem('shoppos_cached_customers', JSON.stringify(customers));
+  } catch {}
+}
+
+export function getLocallyCachedCustomers(): Customer[] | null {
+  try {
+    const raw = localStorage.getItem('shoppos_cached_customers');
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;

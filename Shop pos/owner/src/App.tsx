@@ -10,6 +10,7 @@ import { DashboardScreen } from './screens/DashboardScreen';
 import { PosScreen } from './screens/PosScreen';
 import { ProductsScreen } from './screens/ProductsScreen';
 import { SalesScreen } from './screens/SalesScreen';
+import { DueScreen } from './screens/DueScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
 import { LoginScreen } from './screens/LoginScreen';
 import { AdminLayout } from './admin/AdminLayout';
@@ -48,6 +49,8 @@ const MainLayout: React.FC = () => {
         return 'Search catalog products...';
       case 'sales':
         return 'Search invoice number or customer...';
+      case 'due':
+        return 'কাস্টমারের নাম বা ফোন দিয়ে খুঁজুন...';
       default:
         return 'Search anything in shop...';
     }
@@ -163,7 +166,7 @@ const MainLayout: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => {
-                    const screens: ScreenType[] = ['dashboard', 'pos', 'products', 'sales', 'settings'];
+                    const screens: ScreenType[] = ['dashboard', 'pos', 'due', 'products', 'sales', 'settings'];
                     const firstAvailable = screens.find((s) => isPageEnabled(s)) || 'dashboard';
                     setActiveScreen(firstAvailable);
                   }}
@@ -182,6 +185,7 @@ const MainLayout: React.FC = () => {
                     onOpenBarcodeModal={() => setBarcodeModalOpen(true)}
                   />
                 )}
+                {activeScreen === 'due' && <DueScreen />}
                 {activeScreen === 'products' && <ProductsScreen />}
                 {activeScreen === 'sales' && <SalesScreen />}
                 {activeScreen === 'settings' && <SettingsScreen />}

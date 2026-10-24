@@ -139,6 +139,16 @@ class CacheService {
     }
   }
 
+  invalidateCustomers(storeId?: string): void {
+    if (storeId) {
+      this.del(`customers:${storeId}`);
+      this.invalidatePattern(`customer:${storeId}`);
+    } else {
+      this.invalidatePattern('customers:');
+      this.invalidatePattern('customer:');
+    }
+  }
+
   invalidateSales(storeId?: string): void {
     if (storeId) {
       this.del(`sales:${storeId}`);

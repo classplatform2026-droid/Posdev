@@ -16,6 +16,7 @@ import {
   ArrowDownRight,
   Sparkles,
   ExternalLink,
+  BookOpen,
 } from 'lucide-react';
 import { usePos } from '../context/PosContext';
 import { ProductThumb } from '../components/ProductThumb';
@@ -24,6 +25,7 @@ export const DashboardScreen: React.FC = () => {
   const {
     sales,
     products,
+    customers,
     storeInfo,
     currentUser,
     setActiveScreen,
@@ -66,10 +68,15 @@ export const DashboardScreen: React.FC = () => {
   const productCostMap = useMemo(() => {
     const map = new Map<string, number>();
     products.forEach((p) => {
-      map.set(p.id, typeof p.costPrice === 'number' && p.costPrice > 0 ? p.costPrice : p.price * 0.7);
+      map.set(p.id, typeof p.costPrice === 'number' && p.costPrice >= 0 ? p.costPrice : 0);
     });
     return map;
   }, [products]);
+
+  // Total outstanding due across all customers
+  const totalCustomerDue = useMemo(() => {
+    return (customers || []).reduce((acc, c) => acc + (c.totalDue || 0), 0);
+  }, [customers]);
 
   // Card Labels based on Date Filter
   const cardLabels = useMemo(() => {
@@ -253,32 +260,51 @@ export const DashboardScreen: React.FC = () => {
     return Math.round(((salesTotal - prevSalesTotal) / prevSalesTotal) * 100);
   }, [salesTotal, prevSalesTotal]);
 
-  // Accurate Profit Calculation
-  const profitTotal = useMemo(() => {
-    return filteredSales.reduce((acc, s) => {
+  // Accurate Profit & Cost Calculation - strictly depends on Buying Price (costPrice)
+  const { profitTotal, costTotal } = useMemo(() => {
+    let totalProfit = 0;
+    let totalCost = 0;
+    filteredSales.forEach((s) => {
       let saleProfit = 0;
+      let saleCost = 0;
       if (s.items && s.items.length > 0) {
         s.items.forEach((item) => {
           const cost =
             typeof item.costPrice === 'number' && item.costPrice >= 0
               ? item.costPrice
-              : (productCostMap.get(item.productId) ?? item.unitPrice * 0.7);
-          saleProfit += (item.unitPrice - cost) * (item.quantity || 1);
+              : (productCostMap.get(item.productId) ?? 0);
+          const qty = item.quantity || 1;
+          saleCost += cost * qty;
+          saleProfit += (item.unitPrice - cost) * qty;
         });
         if (s.discountAmount) {
           saleProfit -= s.discountAmount;
         }
-      } else {
-        saleProfit = s.total * 0.28;
       }
-      return acc + Math.max(0, saleProfit);
-    }, 0);
+      totalProfit += saleProfit;
+      totalCost += saleCost;
+    });
+    return {
+      profitTotal: Math.round(totalProfit),
+      costTotal: Math.round(totalCost),
+    };
   }, [filteredSales, productCostMap]);
 
+  const netSalesRevenue = useMemo(() => {
+    return filteredSales.reduce((acc, s) => {
+      const net = (s.total || 0) - (s.taxAmount || 0);
+      return acc + Math.max(0, net);
+    }, 0);
+  }, [filteredSales]);
+
   const profitMarginPercent = useMemo(() => {
-    if (salesTotal <= 0) return 0;
-    return Math.round((profitTotal / salesTotal) * 100);
-  }, [profitTotal, salesTotal]);
+    if (netSalesRevenue <= 0) return 0;
+    return Math.round((profitTotal / netSalesRevenue) * 100);
+  }, [profitTotal, netSalesRevenue]);
+
+  const missingCostCount = useMemo(() => {
+    return products.filter((p) => typeof p.costPrice !== 'number' || p.costPrice <= 0).length;
+  }, [products]);
 
   const ordersCount = filteredSales.length;
   const averageOrderValue = useMemo(() => {
@@ -620,6 +646,19 @@ export const DashboardScreen: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2.5 self-start sm:self-auto flex-wrap">
+          {/* Quick Due Book Link */}
+          {totalCustomerDue > 0 && (
+            <button
+              type="button"
+              onClick={() => setActiveScreen('due')}
+              className="flex items-center gap-1.5 px-3 py-2 bg-rose-50 hover:bg-rose-100 border border-rose-200/80 rounded-xl text-xs font-bold text-rose-700 shadow-2xs transition-all cursor-pointer"
+              title="বাকি খাতা দেখুন"
+            >
+              <BookOpen className="w-3.5 h-3.5 text-rose-600" />
+              <span>বাকি: {storeInfo.currency} {totalCustomerDue.toLocaleString()}</span>
+            </button>
+          )}
+
           {/* Refresh Button */}
           <button
             type="button"
@@ -728,6 +767,33 @@ export const DashboardScreen: React.FC = () => {
         </div>
       )}
 
+      {/* Missing Buying Price Prompt */}
+      {missingCostCount > 0 && (
+        <div className="p-3.5 sm:p-4 rounded-2xl bg-blue-50/80 border border-blue-200 text-blue-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-blue-100 flex items-center justify-center shrink-0 text-blue-700 font-bold text-sm">
+              ৳
+            </div>
+            <div>
+              <h4 className="text-xs sm:text-sm font-bold">
+                {missingCostCount}টি পণ্যে ক্রয় মূল্য (Buying Price) নির্ধারণ করা নেই
+              </h4>
+              <p className="text-[11px] text-blue-800/80 mt-0.5">
+                সঠিক মুনাফা ও প্রফিট মার্জিন গণনার জন্য পণ্যে ক্রয় মূল্য দিন। প্রফিট সরাসরি ক্রয় মূল্যের উপর নির্ভর করে।
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveScreen('products')}
+            className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-2xs transition-colors self-start sm:self-auto flex items-center gap-1.5 cursor-pointer shrink-0"
+          >
+            <span>ক্রয় মূল্য নির্ধারণ করুন</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* 4 Core Summary Metric Cards - Names dynamically change with dropdown */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 lg:gap-5">
         {/* Card 1: Total Revenue (Dynamic Title) */}
@@ -784,13 +850,15 @@ export const DashboardScreen: React.FC = () => {
           </div>
           <div className="mt-3">
             <h3 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight font-mono tabular-nums text-emerald-700">
-              {storeInfo.currency} {profitTotal.toLocaleString()}
+              {profitTotal >= 0 ? '+' : ''}{storeInfo.currency} {profitTotal.toLocaleString()}
             </h3>
-            <div className="flex items-center gap-1.5 mt-1.5">
+            <div className="flex items-center justify-between gap-1 mt-1.5 flex-wrap">
               <span className="inline-flex items-center text-[11px] font-bold px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700">
                 {profitMarginPercent}% margin
               </span>
-              <span className="text-[11px] text-slate-400 font-medium">actual margin</span>
+              <span className="text-[10px] text-slate-400 font-medium">
+                ক্রয় খরচ: {storeInfo.currency}{costTotal.toLocaleString()}
+              </span>
             </div>
           </div>
         </div>

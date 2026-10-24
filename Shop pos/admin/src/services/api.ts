@@ -1,4 +1,4 @@
-import { Product, Sale, StoreInfo } from '../types';
+import { Product, Sale, StoreInfo, Customer, CustomerTransaction } from '../types';
 
 const TOKEN_KEY = 'shoppos_jwt_token';
 
@@ -141,7 +141,10 @@ async function request<T>(endpoint: string, options: RequestInit = {}, ttlMs = 0
     } else if (endpoint.startsWith('/api/sales')) {
       invalidateClientCache('/api/sales');
       invalidateClientCache('/api/products');
+      invalidateClientCache('/api/customers');
       invalidateClientCache('/api/admin/metrics');
+    } else if (endpoint.startsWith('/api/customers')) {
+      invalidateClientCache('/api/customers');
     } else if (endpoint.startsWith('/api/categories')) {
       invalidateClientCache('/api/categories');
     } else if (endpoint.startsWith('/api/store')) {
@@ -445,6 +448,13 @@ export const api = {
     };
   },
 
+  async syncOfflineSales(sales: any[]): Promise<{ success: boolean; syncedIds: string[]; count: number }> {
+    return request<{ success: boolean; syncedIds: string[]; count: number }>('/api/sales/sync-offline', {
+      method: 'POST',
+      body: JSON.stringify({ sales }),
+    });
+  },
+
   async refundSale(id: string): Promise<{ sale: Sale }> {
     const data = await request<{ sale: any }>(`/api/sales/${id}/refund`, {
       method: 'POST',
@@ -455,6 +465,124 @@ export const api = {
         id: data.sale._id || data.sale.id,
       },
     };
+  },
+
+  async getCustomers(): Promise<{ customers: Customer[] }> {
+    const data = await request<{ customers: any[] }>('/api/customers', {}, 15000);
+    return {
+      customers: (data.customers || []).map((c) => ({
+        ...c,
+        id: c._id || c.id,
+        totalDue: Number(c.totalDue) || 0,
+        totalPaid: Number(c.totalPaid) || 0,
+        transactions: (c.transactions || []).map((t: any) => ({
+          ...t,
+          id: t._id || t.id,
+        })),
+      })),
+    };
+  },
+
+  async getCustomer(id: string): Promise<{ customer: Customer }> {
+    const data = await request<{ customer: any }>(`/api/customers/${id}`);
+    return {
+      customer: {
+        ...data.customer,
+        id: data.customer._id || data.customer.id,
+        totalDue: Number(data.customer.totalDue) || 0,
+        totalPaid: Number(data.customer.totalPaid) || 0,
+        transactions: (data.customer.transactions || []).map((t: any) => ({
+          ...t,
+          id: t._id || t.id,
+        })),
+      },
+    };
+  },
+
+  async createCustomer(payload: {
+    name: string;
+    phone: string;
+    address?: string;
+    initialDue?: number;
+  }): Promise<{ customer: Customer }> {
+    const data = await request<{ customer: any }>('/api/customers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return {
+      customer: {
+        ...data.customer,
+        id: data.customer._id || data.customer.id,
+        totalDue: Number(data.customer.totalDue) || 0,
+        totalPaid: Number(data.customer.totalPaid) || 0,
+        transactions: (data.customer.transactions || []).map((t: any) => ({
+          ...t,
+          id: t._id || t.id,
+        })),
+      },
+    };
+  },
+
+  async collectCustomerPayment(
+    customerId: string,
+    payload: { amount: number; paymentMethod?: string; note?: string }
+  ): Promise<{ success: boolean; customer: Customer; transaction: CustomerTransaction }> {
+    const data = await request<{ success: boolean; customer: any; transaction: any }>(
+      `/api/customers/${customerId}/payment`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+    return {
+      success: true,
+      customer: {
+        ...data.customer,
+        id: data.customer._id || data.customer.id,
+        totalDue: Number(data.customer.totalDue) || 0,
+        totalPaid: Number(data.customer.totalPaid) || 0,
+        transactions: (data.customer.transactions || []).map((t: any) => ({
+          ...t,
+          id: t._id || t.id,
+        })),
+      },
+      transaction: {
+        ...data.transaction,
+        id: data.transaction._id || data.transaction.id,
+      },
+    };
+  },
+
+  async addCustomerDue(
+    customerId: string,
+    payload: { amount: number; note?: string }
+  ): Promise<{ success: boolean; customer: Customer }> {
+    const data = await request<{ success: boolean; customer: any }>(
+      `/api/customers/${customerId}/due`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+    return {
+      success: true,
+      customer: {
+        ...data.customer,
+        id: data.customer._id || data.customer.id,
+        totalDue: Number(data.customer.totalDue) || 0,
+        totalPaid: Number(data.customer.totalPaid) || 0,
+        transactions: (data.customer.transactions || []).map((t: any) => ({
+          ...t,
+          id: t._id || t.id,
+        })),
+      },
+    };
+  },
+
+  async deleteCustomer(id: string): Promise<{ success: boolean }> {
+    return request<{ success: boolean }>(`/api/customers/${id}`, {
+      method: 'DELETE',
+    });
   },
 
   async getStore(): Promise<{ store: StoreInfo }> {

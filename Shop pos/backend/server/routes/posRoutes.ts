@@ -8,6 +8,7 @@ import {
   PaymentsRepo,
   PlansRepo,
   SupportRepo,
+  CustomersRepo,
   getDbStatus,
   enforcePlanLimits,
 } from '../db';
@@ -851,4 +852,109 @@ posRouter.post(
     }
   }
 );
+
+// ----------------------------------------------------
+// CUSTOMER & DUE BOOK (বাকি খাতা) ROUTES
+// ----------------------------------------------------
+
+// GET /api/customers - List all customers with due
+posRouter.get('/customers', authenticateToken as any, async (req: AuthRequest, res: Response) => {
+  try {
+    const storeId = await resolveStoreId(req);
+    if (!storeId) return res.status(400).json({ error: 'Store not found.' });
+    const customers = await CustomersRepo.getAll(storeId);
+    return res.json({ customers });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || 'Failed to fetch customers.' });
+  }
+});
+
+// GET /api/customers/:id - Single customer with ledger
+posRouter.get('/customers/:id', authenticateToken as any, async (req: AuthRequest, res: Response) => {
+  try {
+    const storeId = await resolveStoreId(req);
+    const customer = await CustomersRepo.findById(storeId, req.params.id);
+    if (!customer) return res.status(404).json({ error: 'Customer not found.' });
+    return res.json({ customer });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || 'Failed to fetch customer.' });
+  }
+});
+
+// POST /api/customers - Create or update customer
+posRouter.post('/customers', authenticateToken as any, async (req: AuthRequest, res: Response) => {
+  try {
+    const storeId = await resolveStoreId(req);
+    if (!storeId) return res.status(400).json({ error: 'Store not found.' });
+    const { name, phone, address, initialDue } = req.body;
+    if (!name?.trim()) return res.status(400).json({ error: 'Customer name is required.' });
+    if (!phone?.trim()) return res.status(400).json({ error: 'Customer phone number is required.' });
+
+    const customer = await CustomersRepo.createOrUpdate(storeId, {
+      name: name.trim(),
+      phone: phone.trim(),
+      address: address?.trim(),
+      initialDue: Number(initialDue) || 0,
+    });
+    return res.status(201).json({ customer });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || 'Failed to create customer.' });
+  }
+});
+
+// POST /api/customers/:id/payment - Collect payment towards due
+posRouter.post('/customers/:id/payment', authenticateToken as any, async (req: AuthRequest, res: Response) => {
+  try {
+    const storeId = await resolveStoreId(req);
+    const { amount, paymentMethod, note } = req.body;
+    const paymentAmount = Number(amount);
+    if (!paymentAmount || paymentAmount <= 0) {
+      return res.status(400).json({ error: 'Valid payment amount is required.' });
+    }
+    const result = await CustomersRepo.addPaymentTransaction(storeId, req.params.id, {
+      amount: paymentAmount,
+      paymentMethod: paymentMethod || 'Cash',
+      note: note?.trim(),
+      receivedBy: req.user?.name || 'Staff',
+    });
+    return res.json({ success: true, customer: result.customer, transaction: result.transaction });
+  } catch (err: any) {
+    return res.status(400).json({ error: err.message || 'Failed to record payment.' });
+  }
+});
+
+// POST /api/customers/:id/due - Manual due add
+posRouter.post('/customers/:id/due', authenticateToken as any, async (req: AuthRequest, res: Response) => {
+  try {
+    const storeId = await resolveStoreId(req);
+    const customer = await CustomersRepo.findById(storeId, req.params.id);
+    if (!customer) return res.status(404).json({ error: 'Customer not found.' });
+    const { amount, note } = req.body;
+    const dueAmount = Number(amount);
+    if (!dueAmount || dueAmount <= 0) {
+      return res.status(400).json({ error: 'Valid due amount is required.' });
+    }
+    const updated = await CustomersRepo.addDueTransaction(storeId, {
+      customerName: customer.name,
+      customerPhone: customer.phone,
+      amount: dueAmount,
+      note: note?.trim() || 'ম্যানুয়াল বকেয়া যোগ',
+    });
+    return res.json({ success: true, customer: updated });
+  } catch (err: any) {
+    return res.status(400).json({ error: err.message || 'Failed to add due.' });
+  }
+});
+
+// DELETE /api/customers/:id - Delete customer
+posRouter.delete('/customers/:id', authenticateToken as any, async (req: AuthRequest, res: Response) => {
+  try {
+    const storeId = await resolveStoreId(req);
+    await CustomersRepo.delete(storeId, req.params.id);
+    return res.json({ success: true });
+  } catch (err: any) {
+    return res.status(400).json({ error: err.message || 'Failed to delete customer.' });
+  }
+});
+
 

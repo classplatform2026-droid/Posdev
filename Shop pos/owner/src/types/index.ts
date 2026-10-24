@@ -30,7 +30,7 @@ export interface CartItem {
   quantity: number;
 }
 
-export type PaymentMethod = 'Cash' | 'bKash' | 'Nagad' | 'Card';
+export type PaymentMethod = 'Cash' | 'bKash' | 'Nagad' | 'Card' | 'Due';
 
 export interface SaleItem {
   productId: string;
@@ -62,6 +62,34 @@ export interface Sale {
   customerPhone?: string;
   status: 'completed' | 'refunded';
   isOfflineQueued?: boolean;
+}
+
+export interface CustomerTransaction {
+  id: string;
+  customerId: string;
+  storeId?: string;
+  type: 'due' | 'payment';
+  amount: number;
+  balanceAfter: number;
+  date: string;
+  note?: string;
+  invoiceNo?: string;
+  paymentMethod?: string;
+  receivedBy?: string;
+}
+
+export interface Customer {
+  id: string;
+  storeId?: string;
+  name: string;
+  phone: string;
+  address?: string;
+  totalDue: number;
+  totalPaid: number;
+  createdAt: string;
+  updatedAt?: string;
+  lastTransactionDate?: string;
+  transactions?: CustomerTransaction[];
 }
 
 export interface StoreSubscription {

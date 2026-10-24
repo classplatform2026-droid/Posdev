@@ -1,9 +1,11 @@
 import React from 'react';
-import { LayoutDashboard, ShoppingBag, Package, Receipt, Settings } from 'lucide-react';
+import { LayoutDashboard, ShoppingBag, Package, Receipt, Settings, BookOpen } from 'lucide-react';
 import { usePos, ScreenType } from '../context/PosContext';
 
 export const MobileBottomNav: React.FC = () => {
-  const { activeScreen, setActiveScreen, cartItemCount, isPageEnabled } = usePos();
+  const { activeScreen, setActiveScreen, cartItemCount, customers, isPageEnabled } = usePos();
+
+  const dueCount = customers.filter((c) => (c.totalDue || 0) > 0).length;
 
   const navItems: {
     id: ScreenType;
@@ -13,6 +15,7 @@ export const MobileBottomNav: React.FC = () => {
   }[] = [
     { id: 'dashboard', label: 'Home', icon: LayoutDashboard },
     { id: 'pos', label: 'POS', icon: ShoppingBag, badge: cartItemCount },
+    { id: 'due', label: 'বাকি খাতা', icon: BookOpen, badge: dueCount > 0 ? dueCount : undefined },
     { id: 'products', label: 'Products', icon: Package },
     { id: 'sales', label: 'Sales', icon: Receipt },
     { id: 'settings', label: 'More', icon: Settings },

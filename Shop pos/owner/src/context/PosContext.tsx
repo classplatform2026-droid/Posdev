@@ -6,6 +6,8 @@ import {
   StoreInfo,
   StaffUser,
   PaymentMethod,
+  Customer,
+  CustomerTransaction,
 } from '../types';
 import {
   INITIAL_STORE_INFO,
@@ -29,11 +31,13 @@ import {
   getLocallyCachedStoreInfo,
   cacheSalesLocally,
   getLocallyCachedSales,
+  cacheCustomersLocally,
+  getLocallyCachedCustomers,
   getOfflineSalesQueue,
 } from '../services/offlineQueue';
 import { syncEngine, SyncState } from '../services/syncEngine';
 
-export type ScreenType = 'dashboard' | 'pos' | 'products' | 'sales' | 'settings';
+export type ScreenType = 'dashboard' | 'pos' | 'products' | 'sales' | 'due' | 'settings';
 
 interface PosContextType {
   isOnline: boolean;
@@ -43,6 +47,12 @@ interface PosContextType {
   products: Product[];
   cart: CartItem[];
   sales: Sale[];
+  customers: Customer[];
+  fetchCustomers: () => Promise<void>;
+  createCustomer: (data: { name: string; phone: string; address?: string; initialDue?: number }) => Promise<Customer>;
+  collectCustomerPayment: (id: string, payload: { amount: number; paymentMethod?: string; note?: string }) => Promise<{ customer: Customer; transaction: CustomerTransaction }>;
+  addCustomerDue: (id: string, payload: { amount: number; note?: string }) => Promise<Customer>;
+  deleteCustomer: (id: string) => Promise<void>;
   storeInfo: StoreInfo;
   currentUser: StaffUser | null;
   staffUsers: StaffUser[];
@@ -191,6 +201,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Cash');
   const [cashReceived, setCashReceived] = useState<string>('');
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [customers, setCustomers] = useState<Customer[]>(() => getLocallyCachedCustomers() || []);
 
   const fetchAllData = useCallback(async () => {
     setIsLoading(true);
@@ -344,6 +355,17 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             })));
           }
         }).catch((err) => console.warn('[MongoDB] Staff users notice:', err.message)),
+
+        api.getCustomers().then((res) => {
+          if (res.customers) {
+            setCustomers(res.customers);
+            cacheCustomersLocally(res.customers);
+          }
+        }).catch((err) => {
+          console.warn('[Offline Fallback] Customers fetch notice, loading from cache:', err.message);
+          const cached = getLocallyCachedCustomers();
+          if (cached && cached.length > 0) setCustomers(cached);
+        }),
       ]);
     } finally {
       setIsLoading(false);
@@ -520,9 +542,20 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const completeSale = async (customerInfo?: { name?: string; phone?: string }): Promise<Sale | null> => {
     if (cart.length === 0) return null;
-    const receivedNum = cashReceived ? parseFloat(cashReceived) : undefined;
-    const changeGiven = receivedNum && receivedNum >= cartTotal ? receivedNum - cartTotal : 0;
-    const nextInvoiceNo = (1000 + sales.length + 1).toString();
+    const isDigital = paymentMethod === 'bKash' || paymentMethod === 'Nagad';
+    const isDue = paymentMethod === 'Due';
+    const receivedNum = isDigital
+      ? cartTotal
+      : isDue
+      ? 0
+      : cashReceived.trim() !== ''
+      ? parseFloat(cashReceived)
+      : undefined;
+    const changeGiven = !isDue && typeof receivedNum === 'number' && receivedNum >= cartTotal ? receivedNum - cartTotal : 0;
+    const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+    const nextInvoiceNo = isOffline
+      ? `OFF-${Date.now().toString().slice(-6)}${Math.floor(10 + Math.random() * 90)}`
+      : (1000 + sales.length + 1).toString();
 
     const salePayload = {
       invoiceNo: nextInvoiceNo,
@@ -550,8 +583,6 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       status: 'completed' as const,
     };
 
-    const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
-
     // 1. If currently offline, queue immediately and complete checkout locally
     if (isOffline) {
       const offlineSale = queueOfflineSale(salePayload);
@@ -569,6 +600,61 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setIsMobileCartOpen(false);
       setSelectedSaleForReceipt(offlineSale);
       playBeep('success');
+
+      if (!isDigital && (salePayload.paymentMethod === 'Due' || (typeof salePayload.amountReceived === 'number' && salePayload.amountReceived < salePayload.total))) {
+        const dueAmt = salePayload.paymentMethod === 'Due' ? salePayload.total : (salePayload.total - (salePayload.amountReceived || 0));
+        if (dueAmt > 0 && (salePayload.customerPhone || salePayload.customerName)) {
+          setCustomers((prev) => {
+            const phone = (salePayload.customerPhone || '').trim();
+            const existing = prev.find((c) => phone && c.phone === phone);
+            const now = new Date().toISOString();
+            if (existing) {
+              const newDue = (existing.totalDue || 0) + dueAmt;
+              const next = prev.map((c) => c.id === existing.id ? {
+                ...c,
+                totalDue: newDue,
+                lastTransactionDate: now,
+                transactions: [{
+                  id: `tx_off_${Date.now()}`,
+                  customerId: c.id,
+                  type: 'due' as const,
+                  amount: dueAmt,
+                  balanceAfter: newDue,
+                  date: now,
+                  invoiceNo: offlineSale.invoiceNo,
+                  note: `বাকি বিক্রয় (অফলাইন - Invoice #${offlineSale.invoiceNo})`,
+                }, ...(c.transactions || [])],
+              } : c);
+              cacheCustomersLocally(next);
+              return next;
+            } else {
+              const newCust: Customer = {
+                id: `cust_off_${Date.now()}`,
+                name: salePayload.customerName || 'Customer',
+                phone: phone || 'N/A',
+                totalDue: dueAmt,
+                totalPaid: 0,
+                createdAt: now,
+                lastTransactionDate: now,
+                transactions: [{
+                  id: `tx_off_${Date.now()}`,
+                  customerId: `cust_off_${Date.now()}`,
+                  type: 'due' as const,
+                  amount: dueAmt,
+                  balanceAfter: dueAmt,
+                  date: now,
+                  invoiceNo: offlineSale.invoiceNo,
+                  note: `বাকি বিক্রয় (অফলাইন - Invoice #${offlineSale.invoiceNo})`,
+                }],
+              };
+              const next = [newCust, ...prev];
+              cacheCustomersLocally(next);
+              return next;
+            }
+          });
+        }
+      }
+
       return offlineSale;
     }
 
@@ -589,6 +675,16 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setIsMobileCartOpen(false);
       setSelectedSaleForReceipt(created);
       playBeep('success');
+
+      if (salePayload.paymentMethod === 'Due' || (typeof salePayload.amountReceived === 'number' && salePayload.amountReceived < salePayload.total)) {
+        api.getCustomers().then((cRes) => {
+          if (cRes.customers) {
+            setCustomers(cRes.customers);
+            cacheCustomersLocally(cRes.customers);
+          }
+        }).catch(() => {});
+      }
+
       return created;
     } catch (err: any) {
       const msg = err?.message || '';
@@ -615,6 +711,61 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setIsMobileCartOpen(false);
         setSelectedSaleForReceipt(offlineSale);
         playBeep('success');
+
+        if (!isDigital && (salePayload.paymentMethod === 'Due' || (typeof salePayload.amountReceived === 'number' && salePayload.amountReceived < salePayload.total))) {
+          const dueAmt = salePayload.paymentMethod === 'Due' ? salePayload.total : (salePayload.total - (salePayload.amountReceived || 0));
+          if (dueAmt > 0 && (salePayload.customerPhone || salePayload.customerName)) {
+            setCustomers((prev) => {
+              const phone = (salePayload.customerPhone || '').trim();
+              const existing = prev.find((c) => phone && c.phone === phone);
+              const now = new Date().toISOString();
+              if (existing) {
+                const newDue = (existing.totalDue || 0) + dueAmt;
+                const next = prev.map((c) => c.id === existing.id ? {
+                  ...c,
+                  totalDue: newDue,
+                  lastTransactionDate: now,
+                  transactions: [{
+                    id: `tx_off_${Date.now()}`,
+                    customerId: c.id,
+                    type: 'due' as const,
+                    amount: dueAmt,
+                    balanceAfter: newDue,
+                    date: now,
+                    invoiceNo: offlineSale.invoiceNo,
+                    note: `বাকি বিক্রয় (অফলাইন - Invoice #${offlineSale.invoiceNo})`,
+                  }, ...(c.transactions || [])],
+                } : c);
+                cacheCustomersLocally(next);
+                return next;
+              } else {
+                const newCust: Customer = {
+                  id: `cust_off_${Date.now()}`,
+                  name: salePayload.customerName || 'Customer',
+                  phone: phone || 'N/A',
+                  totalDue: dueAmt,
+                  totalPaid: 0,
+                  createdAt: now,
+                  lastTransactionDate: now,
+                  transactions: [{
+                    id: `tx_off_${Date.now()}`,
+                    customerId: `cust_off_${Date.now()}`,
+                    type: 'due' as const,
+                    amount: dueAmt,
+                    balanceAfter: dueAmt,
+                    date: now,
+                    invoiceNo: offlineSale.invoiceNo,
+                    note: `বাকি বিক্রয় (অফলাইন - Invoice #${offlineSale.invoiceNo})`,
+                  }],
+                };
+                const next = [newCust, ...prev];
+                cacheCustomersLocally(next);
+                return next;
+              }
+            });
+          }
+        }
+
         return offlineSale;
       }
 
@@ -707,6 +858,135 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch (err: any) {
       console.warn('Failed to refresh store info:', err.message);
     }
+  };
+
+  const fetchCustomers = useCallback(async () => {
+    try {
+      const res = await api.getCustomers();
+      if (res.customers) {
+        setCustomers(res.customers);
+        cacheCustomersLocally(res.customers);
+      }
+    } catch {
+      const cached = getLocallyCachedCustomers();
+      if (cached) setCustomers(cached);
+    }
+  }, []);
+
+  const createCustomer = async (data: { name: string; phone: string; address?: string; initialDue?: number }): Promise<Customer> => {
+    try {
+      const res = await api.createCustomer(data);
+      setCustomers((prev) => {
+        const next = [res.customer, ...prev.filter((c) => c.id !== res.customer.id)];
+        cacheCustomersLocally(next);
+        return next;
+      });
+      return res.customer;
+    } catch (err: any) {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        const localCust: Customer = {
+          id: `cust_off_${Date.now()}`,
+          name: data.name,
+          phone: data.phone,
+          address: data.address,
+          totalDue: Number(data.initialDue) || 0,
+          totalPaid: 0,
+          createdAt: new Date().toISOString(),
+          transactions: data.initialDue ? [{
+            id: `tx_${Date.now()}`,
+            customerId: `cust_off_${Date.now()}`,
+            type: 'due',
+            amount: Number(data.initialDue),
+            balanceAfter: Number(data.initialDue),
+            date: new Date().toISOString(),
+            note: 'প্রারম্ভিক বকেয়া',
+          }] : [],
+        };
+        setCustomers((prev) => {
+          const next = [localCust, ...prev];
+          cacheCustomersLocally(next);
+          return next;
+        });
+        return localCust;
+      }
+      throw err;
+    }
+  };
+
+  const collectCustomerPayment = async (
+    customerId: string,
+    payload: { amount: number; paymentMethod?: string; note?: string }
+  ): Promise<{ customer: Customer; transaction: CustomerTransaction }> => {
+    try {
+      const res = await api.collectCustomerPayment(customerId, payload);
+      setCustomers((prev) => {
+        const next = prev.map((c) => (c.id === customerId ? res.customer : c));
+        cacheCustomersLocally(next);
+        return next;
+      });
+      playBeep('success');
+      return res;
+    } catch (err: any) {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        const amt = Number(payload.amount);
+        const now = new Date().toISOString();
+        let updatedCust: Customer | null = null;
+        let createdTx: CustomerTransaction | null = null;
+        setCustomers((prev) => {
+          const next = prev.map((c) => {
+            if (c.id === customerId) {
+              const newDue = Math.max(0, (c.totalDue || 0) - amt);
+              const newPaid = (c.totalPaid || 0) + amt;
+              createdTx = {
+                id: `tx_off_${Date.now()}`,
+                customerId: c.id,
+                type: 'payment',
+                amount: amt,
+                balanceAfter: newDue,
+                date: now,
+                paymentMethod: payload.paymentMethod || 'Cash',
+                note: payload.note || 'বকেয়া টাকা জমা (অফলাইন)',
+              };
+              updatedCust = {
+                ...c,
+                totalDue: newDue,
+                totalPaid: newPaid,
+                lastTransactionDate: now,
+                transactions: [createdTx, ...(c.transactions || [])],
+              };
+              return updatedCust;
+            }
+            return c;
+          });
+          cacheCustomersLocally(next);
+          return next;
+        });
+        playBeep('success');
+        if (updatedCust && createdTx) {
+          return { customer: updatedCust, transaction: createdTx };
+        }
+      }
+      throw err;
+    }
+  };
+
+  const addCustomerDue = async (customerId: string, payload: { amount: number; note?: string }): Promise<Customer> => {
+    const res = await api.addCustomerDue(customerId, payload);
+    setCustomers((prev) => {
+      const next = prev.map((c) => (c.id === customerId ? res.customer : c));
+      cacheCustomersLocally(next);
+      return next;
+    });
+    return res.customer;
+  };
+
+  const deleteCustomer = async (customerId: string): Promise<void> => {
+    await api.deleteCustomer(customerId);
+    setCustomers((prev) => {
+      const next = prev.filter((c) => c.id !== customerId);
+      cacheCustomersLocally(next);
+      return next;
+    });
   };
 
   const isPageEnabled = useCallback(
@@ -934,6 +1214,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setSales((prev) => prev.map((s) => (s.id === saleId ? res.sale : s)));
       const prodRes = await api.getProducts();
       setProducts(prodRes.products);
+      await fetchCustomers();
     } catch (err: any) {
       console.error('Failed to refund sale on server:', err);
       throw new Error(err?.message || 'Failed to refund sale. Permission denied or sale already refunded.');
@@ -955,6 +1236,12 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         products,
         cart,
         sales,
+        customers,
+        fetchCustomers,
+        createCustomer,
+        collectCustomerPayment,
+        addCustomerDue,
+        deleteCustomer,
         storeInfo,
         currentUser,
         staffUsers,

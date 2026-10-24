@@ -216,7 +216,7 @@ export interface SaleDoc {
   discountAmount: number;
   taxAmount: number;
   total: number;
-  paymentMethod: 'Cash' | 'bKash' | 'Nagad' | 'Card';
+  paymentMethod: 'Cash' | 'bKash' | 'Nagad' | 'Card' | 'Due';
   amountReceived?: number;
   changeGiven?: number;
   cashierId?: string;
@@ -224,6 +224,34 @@ export interface SaleDoc {
   customerName?: string;
   customerPhone?: string;
   status: 'completed' | 'refunded';
+}
+
+export interface CustomerTransactionDoc {
+  _id: string;
+  customerId: string;
+  storeId: string;
+  type: 'due' | 'payment';
+  amount: number;
+  balanceAfter: number;
+  date: string;
+  note?: string;
+  invoiceNo?: string;
+  paymentMethod?: string;
+  receivedBy?: string;
+}
+
+export interface CustomerDoc {
+  _id: string;
+  storeId: string;
+  name: string;
+  phone: string;
+  address?: string;
+  totalDue: number;
+  totalPaid: number;
+  createdAt: string;
+  updatedAt?: string;
+  lastTransactionDate?: string;
+  transactions?: CustomerTransactionDoc[];
 }
 
 export interface AuditLogDoc {
@@ -481,6 +509,7 @@ interface LocalDatabaseState {
   categories: CategoryDoc[];
   products: ProductDoc[];
   sales: SaleDoc[];
+  customers: CustomerDoc[];
   audit_logs: AuditLogDoc[];
   plans: PlanDoc[];
   payments: PaymentDoc[];
@@ -494,6 +523,7 @@ let localDb: LocalDatabaseState = {
   categories: [],
   products: [],
   sales: [],
+  customers: [],
   audit_logs: [],
   plans: [],
   payments: [],
@@ -670,6 +700,7 @@ async function loadLocalDb(initialData: Awaited<ReturnType<typeof seedInitialDat
         categories: Array.isArray(parsed.categories) ? parsed.categories : initialData.initialCategories,
         products: Array.isArray(parsed.products) ? parsed.products : initialData.initialProducts,
         sales: Array.isArray(parsed.sales) ? parsed.sales : initialData.initialSales,
+        customers: Array.isArray(parsed.customers) ? parsed.customers : [],
         audit_logs: Array.isArray(parsed.audit_logs) ? parsed.audit_logs : initialData.initialAuditLogs,
         plans: Array.isArray(parsed.plans) && parsed.plans.length > 0 ? parsed.plans : initialData.initialPlans,
         payments: Array.isArray(parsed.payments) ? parsed.payments : initialData.initialPayments,
@@ -688,6 +719,7 @@ async function loadLocalDb(initialData: Awaited<ReturnType<typeof seedInitialDat
     categories: initialData.initialCategories,
     products: initialData.initialProducts,
     sales: initialData.initialSales,
+    customers: [],
     audit_logs: initialData.initialAuditLogs,
     plans: initialData.initialPlans,
     payments: initialData.initialPayments,
@@ -705,6 +737,7 @@ export async function resetDatabaseToCleanSeed() {
     categories: initialData.initialCategories,
     products: initialData.initialProducts,
     sales: initialData.initialSales,
+    customers: [],
     audit_logs: initialData.initialAuditLogs,
     plans: initialData.initialPlans,
     payments: initialData.initialPayments,
@@ -2008,6 +2041,33 @@ export const SalesRepo = {
 
     cache.invalidateSales(sale.storeId);
     cache.invalidateProducts(sale.storeId);
+
+    // Auto-record in Due Book / Customer Ledger if paymentMethod is 'Due' or partial cash payment
+    const isDigital = sale.paymentMethod === 'bKash' || sale.paymentMethod === 'Nagad';
+    const dueAmount =
+      sale.paymentMethod === 'Due'
+        ? sale.total
+        : isDigital
+        ? 0
+        : typeof sale.amountReceived === 'number' && sale.amountReceived < sale.total
+        ? sale.total - sale.amountReceived
+        : 0;
+
+    if (dueAmount > 0 && (sale.customerPhone || sale.customerName)) {
+      try {
+        await CustomersRepo.addDueTransaction(sale.storeId, {
+          customerName: sale.customerName || 'Customer',
+          customerPhone: sale.customerPhone || 'N/A',
+          amount: dueAmount,
+          invoiceNo: newDoc.invoiceNo,
+          date: newDoc.createdAt,
+          note: `বাকি বিক্রয় (Invoice #${newDoc.invoiceNo})`,
+        });
+      } catch (err) {
+        console.warn('[CustomersRepo] Failed to record due for sale:', err);
+      }
+    }
+
     return normalizeDoc<SaleDoc>(newDoc);
   },
 
@@ -2030,9 +2090,400 @@ export const SalesRepo = {
       await ProductsRepo.incrementStock(storeId, item.productId, item.quantity);
     }
 
+    // Auto-reverse customer due if the refunded sale was Due or had an unpaid balance
+    const wasDigital = sale.paymentMethod === 'bKash' || sale.paymentMethod === 'Nagad';
+    const dueAmountToReverse =
+      sale.paymentMethod === 'Due'
+        ? sale.total
+        : wasDigital
+        ? 0
+        : typeof sale.amountReceived === 'number' && sale.amountReceived < sale.total
+        ? sale.total - sale.amountReceived
+        : 0;
+
+    if (dueAmountToReverse > 0 && (sale.customerPhone || sale.customerName)) {
+      try {
+        await CustomersRepo.reverseDueTransaction(storeId, {
+          customerPhone: sale.customerPhone,
+          customerName: sale.customerName,
+          amount: dueAmountToReverse,
+          invoiceNo: sale.invoiceNo,
+          note: `রিফান্ড সমন্বয় - বকেয়া কর্তন (Invoice #${sale.invoiceNo})`,
+        });
+      } catch (err) {
+        console.warn('[CustomersRepo] Failed to reverse due for refund:', err);
+      }
+    }
+
     cache.invalidateSales(storeId);
     cache.invalidateProducts(storeId);
+    cache.invalidateCustomers(storeId);
     return normalizeDoc<SaleDoc>(sale);
+  },
+};
+
+export const CustomersRepo = {
+  async getAll(storeId: string): Promise<CustomerDoc[]> {
+    if (!storeId) return [];
+    return cache.getOrSet(`customers:${storeId}`, async () => {
+      if (isUsingRemoteMongo && nativeDb) {
+        const docs = await nativeDb.collection<any>('customers')
+          .find(buildStoreQuery(storeId))
+          .sort({ totalDue: -1, updatedAt: -1 })
+          .toArray();
+        return docs.map((d: any) => normalizeDoc<CustomerDoc>(d));
+      }
+      return [...(localDb.customers || [])]
+        .filter((c) => c.storeId === storeId)
+        .sort((a, b) => (b.totalDue || 0) - (a.totalDue || 0))
+        .map((c) => normalizeDoc<CustomerDoc>(c));
+    }, 20000);
+  },
+
+  async findById(storeId: string, id: string): Promise<CustomerDoc | null> {
+    if (!storeId || !id) return null;
+    return cache.getOrSet(`customer:${storeId}:${id}`, async () => {
+      if (isUsingRemoteMongo && nativeDb) {
+        const doc = await nativeDb.collection<any>('customers').findOne({
+          ...buildIdQuery(id),
+          ...buildStoreQuery(storeId),
+        });
+        return normalizeDoc<CustomerDoc>(doc);
+      }
+      const doc = (localDb.customers || []).find(
+        (c) => (c._id === id || (c as any).id === id) && c.storeId === storeId
+      ) || null;
+      return normalizeDoc<CustomerDoc>(doc);
+    }, 30000);
+  },
+
+  async findByPhone(storeId: string, phone: string): Promise<CustomerDoc | null> {
+    if (!storeId || !phone) return null;
+    const cleanPhone = phone.trim();
+    if (!cleanPhone) return null;
+    if (isUsingRemoteMongo && nativeDb) {
+      const doc = await nativeDb.collection<any>('customers').findOne({
+        ...buildStoreQuery(storeId),
+        phone: cleanPhone,
+      });
+      return normalizeDoc<CustomerDoc>(doc);
+    }
+    const doc = (localDb.customers || []).find(
+      (c) => c.storeId === storeId && c.phone === cleanPhone
+    ) || null;
+    return normalizeDoc<CustomerDoc>(doc);
+  },
+
+  async createOrUpdate(
+    storeId: string,
+    data: { name: string; phone: string; address?: string; initialDue?: number }
+  ): Promise<CustomerDoc> {
+    const cleanPhone = (data.phone || '').trim();
+    const cleanName = (data.name || '').trim();
+    const initialDue = Math.max(0, Number(data.initialDue) || 0);
+
+    let customer = await CustomersRepo.findByPhone(storeId, cleanPhone);
+    const now = new Date().toISOString();
+
+    if (customer) {
+      const newDue = initialDue > 0 ? (customer.totalDue || 0) + initialDue : customer.totalDue;
+      const transactions = customer.transactions || [];
+      if (initialDue > 0) {
+        transactions.unshift({
+          _id: `tx_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+          customerId: customer._id,
+          storeId,
+          type: 'due',
+          amount: initialDue,
+          balanceAfter: newDue,
+          date: now,
+          note: 'পূর্বের বকেয়া (Initial Balance)',
+        });
+      }
+
+      if (isUsingRemoteMongo && nativeDb) {
+        await nativeDb.collection<any>('customers').updateOne(
+          { _id: customer._id },
+          {
+            $set: {
+              name: cleanName || customer.name,
+              address: data.address !== undefined ? data.address : customer.address,
+              totalDue: newDue,
+              updatedAt: now,
+              transactions,
+            },
+          }
+        );
+      } else {
+        const found = (localDb.customers || []).find((c) => c._id === customer?._id);
+        if (found) {
+          found.name = cleanName || found.name;
+          if (data.address !== undefined) found.address = data.address;
+          found.totalDue = newDue;
+          found.updatedAt = now;
+          found.transactions = transactions;
+          saveLocalDb();
+        }
+      }
+      cache.invalidateCustomers(storeId);
+      return (await CustomersRepo.findById(storeId, customer._id))!;
+    }
+
+    const newId = `cust_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+    const transactions: CustomerTransactionDoc[] = [];
+    if (initialDue > 0) {
+      transactions.push({
+        _id: `tx_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+        customerId: newId,
+        storeId,
+        type: 'due',
+        amount: initialDue,
+        balanceAfter: initialDue,
+        date: now,
+        note: 'প্রারম্ভিক বকেয়া (Initial Due)',
+      });
+    }
+
+    const newDoc: CustomerDoc = {
+      _id: newId,
+      storeId,
+      name: cleanName,
+      phone: cleanPhone,
+      address: data.address || '',
+      totalDue: initialDue,
+      totalPaid: 0,
+      createdAt: now,
+      updatedAt: now,
+      lastTransactionDate: initialDue > 0 ? now : undefined,
+      transactions,
+    };
+
+    if (isUsingRemoteMongo && nativeDb) {
+      await nativeDb.collection<any>('customers').insertOne(newDoc);
+    } else {
+      localDb.customers = localDb.customers || [];
+      localDb.customers.unshift(newDoc);
+      saveLocalDb();
+    }
+
+    cache.invalidateCustomers(storeId);
+    return normalizeDoc<CustomerDoc>(newDoc);
+  },
+
+  async addDueTransaction(
+    storeId: string,
+    params: {
+      customerName: string;
+      customerPhone: string;
+      amount: number;
+      invoiceNo?: string;
+      note?: string;
+      date?: string;
+    }
+  ): Promise<CustomerDoc> {
+    const customer = await CustomersRepo.createOrUpdate(storeId, {
+      name: params.customerName,
+      phone: params.customerPhone,
+    });
+
+    const now = params.date || new Date().toISOString();
+    const newDue = (customer.totalDue || 0) + params.amount;
+    const newTx: CustomerTransactionDoc = {
+      _id: `tx_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+      customerId: customer._id,
+      storeId,
+      type: 'due',
+      amount: params.amount,
+      balanceAfter: newDue,
+      date: now,
+      invoiceNo: params.invoiceNo,
+      note: params.note || (params.invoiceNo ? `বাকি ক্রয় (Invoice #${params.invoiceNo})` : 'বাকি ক্রয়'),
+    };
+
+    const transactions = [newTx, ...(customer.transactions || [])];
+
+    if (isUsingRemoteMongo && nativeDb) {
+      await nativeDb.collection<any>('customers').updateOne(
+        { _id: customer._id },
+        {
+          $set: {
+            totalDue: newDue,
+            lastTransactionDate: now,
+            updatedAt: now,
+            transactions,
+          },
+        }
+      );
+    } else {
+      const found = (localDb.customers || []).find((c) => c._id === customer._id);
+      if (found) {
+        found.totalDue = newDue;
+        found.lastTransactionDate = now;
+        found.updatedAt = now;
+        found.transactions = transactions;
+        saveLocalDb();
+      }
+    }
+
+    cache.invalidateCustomers(storeId);
+    return (await CustomersRepo.findById(storeId, customer._id))!;
+  },
+
+  async addPaymentTransaction(
+    storeId: string,
+    customerId: string,
+    params: {
+      amount: number;
+      paymentMethod?: string;
+      note?: string;
+      receivedBy?: string;
+    }
+  ): Promise<{ customer: CustomerDoc; transaction: CustomerTransactionDoc }> {
+    const customer = await CustomersRepo.findById(storeId, customerId);
+    if (!customer) throw new Error('Customer not found.');
+
+    const paymentAmount = Math.max(0, Number(params.amount) || 0);
+    if (paymentAmount <= 0) throw new Error('Payment amount must be greater than zero.');
+
+    const now = new Date().toISOString();
+    const newDue = Math.max(0, (customer.totalDue || 0) - paymentAmount);
+    const newPaid = (customer.totalPaid || 0) + paymentAmount;
+
+    const newTx: CustomerTransactionDoc = {
+      _id: `tx_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+      customerId: customer._id,
+      storeId,
+      type: 'payment',
+      amount: paymentAmount,
+      balanceAfter: newDue,
+      date: now,
+      paymentMethod: params.paymentMethod || 'Cash',
+      note: params.note || 'বকেয়া টাকা জমা',
+      receivedBy: params.receivedBy,
+    };
+
+    const transactions = [newTx, ...(customer.transactions || [])];
+
+    if (isUsingRemoteMongo && nativeDb) {
+      await nativeDb.collection<any>('customers').updateOne(
+        { _id: customer._id },
+        {
+          $set: {
+            totalDue: newDue,
+            totalPaid: newPaid,
+            lastTransactionDate: now,
+            updatedAt: now,
+            transactions,
+          },
+        }
+      );
+    } else {
+      const found = (localDb.customers || []).find((c) => c._id === customer._id);
+      if (found) {
+        found.totalDue = newDue;
+        found.totalPaid = newPaid;
+        found.lastTransactionDate = now;
+        found.updatedAt = now;
+        found.transactions = transactions;
+        saveLocalDb();
+      }
+    }
+
+    cache.invalidateCustomers(storeId);
+    const updated = (await CustomersRepo.findById(storeId, customer._id))!;
+    return { customer: updated, transaction: newTx };
+  },
+
+  async reverseDueTransaction(
+    storeId: string,
+    params: {
+      customerPhone?: string;
+      customerName?: string;
+      amount: number;
+      invoiceNo?: string;
+      note?: string;
+    }
+  ): Promise<CustomerDoc | null> {
+    const cleanPhone = (params.customerPhone || '').trim();
+    if (!cleanPhone && !params.customerName) return null;
+
+    let customer: CustomerDoc | null = null;
+    if (cleanPhone && cleanPhone !== 'N/A') {
+      customer = await CustomersRepo.findByPhone(storeId, cleanPhone);
+    }
+    if (!customer && params.customerName && params.customerName !== 'Customer') {
+      const all = await CustomersRepo.getAll(storeId);
+      customer = all.find((c) => c.name.toLowerCase() === params.customerName!.trim().toLowerCase()) || null;
+    }
+
+    if (!customer) return null;
+
+    const reverseAmount = Math.max(0, Number(params.amount) || 0);
+    if (reverseAmount <= 0) return customer;
+
+    const now = new Date().toISOString();
+    const newDue = Math.max(0, (customer.totalDue || 0) - reverseAmount);
+
+    const newTx: CustomerTransactionDoc = {
+      _id: `tx_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+      customerId: customer._id,
+      storeId,
+      type: 'payment',
+      amount: reverseAmount,
+      balanceAfter: newDue,
+      date: now,
+      invoiceNo: params.invoiceNo,
+      note: params.note || (params.invoiceNo ? `রিফান্ড সমন্বয় - বকেয়া কর্তন (Invoice #${params.invoiceNo})` : 'রিফান্ড সমন্বয়'),
+    };
+
+    const transactions = [newTx, ...(customer.transactions || [])];
+
+    if (isUsingRemoteMongo && nativeDb) {
+      await nativeDb.collection<any>('customers').updateOne(
+        { _id: customer._id },
+        {
+          $set: {
+            totalDue: newDue,
+            lastTransactionDate: now,
+            updatedAt: now,
+            transactions,
+          },
+        }
+      );
+    } else {
+      const found = (localDb.customers || []).find((c) => c._id === customer!._id);
+      if (found) {
+        found.totalDue = newDue;
+        found.lastTransactionDate = now;
+        found.updatedAt = now;
+        found.transactions = transactions;
+        saveLocalDb();
+      }
+    }
+
+    cache.invalidateCustomers(storeId);
+    return (await CustomersRepo.findById(storeId, customer._id))!;
+  },
+
+  async delete(storeId: string, id: string): Promise<boolean> {
+    const customer = await CustomersRepo.findById(storeId, id);
+    if (!customer) return false;
+    if (customer.totalDue > 0) {
+      throw new Error(`Customer has an outstanding due of ৳${customer.totalDue}. Clear due before deleting.`);
+    }
+
+    if (isUsingRemoteMongo && nativeDb) {
+      await nativeDb.collection<any>('customers').deleteOne({
+        ...buildIdQuery(id),
+        ...buildStoreQuery(storeId),
+      });
+    } else {
+      localDb.customers = (localDb.customers || []).filter((c) => c._id !== id);
+      saveLocalDb();
+    }
+
+    cache.invalidateCustomers(storeId);
+    return true;
   },
 };
 
