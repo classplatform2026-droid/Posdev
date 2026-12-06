@@ -5,8 +5,6 @@ import {
   Package,
   Receipt,
   Settings,
-  PanelLeftClose,
-  PanelLeftOpen,
   BookOpen,
 } from 'lucide-react';
 import { usePos, ScreenType } from '../context/PosContext';
@@ -21,7 +19,6 @@ export const Sidebar: React.FC = () => {
     customers,
     isPageEnabled,
     isSidebarCollapsed,
-    toggleSidebar,
   } = usePos();
 
   const dueCount = customers.filter((c) => (c.totalDue || 0) > 0).length;
@@ -46,10 +43,10 @@ export const Sidebar: React.FC = () => {
         isSidebarCollapsed ? 'w-20' : 'w-56 lg:w-64'
       }`}
     >
-      {/* Header with Shop Logo and PC Toggle Button */}
+      {/* Header with Shop Logo */}
       <div
         className={`flex items-center h-18 border-b border-slate-100 transition-all ${
-          isSidebarCollapsed ? 'justify-center px-2' : 'justify-between px-4 lg:px-5'
+          isSidebarCollapsed ? 'justify-center px-2' : 'justify-start px-4 lg:px-5'
         }`}
       >
         <div className="flex items-center gap-2.5 overflow-hidden">
@@ -67,20 +64,6 @@ export const Sidebar: React.FC = () => {
             </div>
           )}
         </div>
-
-        {/* Toggle Button for PC */}
-        <button
-          type="button"
-          onClick={toggleSidebar}
-          title={isSidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer shrink-0"
-        >
-          {isSidebarCollapsed ? (
-            <PanelLeftOpen className="w-5 h-5" />
-          ) : (
-            <PanelLeftClose className="w-5 h-5" />
-          )}
-        </button>
       </div>
 
       {/* Navigation Items */}

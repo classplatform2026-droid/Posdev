@@ -213,7 +213,7 @@
       ],
       "status": "active",
       "createdAt": "2026-10-04T00:00:00.000Z",
-      "lastLogin": "2026-10-10T08:33:49.829Z"
+      "lastLogin": "2026-12-06T11:57:26.250Z"
     }
   ],
   "categories": [
@@ -883,29 +883,30 @@
       "_id": "sale_1791100999000_99"
     }
   ],
+  "customers": [],
   "audit_logs": [
     {
-      "storeId": "store_1791189310997",
-      "userId": "usr_1791189310997",
-      "userName": "আরিফ বিল্লাহ",
+      "storeId": "",
+      "userId": "usr_admin",
+      "userName": "Super Admin",
       "action": "LOGIN",
-      "details": "User logged in to store store_1791189310997 with role Owner",
-      "_id": "log_1792079289770_207",
-      "timestamp": "2026-10-15T15:48:09.770Z",
-      "adminId": "usr_1791189310997",
-      "targetStoreId": "store_1791189310997",
+      "details": "User logged in to store  with role SuperAdmin",
+      "_id": "log_1796558246254_287",
+      "timestamp": "2026-12-06T11:57:26.254Z",
+      "adminId": "usr_admin",
+      "targetStoreId": "platform",
       "previousValue": null,
       "newValue": null
     },
     {
       "storeId": "",
-      "userId": "usr_admin_saad",
-      "userName": "Super Admin (Saad)",
+      "userId": "usr_admin",
+      "userName": "Super Admin",
       "action": "LOGIN",
       "details": "User logged in to store  with role SuperAdmin",
-      "_id": "log_1792079249098_838",
-      "timestamp": "2026-10-15T15:47:29.098Z",
-      "adminId": "usr_admin_saad",
+      "_id": "log_1796558031966_895",
+      "timestamp": "2026-12-06T11:53:51.966Z",
+      "adminId": "usr_admin",
       "targetStoreId": "platform",
       "previousValue": null,
       "newValue": null

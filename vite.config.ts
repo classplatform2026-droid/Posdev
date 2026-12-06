@@ -31,7 +31,16 @@ function suppressHmrRejectionPlugin() {
 }
 
 export default defineConfig(() => {
+  const rawApiUrl = (process.env.VITE_API_URL || '').trim();
+  const isPlaceholderApi = !rawApiUrl || rawApiUrl.includes('your-shop-pos-backend');
   return {
+    ...(isPlaceholderApi
+      ? {
+          define: {
+            'import.meta.env.VITE_API_URL': JSON.stringify(''),
+          },
+        }
+      : {}),
     plugins: [
       suppressHmrRejectionPlugin(),
       react(),
@@ -39,8 +48,9 @@ export default defineConfig(() => {
       VitePWA({
         registerType: 'autoUpdate',
         injectRegister: 'auto',
+        useCredentials: true,
         devOptions: {
-          enabled: true,
+          enabled: false,
         },
         includeAssets: ['favicon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'maskable-icon-512x512.png'],
         manifest: {
@@ -83,6 +93,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
           navigateFallback: '/index.html',
           navigateFallbackDenylist: [/^\/api\//, /^\/socket\.io/],
@@ -121,10 +132,13 @@ export default defineConfig(() => {
     ],
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(import.meta.dirname, '.'),
       },
     },
     server: {
+      host: '0.0.0.0',
+      port: 3000,
+      allowedHosts: true as const,
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',

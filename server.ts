@@ -1,3 +1,5 @@
+import dotenv from 'dotenv';
+dotenv.config({ override: true });
 import http from 'http';
 import express from 'express';
 import cors from 'cors';

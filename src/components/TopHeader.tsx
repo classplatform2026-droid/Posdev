@@ -9,7 +9,8 @@ import {
   ShoppingBag,
   Volume2,
   VolumeX,
-  PanelLeft,
+  PanelLeftClose,
+  PanelLeftOpen,
   AlertTriangle,
   CheckCheck,
   CheckCircle2,
@@ -293,7 +294,11 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           title={isSidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           className="p-2 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer shrink-0"
         >
-          <PanelLeft className="w-5 h-5" />
+          {isSidebarCollapsed ? (
+            <PanelLeftOpen className="w-5 h-5" />
+          ) : (
+            <PanelLeftClose className="w-5 h-5" />
+          )}
         </button>
 
         <div className="relative w-full">

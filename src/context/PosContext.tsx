@@ -75,6 +75,7 @@ interface PosContextType {
   removeFromCart: (productId: string) => void;
   updateCartQuantity: (productId: string, delta: number) => void;
   setCartQuantity: (productId: string, quantity: number) => void;
+  updateCartItemPrice: (productId: string, newPrice: number | undefined) => void;
   clearCart: () => void;
   discountType: 'percentage' | 'flat';
   discountValue: number;
@@ -462,7 +463,10 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [soundEnabled]);
 
-  const cartSubtotal = cart.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
+  const cartSubtotal = cart.reduce((sum, item) => {
+    const unitPrice = typeof item.customPrice === 'number' ? item.customPrice : item.product.price;
+    return sum + unitPrice * item.quantity;
+  }, 0);
   const discountAmount =
     discountType === 'percentage'
       ? Math.round((cartSubtotal * Math.min(100, Math.max(0, discountValue))) / 100)
@@ -523,6 +527,21 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
   };
 
+  const updateCartItemPrice = (productId: string, newPrice: number | undefined) => {
+    setCart((prev) =>
+      prev.map((item) => {
+        if (item.product.id === productId) {
+          if (newPrice === undefined || Number.isNaN(newPrice) || newPrice === item.product.price) {
+            const { customPrice: _removed, ...rest } = item;
+            return rest;
+          }
+          return { ...item, customPrice: Math.max(0, newPrice) };
+        }
+        return item;
+      })
+    );
+  };
+
   const clearCart = () => {
     setCart([]);
     setDiscountValue(0);
@@ -560,14 +579,17 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const salePayload = {
       invoiceNo: nextInvoiceNo,
       createdAt: new Date().toISOString(),
-      items: cart.map((item) => ({
-        productId: item.product.id,
-        productName: item.product.name,
-        quantity: item.quantity,
-        unitPrice: item.product.price,
-        totalPrice: item.product.price * item.quantity,
-        costPrice: typeof item.product.costPrice === 'number' ? item.product.costPrice : 0,
-      })),
+      items: cart.map((item) => {
+        const unitPrice = typeof item.customPrice === 'number' ? item.customPrice : item.product.price;
+        return {
+          productId: item.product.id,
+          productName: item.product.name,
+          quantity: item.quantity,
+          unitPrice,
+          totalPrice: unitPrice * item.quantity,
+          costPrice: typeof item.product.costPrice === 'number' ? item.product.costPrice : 0,
+        };
+      }),
       subtotal: cartSubtotal,
       discountType,
       discountValue,
@@ -1264,6 +1286,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         removeFromCart,
         updateCartQuantity,
         setCartQuantity,
+        updateCartItemPrice,
         clearCart,
         discountType,
         discountValue,

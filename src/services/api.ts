@@ -11,23 +11,40 @@ function formatBaseUrl(raw: string): string {
   return `https://${trimmed}`;
 }
 
+function isPlaceholderApiUrl(url: string): boolean {
+  const lower = url.toLowerCase();
+  return (
+    lower.includes('your-shop-pos-backend') ||
+    lower.includes('your-backend') ||
+    lower.includes('example.com')
+  );
+}
+
 export function getApiBaseUrl(): string {
   // 1. Check custom override saved in localStorage
   try {
     if (typeof localStorage !== 'undefined') {
       const custom = localStorage.getItem('shoppos_custom_api_url');
-      if (custom && custom.trim()) {
+      if (custom && custom.trim() && !isPlaceholderApiUrl(custom)) {
         return formatBaseUrl(custom);
       }
     }
   } catch {}
+
+  // When running on AI Studio (.run.app) or local fullstack server, always use same-origin /api
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname;
+    if (host.endsWith('.run.app') || host === 'localhost' || host === '127.0.0.1') {
+      return '';
+    }
+  }
 
   // 2. Vite environment variable baked during build
   const envUrl =
     typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_URL
       ? String(import.meta.env.VITE_API_URL).trim()
       : '';
-  if (envUrl) {
+  if (envUrl && !isPlaceholderApiUrl(envUrl)) {
     return formatBaseUrl(envUrl);
   }
 
@@ -166,10 +183,23 @@ async function request<T>(endpoint: string, options: RequestInit = {}, ttlMs = 0
   const fetchPromise = (async () => {
     clientMisses++;
     const targetUrl = resolveApiUrl(endpoint);
-    const res = await fetch(targetUrl, {
-      ...options,
-      headers,
-    });
+    let res: Response;
+    try {
+      res = await fetch(targetUrl, {
+        ...options,
+        headers,
+      });
+    } catch (networkErr) {
+      if (method === 'GET') {
+        await new Promise((r) => setTimeout(r, 300));
+        res = await fetch(targetUrl, {
+          ...options,
+          headers,
+        });
+      } else {
+        throw networkErr;
+      }
+    }
 
     if (!res.ok) {
       const errorData = await res.json().catch(() => ({ error: `Request failed with status ${res.status}` }));

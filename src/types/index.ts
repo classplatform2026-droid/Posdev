@@ -28,6 +28,7 @@ export interface Product {
 export interface CartItem {
   product: Product;
   quantity: number;
+  customPrice?: number;
 }
 
 export type PaymentMethod = 'Cash' | 'bKash' | 'Nagad' | 'Card' | 'Due';
