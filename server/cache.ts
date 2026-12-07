@@ -203,6 +203,11 @@ class CacheService {
     this.del('admin:settings');
   }
 
+  invalidateNotices(): void {
+    this.invalidatePattern('notices:');
+    this.del('admin:notices:all');
+  }
+
   clear(): void {
     this.cache.clear();
     this.inFlight.clear();

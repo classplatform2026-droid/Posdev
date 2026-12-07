@@ -5,11 +5,11 @@ import express from 'express';
 import cors from 'cors';
 import { createServer as createViteServer } from 'vite';
 import path from 'path';
-import { initDatabase, AuditRepo } from './server/db';
-import { initSocketIO } from './server/socket';
-import { authRouter } from './server/routes/authRoutes';
-import { posRouter } from './server/routes/posRoutes';
-import { adminRouter } from './server/routes/adminRoutes';
+import { initDatabase, AuditRepo } from './server/db.ts';
+import { initSocketIO } from './server/socket.ts';
+import { authRouter } from './server/routes/authRoutes.ts';
+import { posRouter } from './server/routes/posRoutes.ts';
+import { adminRouter } from './server/routes/adminRoutes.ts';
 
 async function startServer() {
   console.log('[ShopPOS Server] Initializing MongoDB persistence & collections...');

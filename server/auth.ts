@@ -1,6 +1,6 @@
-import { Request, Response, NextFunction } from 'express';
+import type { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
-import { UserDoc, UsersRepo, StoreDoc, StoreRepo } from './db';
+import { type UserDoc, UsersRepo, type StoreDoc, StoreRepo } from './db.ts';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'shoppos_production_jwt_secret_key_884920';
 

@@ -1,4 +1,4 @@
-import { Router, Response } from 'express';
+import { Router, type Response } from 'express';
 import {
   ProductsRepo,
   SalesRepo,
@@ -9,18 +9,19 @@ import {
   PlansRepo,
   SupportRepo,
   CustomersRepo,
+  NoticesRepo,
   getDbStatus,
   enforcePlanLimits,
-} from '../db';
+} from '../db.ts';
 import {
   authenticateToken,
   requirePermission,
   requireRole,
   requireActiveSubscription,
-  AuthRequest,
-} from '../auth';
-import { cache } from '../cache';
-import { emitToAdmin, emitToStore } from '../socket';
+  type AuthRequest,
+} from '../auth.ts';
+import { cache } from '../cache.ts';
+import { emitToAdmin, emitToStore } from '../socket.ts';
 
 export const posRouter = Router();
 
@@ -956,5 +957,54 @@ posRouter.delete('/customers/:id', authenticateToken as any, async (req: AuthReq
     return res.status(400).json({ error: err.message || 'Failed to delete customer.' });
   }
 });
+
+// GET /api/notices - Fetch admin notices directed to this store or all stores
+posRouter.get('/notices', authenticateToken as any, async (req: AuthRequest, res: Response) => {
+  try {
+    const storeId = await resolveStoreId(req);
+    if (!storeId) return res.json({ notices: [] });
+    const notices = await NoticesRepo.getForStore(storeId);
+    return res.json({ success: true, notices });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || 'Failed to fetch notices.' });
+  }
+});
+
+// POST /api/notices/read-all - Mark all store notices as read
+posRouter.post('/notices/read-all', authenticateToken as any, async (req: AuthRequest, res: Response) => {
+  try {
+    const storeId = await resolveStoreId(req);
+    if (!storeId || storeId.includes('.') || storeId.includes('$')) {
+      return res.status(400).json({ error: 'Valid store context is required.' });
+    }
+    const updatedCount = await NoticesRepo.markAllAsRead(storeId);
+    return res.json({ success: true, updatedCount });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || 'Failed to mark notices as read.' });
+  }
+});
+
+// POST /api/notices/:noticeId/read - Mark a specific admin notice as read by this store
+posRouter.post('/notices/:noticeId/read', authenticateToken as any, async (req: AuthRequest, res: Response) => {
+  try {
+    const storeId = await resolveStoreId(req);
+    const noticeId = typeof req.params.noticeId === 'string' ? req.params.noticeId.trim() : '';
+    if (!storeId || storeId.includes('.') || storeId.includes('$')) {
+      return res.status(400).json({ error: 'Valid store context is required.' });
+    }
+    if (!noticeId || noticeId.startsWith('$') || noticeId.includes('.')) {
+      return res.status(400).json({ error: 'Valid notice ID is required.' });
+    }
+    const notice = await NoticesRepo.markAsRead(noticeId, storeId);
+    if (!notice) {
+      return res.status(404).json({ error: 'Notice not found for this store.' });
+    }
+    return res.json({ success: true, notice });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || 'Failed to mark notice as read.' });
+  }
+});
+
+
 
 

@@ -2,10 +2,7 @@ import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   Search,
   Bell,
-  ChevronDown,
   Store,
-  LogOut,
-  User,
   ShoppingBag,
   Volume2,
   VolumeX,
@@ -13,23 +10,23 @@ import {
   PanelLeftOpen,
   AlertTriangle,
   CheckCheck,
-  CheckCircle2,
-  Clock,
   ArrowRight,
   X,
   Package,
-  Layers,
-  Receipt,
   Sparkles,
-  Camera,
   QrCode,
-  Wifi,
   WifiOff,
   RefreshCw,
+  Headphones,
+  MessageSquare,
+  Check,
+  Clock,
 } from 'lucide-react';
 import { usePos } from '../context/PosContext';
 import { playSound } from '../utils/sound';
 import { ShopMasterLogo } from './ShopMasterLogo';
+import { api } from '../services/api';
+import { subscribeToRealtimeEvent } from '../services/socket';
 
 interface TopHeaderProps {
   searchPlaceholder?: string;
@@ -46,7 +43,6 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
 }) => {
   const {
     currentUser,
-    logoutUser,
     activeScreen,
     setActiveScreen,
     cartItemCount,
@@ -58,20 +54,34 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     isSidebarCollapsed,
     toggleSidebar,
     products,
-    sales,
-    setSelectedSaleForReceipt,
     isOnline,
     pendingOfflineCount,
     isSyncing,
     syncOfflineNow,
   } = usePos();
 
-  const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const [notificationFilter, setNotificationFilter] = useState<'all' | 'stock' | 'sales'>('all');
+  const [notificationFilter, setNotificationFilter] = useState<'all' | 'stock' | 'support' | 'admin'>('all');
+  const [supportTickets, setSupportTickets] = useState<any[]>([]);
+  const [storeNotices, setStoreNotices] = useState<any[]>([]);
+  const [selectedNoticeToRead, setSelectedNoticeToRead] = useState<any | null>(null);
+  const [adminMessages, setAdminMessages] = useState<Array<{
+    id: string;
+    title: string;
+    message: string;
+    severity: 'critical' | 'warning' | 'info' | 'success';
+    createdAt: string;
+    targetTab?: 'subscription' | 'support';
+  }>>(() => {
+    try {
+      const saved = localStorage.getItem('shoppos_admin_messages');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
 
   const notificationsRef = useRef<HTMLDivElement>(null);
-  const userMenuRef = useRef<HTMLDivElement>(null);
 
   // Close dropdowns on outside click
   useEffect(() => {
@@ -82,16 +92,171 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
       ) {
         setNotificationsOpen(false);
       }
-      if (
-        userMenuRef.current &&
-        !userMenuRef.current.contains(event.target as Node)
-      ) {
-        setUserMenuOpen(false);
-      }
     };
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
+
+  // Load support tickets for notifications & listen for realtime support/admin updates
+  useEffect(() => {
+    let active = true;
+    const loadTickets = async () => {
+      if (!currentUser) return;
+      try {
+        const [ticketRes, noticeRes] = await Promise.all([
+          api.getStoreSupportTickets().catch(() => null),
+          api.getStoreNotices().catch(() => null),
+        ]);
+        if (active && ticketRes?.tickets) {
+          setSupportTickets(ticketRes.tickets);
+        }
+        if (active && noticeRes?.notices) {
+          setStoreNotices(noticeRes.notices);
+        }
+      } catch {
+        // Ignore offline/network error
+      }
+    };
+
+    loadTickets();
+
+    const pushAdminMessage = (msg: {
+      id: string;
+      title: string;
+      message: string;
+      severity: 'critical' | 'warning' | 'info' | 'success';
+      targetTab?: 'subscription' | 'support';
+    }) => {
+      setAdminMessages((prev) => {
+        if (prev.some((m) => m.id === msg.id)) return prev;
+        const next = [{ ...msg, createdAt: new Date().toISOString() }, ...prev].slice(0, 15);
+        try {
+          localStorage.setItem('shoppos_admin_messages', JSON.stringify(next));
+        } catch {}
+        return next;
+      });
+    };
+
+    const unsubTicket = subscribeToRealtimeEvent('TICKET_UPDATED', (data: any) => {
+      if (data?.ticket) {
+        const incoming = data.ticket;
+        const incomingId = incoming._id || incoming.id;
+        setSupportTickets((prev) => {
+          const exists = prev.some((t) => (t._id || t.id) === incomingId);
+          if (exists) {
+            return prev.map((t) => ((t._id || t.id) === incomingId ? incoming : t));
+          }
+          return [incoming, ...prev];
+        });
+      } else {
+        loadTickets();
+      }
+    });
+
+    const unsubPayApproved = subscribeToRealtimeEvent('PAYMENT_APPROVED', (data: any) => {
+      pushAdminMessage({
+        id: `admin-pay-ok-${data?.paymentId || Date.now()}`,
+        title: 'অ্যাডমিন বার্তা: পেমেন্ট অনুমোদিত',
+        message: data?.message || 'আপনার সাবস্ক্রিপশন পেমেন্ট অনুমোদন করা হয়েছে এবং প্ল্যান সক্রিয় হয়েছে।',
+        severity: 'success',
+        targetTab: 'subscription',
+      });
+    });
+
+    const unsubPayRejected = subscribeToRealtimeEvent('PAYMENT_REJECTED', (data: any) => {
+      pushAdminMessage({
+        id: `admin-pay-rej-${data?.paymentId || Date.now()}`,
+        title: 'অ্যাডমিন বার্তা: পেমেন্ট বাতিল',
+        message: data?.reason || data?.message || 'আপনার পেমেন্টটি অ্যাডমিন কর্তৃক বাতিল করা হয়েছে।',
+        severity: 'critical',
+        targetTab: 'subscription',
+      });
+    });
+
+    const unsubActivated = subscribeToRealtimeEvent('ACCOUNT_ACTIVATED', (data: any) => {
+      pushAdminMessage({
+        id: `admin-acc-act-${Date.now()}`,
+        title: 'অ্যাডমিন বার্তা: অ্যাকাউন্ট সক্রিয়',
+        message: data?.message || 'অ্যাডমিন আপনার দোকানের অ্যাকাউন্ট পুনরায় সক্রিয় করেছেন।',
+        severity: 'success',
+        targetTab: 'support',
+      });
+    });
+
+    const unsubSubActivated = subscribeToRealtimeEvent('SUBSCRIPTION_ACTIVATED', (data: any) => {
+      pushAdminMessage({
+        id: `admin-sub-act-${data?.subscription?.expiryDate || Date.now()}`,
+        title: 'অ্যাডমিন বার্তা: সাবস্ক্রিপশন সক্রিয়',
+        message: data?.message || 'অ্যাডমিন আপনার সাবস্ক্রিপশন প্ল্যান সক্রিয় করেছেন।',
+        severity: 'success',
+        targetTab: 'subscription',
+      });
+    });
+
+    const unsubAdminNotice = subscribeToRealtimeEvent('ADMIN_NOTICE', (data: any) => {
+      const incoming = data?.notice;
+      if (!incoming) return;
+      const target = incoming.targetStoreId || data?.storeId;
+      const myStoreId = storeInfo?.id || currentUser?.storeId;
+      if (target !== 'all' && myStoreId && target !== myStoreId) return;
+
+      const incomingId = incoming._id || incoming.id;
+      setStoreNotices((prev) => {
+        if (incomingId && prev.some((n) => (n._id || n.id) === incomingId)) {
+          return prev;
+        }
+        return [incoming, ...prev];
+      });
+    });
+
+    const handleNoticeReadSync = (e: Event) => {
+      const detail = (e as CustomEvent).detail || {};
+      const nowIso = new Date().toISOString();
+      if (detail.all) {
+        setStoreNotices((prev) => prev.map((n) => ({ ...n, isRead: true, readAt: n.readAt || nowIso })));
+      } else if (detail.noticeId) {
+        setStoreNotices((prev) =>
+          prev.map((n) =>
+            (n._id || n.id) === detail.noticeId ? { ...n, isRead: true, readAt: n.readAt || nowIso } : n
+          )
+        );
+        setReadNotificationIds((prev) => {
+          const id = `notice-${detail.noticeId}`;
+          if (prev.has(id)) return prev;
+          const next = new Set(prev);
+          next.add(id);
+          try {
+            localStorage.setItem('shoppos_read_notifications', JSON.stringify(Array.from(next)));
+          } catch {}
+          return next;
+        });
+      }
+    };
+    window.addEventListener('shoppos:notices_read_sync', handleNoticeReadSync);
+
+    return () => {
+      active = false;
+      window.removeEventListener('shoppos:notices_read_sync', handleNoticeReadSync);
+      unsubTicket();
+      unsubPayApproved();
+      unsubPayRejected();
+      unsubActivated();
+      unsubSubActivated();
+      unsubAdminNotice();
+    };
+  }, [currentUser, storeInfo?.id]);
+
+  // Refresh support tickets and admin notices when opening the notification menu
+  useEffect(() => {
+    if (!notificationsOpen || !currentUser) return;
+    Promise.all([
+      api.getStoreSupportTickets().catch(() => null),
+      api.getStoreNotices().catch(() => null),
+    ]).then(([ticketRes, noticeRes]) => {
+      if (ticketRes?.tickets) setSupportTickets(ticketRes.tickets);
+      if (noticeRes?.notices) setStoreNotices(noticeRes.notices);
+    });
+  }, [notificationsOpen, currentUser]);
 
   // Read notifications stored in localStorage
   const [readNotificationIds, setReadNotificationIds] = useState<Set<string>>(() => {
@@ -112,16 +277,27 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     }
   });
 
-  // Dynamically compute live store notifications
+  const openSettingsTab = (tab: 'profile' | 'store' | 'subscription' | 'support') => {
+    if (typeof window !== 'undefined') {
+      window.location.hash = `#${tab}`;
+      window.dispatchEvent(new CustomEvent('shoppos:open_settings_tab', { detail: tab }));
+    }
+    setActiveScreen('settings');
+    setNotificationsOpen(false);
+  };
+
+  // Dynamically compute notifications: ONLY Stock Alerts, Support Page Updates, and Admin Messages
   const allNotifications = useMemo(() => {
     const list: Array<{
       id: string;
       title: string;
       message: string;
-      category: 'stock' | 'sales' | 'system';
+      category: 'stock' | 'support' | 'admin';
       severity: 'critical' | 'warning' | 'info' | 'success';
       timeAgo: string;
       actionLabel?: string;
+      isServerRead?: boolean;
+      rawNotice?: any;
       onAction?: () => void;
     }> = [];
 
@@ -158,77 +334,137 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
       }
     });
 
-    // 2. Recent Sales
-    sales.slice(0, 5).forEach((sale) => {
-      const saleDate = new Date(sale.createdAt || Date.now());
-      const timeStr = saleDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    // 2. Support Page Updates & Admin Messages from Tickets
+    supportTickets.forEach((t) => {
+      const ticketId = t._id || t.id || '';
+      const shortId = ticketId.slice(-6).toUpperCase();
+      const messages = Array.isArray(t.messages) ? t.messages : [];
+      const adminReplies = messages.filter(
+        (m: any) =>
+          m.senderRole === 'SuperAdmin' ||
+          m.senderRole === 'Admin' ||
+          (m.sender && String(m.sender).toLowerCase().includes('admin'))
+      );
+
+      // Latest Admin reply message on this ticket
+      if (adminReplies.length > 0) {
+        const latestAdminMsg = adminReplies[adminReplies.length - 1];
+        const msgTime = latestAdminMsg.timestamp
+          ? new Date(latestAdminMsg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+          : 'অ্যাডমিন';
+        list.push({
+          id: `admin-ticket-${ticketId}-${latestAdminMsg.id || latestAdminMsg.timestamp || adminReplies.length}`,
+          title: `অ্যাডমিন বার্তা (#${shortId})`,
+          message: `${t.subject}: ${latestAdminMsg.text}`,
+          category: 'admin',
+          severity: 'info',
+          timeAgo: msgTime,
+          actionLabel: 'বার্তা দেখুন',
+          onAction: () => openSettingsTab('support'),
+        });
+      }
+
+      // Support ticket status update (in_progress / resolved / updated)
+      if (t.status === 'in_progress' || t.status === 'resolved' || (t.updatedAt && t.updatedAt !== t.createdAt)) {
+        const statusText =
+          t.status === 'resolved'
+            ? 'সমাধানকৃত'
+            : t.status === 'in_progress'
+            ? 'প্রক্রিয়াধীন'
+            : 'আপডেট হয়েছে';
+        const timeStr = t.updatedAt
+          ? new Date(t.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+          : statusText;
+
+        list.push({
+          id: `support-update-${ticketId}-${t.status}-${t.updatedAt || t.createdAt}`,
+          title: `সাপোর্ট আপডেট: #${shortId} (${statusText})`,
+          message: t.subject || 'আপনার সাপোর্ট টিকেটে নতুন আপডেট রয়েছে।',
+          category: 'support',
+          severity: t.status === 'resolved' ? 'success' : 'info',
+          timeAgo: timeStr,
+          actionLabel: 'সাপোর্ট দেখুন',
+          onAction: () => openSettingsTab('support'),
+        });
+      }
+    });
+
+    // 3. Direct & Broadcast Admin Notices (persisted in backend + live socket)
+    storeNotices.forEach((n) => {
+      const rawId = n._id || n.id;
+      const noticeId = `notice-${rawId}`;
+      const timeStr = n.createdAt
+        ? new Date(n.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        : 'অ্যাডমিন';
       list.push({
-        id: `sale-${sale.id}`,
-        title: `নতুন বিক্রয়: #${sale.invoiceNo}`,
-        message: `${storeInfo.currency} ${sale.total.toLocaleString()} (${sale.paymentMethod}) - ক্যাশিয়ার: ${sale.cashierName || 'Staff'}`,
-        category: 'sales',
-        severity: 'success',
+        id: noticeId,
+        title: `অ্যাডমিন নোটিশ: ${n.title}`,
+        message: n.message,
+        category: 'admin',
+        severity: n.priority === 'urgent' ? 'critical' : n.priority === 'warning' ? 'warning' : 'info',
         timeAgo: timeStr,
-        actionLabel: 'রসিদ দেখুন',
+        actionLabel: 'বিস্তারিত পড়ুন',
+        isServerRead: Boolean(n.isRead),
+        rawNotice: n,
         onAction: () => {
-          setSelectedSaleForReceipt(sale);
+          const nowIso = new Date().toISOString();
+          setStoreNotices((prev) =>
+            prev.map((item) =>
+              (item._id || item.id) === rawId ? { ...item, isRead: true, readAt: item.readAt || nowIso } : item
+            )
+          );
+          if (!n.isRead && rawId) {
+            api.markStoreNoticeRead(rawId).catch(() => {});
+            window.dispatchEvent(new CustomEvent('shoppos:notices_read_sync', { detail: { noticeId: rawId } }));
+          }
+          setSelectedNoticeToRead({ ...n, isRead: true, readAt: n.readAt || nowIso });
           setNotificationsOpen(false);
         },
       });
     });
 
-    // 3. Subscription Status
-    if (storeInfo.subscription) {
-      const sub = storeInfo.subscription;
-      if (sub.status === 'expired') {
-        list.push({
-          id: 'sub-expired',
-          title: 'সাবস্ক্রিপশন মেয়াদোত্তীর্ণ',
-          message: 'দোকানের প্ল্যানের মেয়াদ শেষ হয়েছে। সকল সুবিধা চালু রাখতে নবায়ন করুন।',
-          category: 'system',
-          severity: 'critical',
-          timeAgo: 'মেয়াদ শেষ',
-          actionLabel: 'নবায়ন করুন',
-          onAction: () => {
-            setActiveScreen('settings');
-            setNotificationsOpen(false);
-          },
-        });
-      } else if (sub.expiryDate) {
-        const daysLeft = Math.ceil((new Date(sub.expiryDate).getTime() - Date.now()) / (1000 * 60 * 60 * 24));
-        if (daysLeft <= 7 && daysLeft >= 0) {
-          list.push({
-            id: 'sub-expiring-soon',
-            title: 'সাবস্ক্রিপশন মেয়াদ শেষ হচ্ছে',
-            message: `আর মাত্র ${daysLeft} দিন পর সাবস্ক্রিপশন শেষ হবে।`,
-            category: 'system',
-            severity: 'warning',
-            timeAgo: `${daysLeft} দিন বাকি`,
-            actionLabel: 'প্ল্যান দেখুন',
-            onAction: () => {
-              setActiveScreen('settings');
-              setNotificationsOpen(false);
-            },
-          });
-        }
-      }
-    }
+    // 4. Direct Admin Messages (Payment / Account / Subscription notices)
+    adminMessages.forEach((m) => {
+      const timeStr = m.createdAt
+        ? new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        : 'অ্যাডমিন';
+      list.push({
+        id: m.id,
+        title: m.title,
+        message: m.message,
+        category: 'admin',
+        severity: m.severity,
+        timeAgo: timeStr,
+        actionLabel: 'বিস্তারিত দেখুন',
+        onAction: () => openSettingsTab(m.targetTab || 'support'),
+      });
+    });
 
     return list.filter((n) => !dismissedNotificationIds.has(n.id));
-  }, [products, sales, storeInfo, dismissedNotificationIds, setActiveScreen, setSelectedSaleForReceipt]);
+  }, [products, supportTickets, storeNotices, adminMessages, dismissedNotificationIds, setActiveScreen]);
 
   const filteredNotifications = useMemo(() => {
     if (notificationFilter === 'stock') {
       return allNotifications.filter((n) => n.category === 'stock');
     }
-    if (notificationFilter === 'sales') {
-      return allNotifications.filter((n) => n.category === 'sales');
+    if (notificationFilter === 'support') {
+      return allNotifications.filter((n) => n.category === 'support');
+    }
+    if (notificationFilter === 'admin') {
+      return allNotifications.filter((n) => n.category === 'admin');
     }
     return allNotifications;
   }, [allNotifications, notificationFilter]);
 
+  const isNotificationRead = (n: (typeof allNotifications)[number]) => {
+    if (n.rawNotice) {
+      return Boolean(n.isServerRead);
+    }
+    return Boolean(n.isServerRead) || readNotificationIds.has(n.id);
+  };
+
   const unreadCount = useMemo(() => {
-    return allNotifications.filter((n) => !readNotificationIds.has(n.id)).length;
+    return allNotifications.filter((n) => !isNotificationRead(n)).length;
   }, [allNotifications, readNotificationIds]);
 
   const markAllRead = () => {
@@ -238,15 +474,36 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     try {
       localStorage.setItem('shoppos_read_notifications', JSON.stringify(Array.from(next)));
     } catch {}
+
+    const nowIso = new Date().toISOString();
+    setStoreNotices((prev) => prev.map((n) => ({ ...n, isRead: true, readAt: n.readAt || nowIso })));
+    if (storeNotices.some((n) => !n.isRead)) {
+      api.markAllStoreNoticesRead().catch(() => {});
+      window.dispatchEvent(new CustomEvent('shoppos:notices_read_sync', { detail: { all: true } }));
+    }
   };
 
-  const markItemRead = (id: string) => {
+  const markItemRead = (id: string, rawNotice?: any) => {
     const next = new Set(readNotificationIds);
     next.add(id);
     setReadNotificationIds(next);
     try {
       localStorage.setItem('shoppos_read_notifications', JSON.stringify(Array.from(next)));
     } catch {}
+
+    if (rawNotice) {
+      const rawId = rawNotice._id || rawNotice.id;
+      const nowIso = new Date().toISOString();
+      setStoreNotices((prev) =>
+        prev.map((item) =>
+          (item._id || item.id) === rawId ? { ...item, isRead: true, readAt: item.readAt || nowIso } : item
+        )
+      );
+      if (!rawNotice.isRead && rawId) {
+        api.markStoreNoticeRead(rawId).catch(() => {});
+        window.dispatchEvent(new CustomEvent('shoppos:notices_read_sync', { detail: { noticeId: rawId } }));
+      }
+    }
   };
 
   const dismissItem = (id: string, e: React.MouseEvent) => {
@@ -440,11 +697,11 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               </div>
 
               {/* Filter Tabs */}
-              <div className="flex items-center gap-1 px-3 py-2 border-b border-slate-100 bg-white text-xs">
+              <div className="flex items-center gap-1 px-3 py-2 border-b border-slate-100 bg-white text-xs overflow-x-auto no-scrollbar">
                 <button
                   type="button"
                   onClick={() => setNotificationFilter('all')}
-                  className={`px-2.5 py-1 rounded-lg font-semibold transition-colors cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-lg font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                     notificationFilter === 'all'
                       ? 'bg-blue-50 text-blue-700'
                       : 'text-slate-500 hover:text-slate-800 hover:bg-slate-50'
@@ -455,7 +712,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                 <button
                   type="button"
                   onClick={() => setNotificationFilter('stock')}
-                  className={`px-2.5 py-1 rounded-lg font-semibold transition-colors cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-lg font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                     notificationFilter === 'stock'
                       ? 'bg-amber-50 text-amber-700'
                       : 'text-slate-500 hover:text-slate-800 hover:bg-slate-50'
@@ -465,14 +722,25 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setNotificationFilter('sales')}
-                  className={`px-2.5 py-1 rounded-lg font-semibold transition-colors cursor-pointer ${
-                    notificationFilter === 'sales'
+                  onClick={() => setNotificationFilter('support')}
+                  className={`px-2.5 py-1 rounded-lg font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    notificationFilter === 'support'
+                      ? 'bg-blue-50 text-blue-700'
+                      : 'text-slate-500 hover:text-slate-800 hover:bg-slate-50'
+                  }`}
+                >
+                  সাপোর্ট ({allNotifications.filter((n) => n.category === 'support').length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNotificationFilter('admin')}
+                  className={`px-2.5 py-1 rounded-lg font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    notificationFilter === 'admin'
                       ? 'bg-emerald-50 text-emerald-700'
                       : 'text-slate-500 hover:text-slate-800 hover:bg-slate-50'
                   }`}
                 >
-                  বিক্রয় ({allNotifications.filter((n) => n.category === 'sales').length})
+                  অ্যাডমিন ({allNotifications.filter((n) => n.category === 'admin').length})
                 </button>
               </div>
 
@@ -485,25 +753,25 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                     </div>
                     <p className="text-xs font-bold text-slate-700">কোনো নোটিফিকেশন নেই</p>
                     <p className="text-[11px] text-slate-400 mt-0.5">
-                      সবকিছু আপডেট ও স্বাভাবিকভাবে চলছে!
+                      স্টক, সাপোর্ট ও অ্যাডমিন বার্তা সব আপডেট রয়েছে
                     </p>
                   </div>
                 ) : (
                   filteredNotifications.map((n) => {
-                    const isRead = readNotificationIds.has(n.id);
+                    const isRead = isNotificationRead(n);
                     return (
                       <div
                         key={n.id}
                         onClick={() => {
-                          markItemRead(n.id);
+                          markItemRead(n.id, n.rawNotice);
                           if (n.onAction) n.onAction();
                         }}
                         className={`p-3 rounded-xl transition-all cursor-pointer group flex items-start gap-2.5 ${
-                          isRead ? 'opacity-70 hover:opacity-100 hover:bg-slate-50' : 'bg-blue-50/40 hover:bg-blue-50/80 font-medium'
+                          isRead ? 'opacity-75 hover:opacity-100 hover:bg-slate-50' : 'bg-blue-50/50 hover:bg-blue-50/90 font-medium'
                         }`}
                       >
                         {/* Status Icon */}
-                        <div className="mt-0.5 shrink-0">
+                        <div className="mt-0.5 shrink-0 relative">
                           {n.severity === 'critical' ? (
                             <div className="w-7 h-7 rounded-lg bg-rose-100 text-rose-600 flex items-center justify-center">
                               <AlertTriangle className="w-3.5 h-3.5" />
@@ -512,10 +780,17 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                             <div className="w-7 h-7 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center">
                               <Package className="w-3.5 h-3.5" />
                             </div>
+                          ) : n.category === 'support' ? (
+                            <div className="w-7 h-7 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center">
+                              <Headphones className="w-3.5 h-3.5" />
+                            </div>
                           ) : (
                             <div className="w-7 h-7 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center">
-                              <Receipt className="w-3.5 h-3.5" />
+                              <MessageSquare className="w-3.5 h-3.5" />
                             </div>
+                          )}
+                          {!isRead && (
+                            <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-blue-600 ring-2 ring-white" />
                           )}
                         </div>
 
@@ -540,14 +815,35 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                                 {n.actionLabel}
                                 <ArrowRight className="w-3 h-3 transition-transform group-hover:translate-x-0.5" />
                               </span>
-                              <button
-                                type="button"
-                                onClick={(e) => dismissItem(n.id, e)}
-                                title="নোটিফিকেশনটি সরান"
-                                className="p-1 text-slate-400 hover:text-slate-600 hover:bg-slate-200/60 rounded-md transition-colors"
-                              >
-                                <X className="w-3 h-3" />
-                              </button>
+                              <div className="flex items-center gap-1">
+                                {!isRead ? (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      markItemRead(n.id, n.rawNotice);
+                                    }}
+                                    title="পঠিত হিসেবে চিহ্নিত করুন"
+                                    className="px-1.5 py-0.5 text-[10px] font-semibold text-blue-600 hover:bg-blue-100 rounded-md transition-colors inline-flex items-center gap-0.5 cursor-pointer"
+                                  >
+                                    <Check className="w-2.5 h-2.5" />
+                                    <span>পঠিত</span>
+                                  </button>
+                                ) : (
+                                  <span className="text-[10px] text-slate-400 inline-flex items-center gap-0.5 px-1">
+                                    <CheckCheck className="w-3 h-3 text-emerald-500" />
+                                    <span>পঠিত</span>
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={(e) => dismissItem(n.id, e)}
+                                  title="নোটিফিকেশনটি সরান"
+                                  className="p-1 text-slate-400 hover:text-slate-600 hover:bg-slate-200/60 rounded-md transition-colors cursor-pointer"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </div>
                             </div>
                           )}
                         </div>
@@ -565,12 +861,18 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    setActiveScreen('products');
-                    setNotificationsOpen(false);
+                    if (notificationFilter === 'support' || notificationFilter === 'admin') {
+                      openSettingsTab('support');
+                    } else {
+                      setActiveScreen('products');
+                      setNotificationsOpen(false);
+                    }
                   }}
-                  className="text-[11px] font-bold text-slate-600 hover:text-blue-600 transition-colors"
+                  className="text-[11px] font-bold text-slate-600 hover:text-blue-600 transition-colors cursor-pointer"
                 >
-                  ইনভেন্টরি চেক করুন &rarr;
+                  {notificationFilter === 'support' || notificationFilter === 'admin'
+                    ? 'সাপোর্ট পেজ দেখুন →'
+                    : 'ইনভেন্টরি চেক করুন →'}
                 </button>
               </div>
             </div>
@@ -592,61 +894,104 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           </button>
         )}
 
-        {/* User Profile Menu */}
-        <div className="relative" ref={userMenuRef}>
-          <button
-            type="button"
-            onClick={() => setUserMenuOpen(!userMenuOpen)}
-            className="flex items-center gap-2.5 pl-1.5 pr-2.5 py-1.5 rounded-xl hover:bg-slate-100 transition-colors border border-transparent hover:border-slate-200/60 cursor-pointer"
-          >
-            <div className="w-8 h-8 rounded-full bg-blue-100 text-blue-700 font-bold flex items-center justify-center text-sm shadow-2xs">
-              {currentUser?.avatarInitials || 'A'}
-            </div>
-            <div className="hidden sm:flex flex-col text-left">
-              <span className="text-xs font-semibold text-slate-900 leading-tight">
-                {currentUser?.name || 'Admin'}
-              </span>
-              <span className="text-[10px] text-slate-400 font-medium leading-none">
-                {currentUser?.role || 'Manager'}
-              </span>
-            </div>
-            <ChevronDown className="w-3.5 h-3.5 text-slate-400 hidden sm:block" />
-          </button>
-
-          {userMenuOpen && (
-            <div className="absolute right-0 mt-2 w-56 bg-white rounded-2xl shadow-xl border border-slate-200 p-2 z-50 animate-in fade-in slide-in-from-top-2 duration-150">
-              <div className="px-3 py-2 border-b border-slate-100">
-                <p className="text-xs font-bold text-slate-900">{currentUser?.name}</p>
-                <p className="text-[11px] text-slate-500 truncate">{currentUser?.email || (currentUser as any)?.phone || 'Store Owner'}</p>
-              </div>
-              <div className="pt-1 mt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveScreen('settings');
-                    setUserMenuOpen(false);
-                  }}
-                  className="w-full flex items-center gap-2 px-3 py-2 text-xs text-slate-700 hover:bg-slate-50 rounded-lg text-left cursor-pointer"
-                >
-                  <User className="w-3.5 h-3.5 text-slate-400" />
-                  <span>Shop Settings (দোকান সেটিংস)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    logoutUser();
-                    setUserMenuOpen(false);
-                  }}
-                  className="w-full flex items-center gap-2 px-3 py-2 text-xs text-rose-600 hover:bg-rose-50 rounded-lg text-left cursor-pointer"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span>Sign Out (লগআউট)</span>
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
       </div>
+
+      {/* Full Admin Notice Reader Modal */}
+      {selectedNoticeToRead && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-100 flex items-start justify-between gap-3">
+              <div className="min-w-0 space-y-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span
+                    className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${
+                      selectedNoticeToRead.priority === 'urgent'
+                        ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                        : selectedNoticeToRead.priority === 'warning'
+                        ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                        : 'bg-blue-50 text-blue-700 border border-blue-200'
+                    }`}
+                  >
+                    {selectedNoticeToRead.priority === 'urgent'
+                      ? 'জরুরি নোটিশ'
+                      : selectedNoticeToRead.priority === 'warning'
+                      ? 'সতর্কতা'
+                      : 'অ্যাডমিন বার্তা'}
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
+                    <CheckCheck className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>পঠিত</span>
+                  </span>
+                </div>
+                <h3 className="text-base font-bold text-slate-900 leading-snug">
+                  {selectedNoticeToRead.title}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedNoticeToRead(null)}
+                aria-label="বন্ধ করুন"
+                className="p-1 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div className="flex items-center justify-between text-[11px] text-slate-500 pb-3 border-b border-slate-100">
+                <span>প্রেরক: {selectedNoticeToRead.senderName || 'SuperAdmin'}</span>
+                <span className="inline-flex items-center gap-1 font-mono tabular-nums">
+                  <Clock className="w-3 h-3 text-slate-400" />
+                  {selectedNoticeToRead.createdAt
+                    ? new Date(selectedNoticeToRead.createdAt).toLocaleString('en-GB', {
+                        day: '2-digit',
+                        month: 'short',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })
+                    : 'এইমাত্র'}
+                </span>
+              </div>
+
+              <div className="text-sm text-slate-700 leading-relaxed whitespace-pre-wrap max-h-72 overflow-y-auto">
+                {selectedNoticeToRead.message}
+              </div>
+
+              {selectedNoticeToRead.readAt && (
+                <p className="text-[11px] text-slate-400 font-mono tabular-nums pt-2 border-t border-slate-100">
+                  পঠিত সময়:{' '}
+                  {new Date(selectedNoticeToRead.readAt).toLocaleString('en-GB', {
+                    day: '2-digit',
+                    month: 'short',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </p>
+              )}
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-100 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedNoticeToRead(null);
+                  openSettingsTab('support');
+                }}
+                className="text-xs font-semibold text-blue-600 hover:text-blue-700 hover:underline cursor-pointer"
+              >
+                সাপোর্ট ও নোটিশ পেজ →
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedNoticeToRead(null)}
+                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer"
+              >
+                বন্ধ করুন
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </header>
   );
 };

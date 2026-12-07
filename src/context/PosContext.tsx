@@ -105,6 +105,16 @@ interface PosContextType {
   switchStaffUser: (user: StaffUser) => void;
   logoutUser: () => void;
   loginUser: (user: StaffUser) => void;
+  updateProfile: (payload: {
+    name?: string;
+    email?: string;
+    altPhone?: string;
+    nid?: string;
+    address?: string;
+    extraInfo?: string;
+    currentPassword?: string;
+    password?: string;
+  }) => Promise<void>;
   loginWithCredentials: (creds: { number?: string; phone?: string; identifier?: string; password?: string; pin?: string }) => Promise<boolean>;
   impersonateStore: (storeId: string) => Promise<boolean>;
   refundSale: (saleId: string) => Promise<void>;
@@ -324,6 +334,10 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               permissions: res.user.permissions,
               status: res.user.status,
               phone: res.user.phone,
+              altPhone: res.user.altPhone,
+              nid: res.user.nid,
+              address: res.user.address,
+              extraInfo: res.user.extraInfo,
               lastLogin: res.user.lastLogin,
             };
             setCurrentUser(normalizedUser);
@@ -1142,6 +1156,10 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         permissions: data.user.permissions,
         status: data.user.status,
         phone: data.user.phone,
+        altPhone: data.user.altPhone,
+        nid: data.user.nid,
+        address: data.user.address,
+        extraInfo: data.user.extraInfo,
         lastLogin: data.user.lastLogin,
       };
       loginUser(loggedUser);
@@ -1215,6 +1233,42 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch (err) {
       console.error('Failed to impersonate store:', err);
       return false;
+    }
+  };
+
+  const updateProfile = async (payload: {
+    name?: string;
+    email?: string;
+    altPhone?: string;
+    nid?: string;
+    address?: string;
+    extraInfo?: string;
+    currentPassword?: string;
+    password?: string;
+  }) => {
+    const res = await api.updateProfile(payload);
+    if (res?.user) {
+      const updatedUser: StaffUser = {
+        id: res.user._id,
+        storeId: res.user.storeId,
+        name: res.user.name,
+        email: res.user.email,
+        role: res.user.role,
+        avatarInitials: (res.user.name || 'A').charAt(0).toUpperCase(),
+        pin: res.user.pin,
+        permissions: res.user.permissions,
+        status: res.user.status,
+        phone: res.user.phone,
+        altPhone: res.user.altPhone,
+        nid: res.user.nid,
+        address: res.user.address,
+        extraInfo: res.user.extraInfo,
+        lastLogin: res.user.lastLogin,
+      };
+      setCurrentUser(updatedUser);
+      try {
+        localStorage.setItem('shoppos_current_user', JSON.stringify(updatedUser));
+      } catch {}
     }
   };
 
@@ -1316,6 +1370,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         switchStaffUser,
         logoutUser,
         loginUser,
+        updateProfile,
         loginWithCredentials,
         impersonateStore,
         refundSale,

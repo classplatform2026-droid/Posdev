@@ -1,4 +1,4 @@
-import { Router, Response } from 'express';
+import { Router, type Response } from 'express';
 import bcrypt from 'bcryptjs';
 import {
   StoreRepo,
@@ -7,13 +7,14 @@ import {
   PlansRepo,
   PaymentsRepo,
   SupportRepo,
+  NoticesRepo,
   PlatformSettingsRepo,
   SYSTEM_FEATURE_DEFINITIONS,
   enforcePlanLimits,
-} from '../db';
-import { authenticateToken, requireAdmin, AuthRequest, generateToken } from '../auth';
-import { emitTicketUpdated, emitStoreUpdated, emitFeaturesUpdated } from '../socket';
-import { cache } from '../cache';
+} from '../db.ts';
+import { authenticateToken, requireAdmin, type AuthRequest, generateToken } from '../auth.ts';
+import { emitTicketUpdated, emitStoreUpdated, emitFeaturesUpdated, emitAdminNotice, emitUserUpdated } from '../socket.ts';
+import { cache } from '../cache.ts';
 
 export const adminRouter = Router();
 
@@ -1185,3 +1186,152 @@ adminRouter.put('/features/global', async (req: AuthRequest, res: Response) => {
     return res.status(500).json({ error: err.message || 'Failed to update global features.' });
   }
 });
+
+// GET /api/admin/notices - Retrieve sent admin notices
+adminRouter.get('/notices', async (req: AuthRequest, res: Response) => {
+  try {
+    const storeId = typeof req.query.storeId === 'string' ? req.query.storeId.trim() : undefined;
+    const notices = await NoticesRepo.getAll(storeId);
+    return res.json({ success: true, notices });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || 'Failed to retrieve notices.' });
+  }
+});
+
+// POST /api/admin/notices - Send direct notice to a shop or broadcast to all shops
+adminRouter.post('/notices', async (req: AuthRequest, res: Response) => {
+  try {
+    const rawTarget = typeof req.body?.targetStoreId === 'string' ? req.body.targetStoreId.trim() : 'all';
+    const rawTitle = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+    const rawMessage = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
+    const rawPriority = req.body?.priority;
+
+    if (!rawTitle || rawTitle.length < 2) {
+      return res.status(400).json({ error: 'Notice title is required.' });
+    }
+    if (!rawMessage || rawMessage.length < 2) {
+      return res.status(400).json({ error: 'Notice message is required.' });
+    }
+
+    const priority: 'info' | 'warning' | 'urgent' = ['info', 'warning', 'urgent'].includes(rawPriority)
+      ? rawPriority
+      : 'info';
+
+    let targetStoreName = 'All Shops';
+    if (rawTarget !== 'all') {
+      const store = await StoreRepo.getStore(rawTarget);
+      if (!store) {
+        return res.status(404).json({ error: 'Target store not found.' });
+      }
+      targetStoreName = store.name;
+    }
+
+    const notice = await NoticesRepo.create({
+      targetStoreId: rawTarget,
+      targetStoreName,
+      title: rawTitle.slice(0, 140),
+      message: rawMessage.slice(0, 1000),
+      priority,
+      senderId: req.user?._id || 'admin_console',
+      senderName: req.user?.name || 'Platform Admin',
+    });
+
+    await AuditRepo.log({
+      storeId: rawTarget === 'all' ? 'platform' : rawTarget,
+      adminId: req.user?._id || 'admin_console',
+      userId: req.user?._id || 'admin_console',
+      userName: req.user?.name || 'Super Admin',
+      action: 'ADMIN_NOTICE_SENT',
+      targetStoreId: rawTarget,
+      details: `Sent ${priority} notice "${notice.title}" to ${targetStoreName}`,
+    });
+
+    emitAdminNotice(rawTarget, notice);
+
+    return res.status(201).json({
+      success: true,
+      message: rawTarget === 'all' ? 'Broadcast notice sent to all shops.' : `Notice sent to "${targetStoreName}".`,
+      notice,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || 'Failed to send admin notice.' });
+  }
+});
+
+// POST /api/admin/stores/:storeId/reset-credentials - Reset owner or staff password / PIN
+adminRouter.post('/stores/:storeId/reset-credentials', async (req: AuthRequest, res: Response) => {
+  try {
+    const { storeId } = req.params;
+    const rawUserId = typeof req.body?.userId === 'string' ? req.body.userId.trim() : '';
+    const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword.trim() : '';
+    const newPin = typeof req.body?.newPin === 'string' ? req.body.newPin.trim() : '';
+
+    if (!newPassword && !newPin) {
+      return res.status(400).json({ error: 'Provide a new password or PIN to reset.' });
+    }
+    if (newPassword && newPassword.length < 6) {
+      return res.status(400).json({ error: 'Password must be at least 6 characters long.' });
+    }
+    if (newPin && !/^\d{4,6}$/.test(newPin)) {
+      return res.status(400).json({ error: 'PIN must be 4 to 6 numeric digits.' });
+    }
+
+    const store = await StoreRepo.getStore(storeId);
+    if (!store) {
+      return res.status(404).json({ error: 'Store not found.' });
+    }
+
+    const targetUserId = rawUserId || store.ownerId;
+    const targetUser = await UsersRepo.findById(targetUserId);
+    if (!targetUser || (targetUser.storeId && targetUser.storeId !== storeId)) {
+      return res.status(404).json({ error: 'Target user not found in this store.' });
+    }
+
+    const salt = await bcrypt.genSalt(10);
+    const updates: Record<string, any> = {};
+    const changedFields: string[] = [];
+
+    if (newPassword) {
+      updates.passwordHash = await bcrypt.hash(newPassword, salt);
+      updates.password = '';
+      changedFields.push('password');
+    }
+    if (newPin) {
+      updates.pinHash = await bcrypt.hash(newPin, salt);
+      updates.pin = '';
+      changedFields.push('PIN');
+    }
+
+    const updatedUser = await UsersRepo.update(storeId, targetUser._id, updates);
+    if (!updatedUser) {
+      return res.status(500).json({ error: 'Failed to update credentials.' });
+    }
+
+    await AuditRepo.log({
+      storeId,
+      adminId: req.user?._id || 'admin_console',
+      userId: req.user?._id || 'admin_console',
+      userName: req.user?.name || 'Super Admin',
+      action: 'ADMIN_RESET_CREDENTIALS',
+      targetStoreId: storeId,
+      targetUserId: targetUser._id,
+      details: `Admin reset ${changedFields.join(' & ')} for ${targetUser.name} (${targetUser.role}) in "${store.name}"`,
+    });
+
+    emitUserUpdated(targetUser._id, storeId, {
+      _id: targetUser._id,
+      name: updatedUser.name,
+      role: updatedUser.role,
+    });
+
+    const { passwordHash: _, pinHash: __, password: ___, pin: ____, ...safeUser } = updatedUser as any;
+    return res.json({
+      success: true,
+      message: `Reset ${changedFields.join(' & ')} for ${updatedUser.name}.`,
+      user: safeUser,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || 'Failed to reset credentials.' });
+  }
+});
+

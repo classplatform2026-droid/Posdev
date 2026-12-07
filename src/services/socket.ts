@@ -95,6 +95,14 @@ export function connectSocket(token: string) {
     notifyListeners('USER_UPDATED', data);
   });
 
+  socket.on('TICKET_UPDATED', (data: { ticketId: string; ticket?: any }) => {
+    notifyListeners('TICKET_UPDATED', data);
+  });
+
+  socket.on('ADMIN_NOTICE', (data: { storeId?: string; notice?: any }) => {
+    notifyListeners('ADMIN_NOTICE', data);
+  });
+
   return socket;
 }
 

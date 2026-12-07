@@ -3,12 +3,10 @@ import {
   LayoutDashboard,
   Store,
   CreditCard,
-  Receipt,
   Headphones,
   Settings,
   LogOut,
   ShoppingBag,
-  Sliders,
 } from 'lucide-react';
 import { AdminTab } from './types';
 import { ShopMasterLogo } from '../components/ShopMasterLogo';
@@ -18,6 +16,8 @@ interface AdminSidebarProps {
   onSelectTab: (tab: AdminTab) => void;
   adminName?: string;
   adminRole?: string;
+  openTicketsCount?: number;
+  pendingPaymentsCount?: number;
   onLogout: () => void;
   onSwitchToOwnerPos?: () => void;
 }
@@ -27,124 +27,110 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
   onSelectTab,
   adminName = 'Admin Manager',
   adminRole = 'Super Admin',
+  openTicketsCount = 0,
+  pendingPaymentsCount = 0,
   onLogout,
   onSwitchToOwnerPos,
 }) => {
-  const mainNavItems: { id: AdminTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+  const navItems: {
+    id: AdminTab;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    count?: number;
+  }[] = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'shops', label: 'Shops', icon: Store },
-    { id: 'features', label: 'Feature Controls', icon: Sliders },
-    { id: 'subscriptions', label: 'Subscriptions', icon: CreditCard },
-    { id: 'payments', label: 'Payments', icon: Receipt },
-    { id: 'support', label: 'Support', icon: Headphones },
+    { id: 'billing', label: 'Billing', icon: CreditCard, count: pendingPaymentsCount },
+    { id: 'support', label: 'Support', icon: Headphones, count: openTicketsCount },
+    { id: 'settings', label: 'Settings', icon: Settings },
   ];
 
-  const handleItemClick = (tab: AdminTab) => {
-    onSelectTab(tab);
-  };
+  const initials = adminName
+    .split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase())
+    .join('') || 'AD';
 
-  const sidebarContent = (
-    <div className="flex flex-col h-full bg-[#0B1528] text-slate-300">
-      <div className="px-5 py-5 border-b border-slate-800/60 flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-white border border-slate-700/60 flex items-center justify-center shadow-md shadow-blue-600/30 p-1">
-            <ShopMasterLogo size={34} />
+  return (
+    <aside className="hidden md:flex w-60 h-screen shrink-0 select-none bg-white border-r border-slate-200/80 flex-col">
+      <div className="h-16 px-5 border-b border-slate-200/80 flex items-center gap-3">
+        <div className="w-9 h-9 rounded-lg bg-slate-50 border border-slate-200/80 flex items-center justify-center p-1 shrink-0">
+          <ShopMasterLogo size={28} />
+        </div>
+        <div className="min-w-0">
+          <div className="font-bold text-slate-900 text-[15px] tracking-tight leading-none">
+            ShopPOS
           </div>
-          <div>
-            <div className="font-extrabold text-white text-base tracking-tight leading-none flex items-center gap-1.5">
-              ShopPOS
-            </div>
-            <div className="mt-1">
-              <span className="inline-block text-[9px] font-bold text-blue-400 bg-blue-950/80 border border-blue-800/50 px-2 py-0.5 rounded-full tracking-wider">
-                Admin Panel
-              </span>
-            </div>
-          </div>
+          <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-widest mt-1">
+            Admin Console
+          </p>
         </div>
       </div>
 
-      <div className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
-        {mainNavItems.map((item) => {
+      <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
+        {navItems.map((item) => {
           const Icon = item.icon;
           const isActive = currentTab === item.id;
           return (
             <button
               key={item.id}
               type="button"
-              onClick={() => handleItemClick(item.id)}
-              className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-all ${
+              onClick={() => onSelectTab(item.id)}
+              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-[13px] transition-colors cursor-pointer ${
                 isActive
-                  ? 'bg-blue-600 text-white shadow-md shadow-blue-600/25'
-                  : 'text-slate-400 hover:text-white hover:bg-slate-800/50'
+                  ? 'bg-blue-50 text-blue-700 font-semibold'
+                  : 'text-slate-600 font-medium hover:text-slate-900 hover:bg-slate-50'
               }`}
             >
-              <Icon className={`w-4 h-4 ${isActive ? 'text-white' : 'text-slate-400'}`} />
-              <span>{item.label}</span>
+              <span className="flex items-center gap-3">
+                <Icon className={`w-4 h-4 ${isActive ? 'text-blue-600' : 'text-slate-400'}`} />
+                <span>{item.label}</span>
+              </span>
+              {typeof item.count === 'number' && item.count > 0 && (
+                <span className={`font-mono text-[11px] font-semibold tabular-nums ${
+                  isActive ? 'text-blue-700' : 'text-slate-500'
+                }`}>
+                  {item.count}
+                </span>
+              )}
             </button>
           );
         })}
 
-        <div className="pt-4">
-          <div className="px-3.5 pb-2 text-[10px] font-bold tracking-wider text-slate-400 uppercase">
-            Settings
-          </div>
-          <button
-            type="button"
-            onClick={() => handleItemClick('settings')}
-            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-all ${
-              currentTab === 'settings'
-                ? 'bg-blue-600 text-white shadow-md shadow-blue-600/25'
-                : 'text-slate-400 hover:text-white hover:bg-slate-800/50'
-            }`}
-          >
-            <Settings className={`w-4 h-4 ${currentTab === 'settings' ? 'text-white' : 'text-slate-400'}`} />
-            <span>Settings</span>
-          </button>
-        </div>
-
         {onSwitchToOwnerPos && (
-          <div className="pt-4">
+          <div className="pt-4 mt-4 border-t border-slate-100">
             <button
               type="button"
-              onClick={() => {
-                onSwitchToOwnerPos();
-              }}
-              className="w-full flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-emerald-400 bg-emerald-950/30 border border-emerald-800/40 hover:bg-emerald-900/40 transition-colors"
+              onClick={onSwitchToOwnerPos}
+              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors cursor-pointer"
             >
-              <ShoppingBag className="w-3.5 h-3.5" />
-              <span>View Store POS</span>
+              <ShoppingBag className="w-4 h-4 text-slate-400" />
+              <span>Open Store POS</span>
             </button>
           </div>
         )}
-      </div>
+      </nav>
 
-      <div className="p-4 border-t border-slate-800/80 bg-[#080f1e]">
-        <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-full bg-blue-600 text-white font-bold text-xs flex items-center justify-center shrink-0 border border-blue-400/40">
-            AM
+      <div className="p-3 border-t border-slate-200/80 bg-slate-50/50">
+        <div className="flex items-center gap-2.5 px-1.5 py-1">
+          <div className="w-8 h-8 rounded-lg bg-blue-600 text-white font-semibold text-xs flex items-center justify-center shrink-0">
+            {initials}
           </div>
           <div className="flex-1 min-w-0">
-            <p className="text-xs font-bold text-white truncate">{adminName}</p>
-            <p className="text-[10px] text-slate-400 truncate">{adminRole}</p>
+            <p className="text-xs font-semibold text-slate-900 truncate">{adminName}</p>
+            <p className="text-[11px] text-slate-500 truncate">{adminRole}</p>
           </div>
         </div>
         <button
           type="button"
-          onClick={() => {
-            onLogout();
-          }}
-          className="mt-3 w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-medium text-slate-400 hover:text-rose-400 hover:bg-rose-950/20 transition-colors"
+          onClick={onLogout}
+          className="mt-2 w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-medium text-slate-600 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
         >
           <LogOut className="w-3.5 h-3.5" />
-          <span>Logout</span>
+          <span>Sign Out</span>
         </button>
       </div>
-    </div>
-  );
-
-  return (
-    <aside className="hidden md:flex w-64 h-screen shrink-0 select-none border-r border-slate-800/80">
-      {sidebarContent}
     </aside>
   );
 };

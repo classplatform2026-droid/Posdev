@@ -3,38 +3,59 @@ import {
   Search,
   ArrowLeft,
   Send,
-  CheckCircle2,
-  Clock,
-  AlertCircle,
   RefreshCw,
   Store,
-  Phone,
   Mail,
   ChevronRight,
   MessageCircle,
+  Megaphone,
+  X,
 } from 'lucide-react';
 import { api } from '../../services/api';
-import { AdminTicketItem } from '../types';
+import { AdminNoticeItem, AdminTicketItem } from '../types';
 
 interface AdminSupportScreenProps {
+  searchQuery?: string;
+  initialOpenNoticeModal?: boolean;
+  onClearNoticeModal?: () => void;
   onShowToast?: (msg: string, type?: 'success' | 'danger') => void;
 }
 
-export const AdminSupportScreen: React.FC<AdminSupportScreenProps> = ({ onShowToast }) => {
+export const AdminSupportScreen: React.FC<AdminSupportScreenProps> = ({
+  searchQuery = '',
+  initialOpenNoticeModal = false,
+  onClearNoticeModal,
+  onShowToast,
+}) => {
+  const [activeView, setActiveView] = useState<'tickets' | 'notices'>('tickets');
   const [tickets, setTickets] = useState<AdminTicketItem[]>([]);
+  const [notices, setNotices] = useState<AdminNoticeItem[]>([]);
+  const [stores, setStores] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState('');
+  const [localSearch, setLocalSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'open' | 'in_progress' | 'resolved'>('all');
   const [selectedTicket, setSelectedTicket] = useState<AdminTicketItem | null>(null);
   const [replyText, setReplyText] = useState('');
   const [replySubmitting, setReplySubmitting] = useState(false);
   const [statusSubmitting, setStatusSubmitting] = useState(false);
 
+  // Send Notice Modal
+  const [noticeModalOpen, setNoticeModalOpen] = useState(false);
+  const [noticeForm, setNoticeForm] = useState({
+    targetStoreId: 'all',
+    priority: 'info' as 'info' | 'warning' | 'urgent',
+    title: '',
+    message: '',
+  });
+  const [sendingNotice, setSendingNotice] = useState(false);
+
+  const combinedSearch = (searchQuery || localSearch).trim();
+
   const fetchTickets = async () => {
     try {
       setLoading(true);
       const res = await api.getAdminSupport({
-        search,
+        search: combinedSearch,
         status: statusFilter !== 'all' ? statusFilter : undefined,
       });
       if (res?.tickets) {
@@ -51,25 +72,44 @@ export const AdminSupportScreen: React.FC<AdminSupportScreenProps> = ({ onShowTo
     }
   };
 
+  const fetchNoticesAndStores = async () => {
+    try {
+      const [noticesRes, storesRes] = await Promise.all([
+        api.getAdminNotices().catch(() => null),
+        api.getAdminStores().catch(() => null),
+      ]);
+      if (noticesRes?.notices) setNotices(noticesRes.notices);
+      if (storesRes?.stores) setStores(storesRes.stores);
+    } catch {}
+  };
+
   useEffect(() => {
     fetchTickets();
-  }, [search, statusFilter]);
+  }, [combinedSearch, statusFilter]);
+
+  useEffect(() => {
+    fetchNoticesAndStores();
+  }, []);
+
+  useEffect(() => {
+    if (initialOpenNoticeModal) {
+      setNoticeModalOpen(true);
+      onClearNoticeModal?.();
+    }
+  }, [initialOpenNoticeModal]);
 
   const handleSendReply = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedTicket || !replyText.trim()) return;
-
     setReplySubmitting(true);
     try {
       const res = await api.sendAdminSupportReply(selectedTicket._id, replyText.trim());
-      if (res?.ticket) {
-        setSelectedTicket(res.ticket);
-      }
+      if (res?.ticket) setSelectedTicket(res.ticket);
       setReplyText('');
-      if (onShowToast) onShowToast('Reply sent successfully.', 'success');
+      onShowToast?.('Reply sent.', 'success');
       fetchTickets();
     } catch (err) {
-      if (onShowToast) onShowToast((err as Error).message || 'Failed to send reply.', 'danger');
+      onShowToast?.((err as Error).message || 'Failed to send reply.', 'danger');
     } finally {
       setReplySubmitting(false);
     }
@@ -80,23 +120,45 @@ export const AdminSupportScreen: React.FC<AdminSupportScreenProps> = ({ onShowTo
     setStatusSubmitting(true);
     try {
       const res = await api.updateAdminSupportStatus(selectedTicket._id, newStatus);
-      if (res?.ticket) {
-        setSelectedTicket(res.ticket);
-      }
-      if (onShowToast) onShowToast(`Ticket marked as ${newStatus}.`, 'success');
+      if (res?.ticket) setSelectedTicket(res.ticket);
+      onShowToast?.(`Ticket marked as ${newStatus.replace('_', ' ')}.`, 'success');
       fetchTickets();
     } catch (err) {
-      if (onShowToast) onShowToast((err as Error).message || 'Failed to update status.', 'danger');
+      onShowToast?.((err as Error).message || 'Failed to update status.', 'danger');
     } finally {
       setStatusSubmitting(false);
+    }
+  };
+
+  const handleSendNotice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!noticeForm.title.trim() || !noticeForm.message.trim()) {
+      onShowToast?.('Title and message are required.', 'danger');
+      return;
+    }
+    setSendingNotice(true);
+    try {
+      const res = await api.sendAdminNotice({
+        targetStoreId: noticeForm.targetStoreId,
+        priority: noticeForm.priority,
+        title: noticeForm.title.trim(),
+        message: noticeForm.message.trim(),
+      });
+      onShowToast?.(res.message || 'Admin notice sent.', 'success');
+      setNoticeModalOpen(false);
+      setNoticeForm({ targetStoreId: 'all', priority: 'info', title: '', message: '' });
+      fetchNoticesAndStores();
+    } catch (err: any) {
+      onShowToast?.(err.message || 'Failed to send notice.', 'danger');
+    } finally {
+      setSendingNotice(false);
     }
   };
 
   const formatDateTime = (dateStr?: string) => {
     if (!dateStr) return '';
     try {
-      const d = new Date(dateStr);
-      return d.toLocaleString('en-GB', {
+      return new Date(dateStr).toLocaleString('en-GB', {
         day: '2-digit',
         month: 'short',
         year: 'numeric',
@@ -113,69 +175,60 @@ export const AdminSupportScreen: React.FC<AdminSupportScreenProps> = ({ onShowTo
   const progressCount = tickets.filter((t) => t.status === 'in_progress').length;
   const resolvedCount = tickets.filter((t) => t.status === 'resolved').length;
 
-  // DETAIL VIEW
+  // TICKET DETAIL VIEW
   if (selectedTicket) {
     return (
-      <div className="p-3.5 sm:p-6 space-y-4 max-w-4xl mx-auto">
+      <div className="p-4 sm:p-6 space-y-4 max-w-4xl mx-auto">
         <div className="flex items-center justify-between">
           <button
             type="button"
             onClick={() => setSelectedTicket(null)}
-            className="flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-slate-900 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>সব টিকেটে ফিরে যান (Back to Tickets)</span>
+            <span>Back to Tickets</span>
           </button>
           <button
             type="button"
             onClick={fetchTickets}
-            className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100 transition-colors"
-            title="Refresh"
+            className="p-1.5 text-slate-500 hover:text-slate-800 bg-white border border-slate-200 rounded-lg cursor-pointer"
           >
-            <RefreshCw className="w-4 h-4" />
+            <RefreshCw className="w-3.5 h-3.5" />
           </button>
         </div>
 
-        {/* Ticket Header Card */}
-        <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 shadow-2xs space-y-3">
+        <div className="bg-white border border-slate-200/80 rounded-xl p-5 space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="font-mono text-xs font-bold text-blue-600 bg-blue-50 px-2 py-0.5 rounded-lg border border-blue-200/70">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <span className="font-mono text-xs font-semibold text-blue-700">
                   #{selectedTicket._id.slice(-6).toUpperCase()}
                 </span>
                 <span
-                  className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                  className={`text-xs font-semibold capitalize ${
                     selectedTicket.status === 'resolved'
-                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                      ? 'text-emerald-700'
                       : selectedTicket.status === 'in_progress'
-                      ? 'bg-blue-50 text-blue-700 border border-blue-200'
-                      : 'bg-amber-50 text-amber-700 border border-amber-200'
+                      ? 'text-blue-700'
+                      : 'text-amber-700'
                   }`}
                 >
-                  {selectedTicket.status === 'resolved'
-                    ? 'Resolved (সমাধানকৃত)'
-                    : selectedTicket.status === 'in_progress'
-                    ? 'In Progress (চলমান)'
-                    : 'Open (খোলা)'}
+                  • {selectedTicket.status.replace('_', ' ')}
                 </span>
-                <span className="text-[11px] font-bold text-slate-400">
-                  Priority: <span className="uppercase text-slate-700">{selectedTicket.priority || 'medium'}</span>
+                <span className="text-[11px] text-slate-500 uppercase font-semibold">
+                  Priority: {selectedTicket.priority || 'medium'}
                 </span>
               </div>
-              <h1 className="text-base sm:text-lg font-bold text-slate-900 mt-1">
-                {selectedTicket.subject}
-              </h1>
+              <h1 className="text-base font-bold text-slate-900 mt-1">{selectedTicket.subject}</h1>
             </div>
 
-            {/* Quick Status Changers */}
-            <div className="flex items-center gap-1.5 self-start sm:self-auto flex-wrap">
+            <div className="flex items-center gap-2 flex-wrap">
               {selectedTicket.status !== 'in_progress' && (
                 <button
                   type="button"
                   disabled={statusSubmitting}
                   onClick={() => handleUpdateStatus('in_progress')}
-                  className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold rounded-xl border border-blue-200 transition-colors cursor-pointer disabled:opacity-50"
+                  className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold rounded-lg cursor-pointer"
                 >
                   Mark In Progress
                 </button>
@@ -185,7 +238,7 @@ export const AdminSupportScreen: React.FC<AdminSupportScreenProps> = ({ onShowTo
                   type="button"
                   disabled={statusSubmitting}
                   onClick={() => handleUpdateStatus('resolved')}
-                  className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-bold rounded-xl border border-emerald-200 transition-colors cursor-pointer disabled:opacity-50"
+                  className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-semibold rounded-lg cursor-pointer"
                 >
                   Mark Resolved
                 </button>
@@ -195,7 +248,7 @@ export const AdminSupportScreen: React.FC<AdminSupportScreenProps> = ({ onShowTo
                   type="button"
                   disabled={statusSubmitting}
                   onClick={() => handleUpdateStatus('open')}
-                  className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl border border-slate-200 transition-colors cursor-pointer disabled:opacity-50"
+                  className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg cursor-pointer"
                 >
                   Reopen
                 </button>
@@ -203,63 +256,43 @@ export const AdminSupportScreen: React.FC<AdminSupportScreenProps> = ({ onShowTo
             </div>
           </div>
 
-          {/* Store & Client Contact Details */}
-          <div className="pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs text-slate-600">
+          <div className="pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs text-slate-600">
             <div className="flex items-center gap-1.5">
-              <Store className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-              <span>
-                <strong className="text-slate-800">দোকান:</strong> {selectedTicket.storeName}
-              </span>
+              <Store className="w-3.5 h-3.5 text-slate-400" />
+              <span className="font-semibold text-slate-800">{selectedTicket.storeName}</span>
             </div>
-            <div className="flex items-center gap-1.5">
-              <span className="font-semibold text-slate-400">মালিক:</span>
-              <span className="text-slate-800 font-medium">{selectedTicket.ownerName}</span>
-            </div>
-            <div className="flex items-center gap-1.5">
+            <div>Owner: {selectedTicket.ownerName}</div>
+            <div className="flex items-center gap-1.5 truncate">
               <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
               <span className="truncate">{selectedTicket.ownerEmail}</span>
             </div>
           </div>
         </div>
 
-        {/* Message Thread */}
-        <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 shadow-2xs space-y-4">
+        <div className="bg-white border border-slate-200/80 rounded-xl p-5 space-y-4">
           <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-            <h3 className="text-xs sm:text-sm font-bold text-slate-800 flex items-center gap-1.5">
-              <MessageCircle className="w-4 h-4 text-blue-600" />
-              <span>কথোপকথন (Messages - {selectedTicket.messages?.length || 0})</span>
+            <h3 className="text-xs font-semibold text-slate-800">
+              Conversation ({selectedTicket.messages?.length || 0})
             </h3>
-            <span className="text-[11px] text-slate-400">
-              তৈরি: {formatDateTime(selectedTicket.createdAt)}
-            </span>
+            <span className="text-[11px] text-slate-400">{formatDateTime(selectedTicket.createdAt)}</span>
           </div>
 
-          <div className="space-y-3 max-h-[55vh] overflow-y-auto pr-1">
+          <div className="space-y-3 max-h-[50vh] overflow-y-auto pr-1">
             {selectedTicket.messages?.length === 0 ? (
-              <div className="p-4 bg-slate-50 rounded-xl text-center text-xs text-slate-500">
-                কোনো বার্তা নেই। নিচে উত্তর লিখুন।
-              </div>
+              <p className="text-center text-xs text-slate-400 py-6">No messages yet.</p>
             ) : (
               selectedTicket.messages?.map((msg, idx) => {
                 const isAdmin = msg.senderRole === 'SuperAdmin' || msg.senderRole === 'Admin';
                 return (
-                  <div
-                    key={msg.id || idx}
-                    className={`flex flex-col ${isAdmin ? 'items-end' : 'items-start'}`}
-                  >
-                    <div className="flex items-center gap-1.5 mb-1 px-1">
-                      <span className="text-[10px] font-bold text-slate-600">
-                        {msg.sender} {isAdmin ? '(এডমিন)' : '(দোকান মালিক)'}
-                      </span>
-                      <span className="text-[9px] text-slate-400">
-                        {formatDateTime(msg.timestamp)}
-                      </span>
-                    </div>
+                  <div key={msg.id || idx} className={`flex flex-col ${isAdmin ? 'items-end' : 'items-start'}`}>
+                    <span className="text-[10px] text-slate-500 mb-1">
+                      {msg.sender} · {formatDateTime(msg.timestamp)}
+                    </span>
                     <div
-                      className={`max-w-[85%] p-3.5 rounded-2xl text-xs leading-relaxed whitespace-pre-wrap ${
+                      className={`max-w-[85%] px-3.5 py-2.5 rounded-xl text-xs leading-relaxed whitespace-pre-wrap ${
                         isAdmin
-                          ? 'bg-blue-600 text-white rounded-tr-xs shadow-2xs'
-                          : 'bg-slate-100 text-slate-800 rounded-tl-xs border border-slate-200/80'
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-slate-100 text-slate-800 border border-slate-200/70'
                       }`}
                     >
                       {msg.text}
@@ -270,33 +303,23 @@ export const AdminSupportScreen: React.FC<AdminSupportScreenProps> = ({ onShowTo
             )}
           </div>
 
-          {/* Reply Form */}
           <form onSubmit={handleSendReply} className="pt-3 border-t border-slate-100 space-y-2.5">
             <textarea
               value={replyText}
               onChange={(e) => setReplyText(e.target.value)}
-              placeholder="দোকান মালিকের প্রশ্নের উত্তর লিখুন..."
+              placeholder="Write your reply to the shop owner..."
               rows={3}
               disabled={replySubmitting}
-              className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 focus:bg-white resize-none"
+              className="w-full p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:bg-white focus:outline-none focus:border-blue-500 resize-none"
             />
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] text-slate-400">
-                উত্তর পাঠানোর সাথে সাথে দোকান মালিকের স্ক্রিনে আপডেট হবে
-              </span>
+            <div className="flex justify-end">
               <button
                 type="submit"
                 disabled={replySubmitting || !replyText.trim()}
-                className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white text-xs font-bold rounded-xl flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-50 shadow-xs"
+                className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold rounded-lg cursor-pointer"
               >
-                {replySubmitting ? (
-                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <>
-                    <Send className="w-3.5 h-3.5" />
-                    <span>উত্তর পাঠান (Send Reply)</span>
-                  </>
-                )}
+                <Send className="w-3.5 h-3.5" />
+                <span>{replySubmitting ? 'Sending...' : 'Send Reply'}</span>
               </button>
             </div>
           </form>
@@ -305,166 +328,293 @@ export const AdminSupportScreen: React.FC<AdminSupportScreenProps> = ({ onShowTo
     );
   }
 
-  // LIST VIEW - MINIMAL & MOBILE FRIENDLY
   return (
-    <div className="p-3.5 sm:p-6 space-y-4 max-w-5xl mx-auto">
-      {/* Top Header */}
+    <div className="p-4 sm:p-6 space-y-5 max-w-6xl mx-auto">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
-            Support Helpdesk (সহায়তা ও টিকেট)
-          </h1>
+          <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">Support & Notices</h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            দোকান মালিকদের প্রেরিত সাপোর্ট টিকেট ও সমস্যা সমাধান করুন
+            Respond to shop support tickets and send direct or broadcast notices
           </p>
         </div>
-        <button
-          type="button"
-          onClick={fetchTickets}
-          className="self-start sm:self-auto px-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-700 hover:bg-slate-50 flex items-center gap-1.5 transition-colors cursor-pointer shadow-2xs"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-          <span>রিফ্রেশ</span>
-        </button>
+
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <div className="flex items-center bg-slate-100 p-1 rounded-lg text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => setActiveView('tickets')}
+              className={`px-3 py-1.5 rounded-md cursor-pointer ${
+                activeView === 'tickets' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+              }`}
+            >
+              Tickets ({tickets.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveView('notices')}
+              className={`px-3 py-1.5 rounded-md cursor-pointer ${
+                activeView === 'notices' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+              }`}
+            >
+              Sent Notices ({notices.length})
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setNoticeModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold cursor-pointer"
+          >
+            <Megaphone className="w-3.5 h-3.5" />
+            <span>Send Notice</span>
+          </button>
+        </div>
       </div>
 
-      {/* Filter Tabs & Search Bar */}
-      <div className="bg-white border border-slate-200/80 rounded-2xl p-3 sm:p-4 shadow-2xs space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          {/* Status Filter Pills */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 scrollbar-none">
-            {[
-              { id: 'all' as const, label: 'সব টিকেট', count: tickets.length },
-              { id: 'open' as const, label: 'খোলা', count: openCount },
-              { id: 'in_progress' as const, label: 'প্রক্রিয়াধীন', count: progressCount },
-              { id: 'resolved' as const, label: 'সমাধানকৃত', count: resolvedCount },
-            ].map((tab) => {
-              const active = statusFilter === tab.id;
-              return (
+      {activeView === 'tickets' && (
+        <>
+          <div className="bg-white border border-slate-200/80 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg text-xs font-medium overflow-x-auto">
+              {[
+                { id: 'all' as const, label: `All (${tickets.length})` },
+                { id: 'open' as const, label: `Open (${openCount})` },
+                { id: 'in_progress' as const, label: `In Progress (${progressCount})` },
+                { id: 'resolved' as const, label: `Resolved (${resolvedCount})` },
+              ].map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
                   onClick={() => setStatusFilter(tab.id)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
-                    active
-                      ? 'bg-slate-900 text-white shadow-2xs'
-                      : 'bg-slate-100 text-slate-600 hover:text-slate-900 hover:bg-slate-200/70'
+                  className={`px-2.5 py-1 rounded-md whitespace-nowrap cursor-pointer ${
+                    statusFilter === tab.id ? 'bg-white text-slate-900 font-semibold shadow-2xs' : 'text-slate-600'
                   }`}
                 >
-                  <span>{tab.label}</span>
-                  <span
-                    className={`px-1.5 py-0.2 rounded-full text-[10px] ${
-                      active ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
-                    }`}
-                  >
-                    {tab.count}
-                  </span>
+                  {tab.label}
                 </button>
-              );
-            })}
+              ))}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <div className="relative min-w-[200px] flex-1">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={localSearch}
+                  onChange={(e) => setLocalSearch(e.target.value)}
+                  placeholder="Search tickets or shops..."
+                  className="w-full pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:bg-white focus:outline-none focus:border-blue-500"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={fetchTickets}
+                className="p-1.5 bg-white border border-slate-200 rounded-lg text-slate-500 hover:text-slate-800 cursor-pointer"
+                title="Refresh"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-blue-600' : ''}`} />
+              </button>
+            </div>
           </div>
 
-          {/* Search Input */}
-          <div className="relative min-w-[220px]">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="টিকেট বা দোকান সার্চ করুন..."
-              className="w-full pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 focus:bg-white"
-            />
+          <div className="bg-white border border-slate-200/80 rounded-xl overflow-hidden">
+            {loading ? (
+              <div className="py-10 text-center text-xs text-slate-400">Loading tickets...</div>
+            ) : tickets.length === 0 ? (
+              <div className="py-10 text-center space-y-1.5">
+                <MessageCircle className="w-7 h-7 text-slate-300 mx-auto" />
+                <p className="text-xs font-semibold text-slate-700">No support tickets found</p>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {tickets.map((t) => {
+                  const lastMsg = t.messages && t.messages.length > 0 ? t.messages[t.messages.length - 1].text : '';
+                  return (
+                    <div
+                      key={t._id}
+                      onClick={() => setSelectedTicket(t)}
+                      className="p-4 hover:bg-slate-50/80 transition-colors cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-center gap-2 text-[11px] text-slate-500">
+                          <span className="font-mono font-semibold text-blue-700">
+                            #{t._id.slice(-6).toUpperCase()}
+                          </span>
+                          <span>·</span>
+                          <span className="font-semibold text-slate-700">{t.storeName}</span>
+                          <span>·</span>
+                          <span>{t.ownerName}</span>
+                        </div>
+                        <h4 className="text-sm font-semibold text-slate-900">{t.subject}</h4>
+                        {lastMsg && <p className="text-xs text-slate-500 line-clamp-1">{lastMsg}</p>}
+                      </div>
+
+                      <div className="flex items-center gap-3 shrink-0">
+                        <span
+                          className={`text-xs font-semibold capitalize ${
+                            t.status === 'resolved'
+                              ? 'text-emerald-700'
+                              : t.status === 'in_progress'
+                              ? 'text-blue-700'
+                              : 'text-amber-700'
+                          }`}
+                        >
+                          {t.status.replace('_', ' ')}
+                        </span>
+                        <ChevronRight className="w-4 h-4 text-slate-400" />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
+      {activeView === 'notices' && (
+        <div className="bg-white border border-slate-200/80 rounded-xl overflow-hidden">
+          {notices.length === 0 ? (
+            <div className="py-12 text-center space-y-2">
+              <Megaphone className="w-7 h-7 text-slate-300 mx-auto" />
+              <p className="text-xs font-semibold text-slate-700">No admin notices sent yet</p>
+              <p className="text-[11px] text-slate-400">
+                Use "Send Notice" to message a specific shop or broadcast to all shops.
+              </p>
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100 text-xs">
+              {notices.map((n) => (
+                <div key={n._id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <span className="font-semibold text-slate-900">{n.title}</span>
+                      <span
+                        className={`text-[11px] font-semibold uppercase ${
+                          n.priority === 'urgent'
+                            ? 'text-rose-600'
+                            : n.priority === 'warning'
+                            ? 'text-amber-600'
+                            : 'text-blue-600'
+                        }`}
+                      >
+                        {n.priority}
+                      </span>
+                    </div>
+                    <p className="text-slate-600">{n.message}</p>
+                    <p className="text-[11px] text-slate-400">
+                      Target: <strong className="text-slate-600">{n.targetStoreName}</strong> · By {n.senderName}
+                    </p>
+                  </div>
+                  <span className="text-[11px] font-mono text-slate-400 shrink-0">
+                    {formatDateTime(n.createdAt)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* SEND NOTICE / BROADCAST MODAL */}
+      {noticeModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-md w-full p-5 space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">Send Admin Notice</h2>
+                <p className="text-[11px] text-slate-500">Delivered to Owner POS notifications in real time</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setNoticeModalOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSendNotice} className="space-y-3 text-xs">
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">Recipient</label>
+                <select
+                  value={noticeForm.targetStoreId}
+                  onChange={(e) => setNoticeForm({ ...noticeForm, targetStoreId: e.target.value })}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg font-medium"
+                >
+                  <option value="all">All Shops (Broadcast)</option>
+                  {stores.map((s) => (
+                    <option key={s._id} value={s._id}>
+                      {s.name} ({s.branch || 'Main'})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">Priority</label>
+                <div className="flex gap-2">
+                  {(['info', 'warning', 'urgent'] as const).map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => setNoticeForm({ ...noticeForm, priority: p })}
+                      className={`flex-1 py-1.5 rounded-lg border capitalize font-semibold cursor-pointer ${
+                        noticeForm.priority === p
+                          ? 'bg-blue-600 text-white border-blue-600'
+                          : 'bg-slate-50 text-slate-700 border-slate-200'
+                      }`}
+                    >
+                      {p}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">Title *</label>
+                <input
+                  type="text"
+                  required
+                  value={noticeForm.title}
+                  onChange={(e) => setNoticeForm({ ...noticeForm, title: e.target.value })}
+                  placeholder="e.g. Scheduled system update tonight"
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg"
+                />
+              </div>
+
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">Message *</label>
+                <textarea
+                  rows={4}
+                  required
+                  value={noticeForm.message}
+                  onChange={(e) => setNoticeForm({ ...noticeForm, message: e.target.value })}
+                  placeholder="Write your notice..."
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg resize-none"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setNoticeModalOpen(false)}
+                  className="px-3.5 py-2 border border-slate-200 rounded-lg font-semibold text-slate-600 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={sendingNotice}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-lg font-semibold cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>{sendingNotice ? 'Sending...' : 'Send Notice'}</span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
-      </div>
-
-      {/* Tickets List - Clean Card View (Mobile & Desktop friendly) */}
-      <div className="bg-white border border-slate-200/80 rounded-2xl shadow-2xs overflow-hidden">
-        {loading ? (
-          <div className="p-8 text-center">
-            <RefreshCw className="w-5 h-5 text-blue-600 animate-spin mx-auto mb-2" />
-            <p className="text-xs text-slate-500 font-medium">টিকেট লোড হচ্ছে...</p>
-          </div>
-        ) : tickets.length === 0 ? (
-          <div className="p-8 text-center space-y-1.5">
-            <MessageCircle className="w-8 h-8 text-slate-300 mx-auto" />
-            <p className="text-xs font-bold text-slate-700">কোনো সাপোর্ট টিকেট পাওয়া যায়নি</p>
-            <p className="text-[11px] text-slate-400">ফিল্টার পরিবর্তন করে আবার চেষ্টা করুন</p>
-          </div>
-        ) : (
-          <div className="divide-y divide-slate-100">
-            {tickets.map((t) => {
-              const lastMsg =
-                t.messages && t.messages.length > 0
-                  ? t.messages[t.messages.length - 1].text
-                  : '';
-              return (
-                <div
-                  key={t._id}
-                  onClick={() => setSelectedTicket(t)}
-                  className="p-3.5 sm:p-4 hover:bg-slate-50/80 transition-colors cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3 group"
-                >
-                  <div className="space-y-1 min-w-0 flex-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-mono text-[11px] font-bold text-blue-600 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200/60">
-                        #{t._id.slice(-6).toUpperCase()}
-                      </span>
-                      <span className="text-xs font-bold text-slate-700 flex items-center gap-1">
-                        <Store className="w-3.5 h-3.5 text-slate-400" />
-                        {t.storeName}
-                      </span>
-                      <span className="text-[11px] text-slate-400">• {t.ownerName}</span>
-                    </div>
-
-                    <h4 className="text-xs sm:text-sm font-bold text-slate-900 group-hover:text-blue-600 transition-colors">
-                      {t.subject}
-                    </h4>
-
-                    {lastMsg && (
-                      <p className="text-xs text-slate-500 line-clamp-1 leading-relaxed">
-                        {lastMsg}
-                      </p>
-                    )}
-
-                    <div className="flex items-center gap-3 text-[10px] text-slate-400 pt-0.5">
-                      <span>{formatDateTime(t.updatedAt || t.createdAt)}</span>
-                      <span>•</span>
-                      <span>{t.messages?.length || 0} টি মেসেজ</span>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100">
-                    <div>
-                      {t.status === 'open' && (
-                        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200/80 inline-flex items-center gap-1">
-                          <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
-                          <span>খোলা</span>
-                        </span>
-                      )}
-                      {t.status === 'in_progress' && (
-                        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200/80">
-                          প্রক্রিয়াধীন
-                        </span>
-                      )}
-                      {t.status === 'resolved' && (
-                        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/80 inline-flex items-center gap-1">
-                          <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                          <span>সমাধানকৃত</span>
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex items-center text-xs font-bold text-blue-600 group-hover:translate-x-0.5 transition-transform">
-                      <span>দেখুন</span>
-                      <ChevronRight className="w-4 h-4 ml-0.5" />
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
+      )}
     </div>
   );
 };

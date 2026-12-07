@@ -1,11 +1,22 @@
 export type AdminTab =
   | 'dashboard'
   | 'shops'
-  | 'subscriptions'
-  | 'payments'
-  | 'features'
+  | 'billing'
   | 'support'
   | 'settings';
+
+export interface AdminNoticeItem {
+  _id: string;
+  id?: string;
+  targetStoreId: string;
+  targetStoreName: string;
+  title: string;
+  message: string;
+  priority: 'info' | 'warning' | 'urgent';
+  senderId: string;
+  senderName: string;
+  createdAt: string;
+}
 
 export interface FeatureDefinition {
   key: string;

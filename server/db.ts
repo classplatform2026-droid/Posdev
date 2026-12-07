@@ -1,5 +1,5 @@
 import dotenv from 'dotenv';
-import { MongoClient, Db, ObjectId } from 'mongodb';
+import { MongoClient, type Db, ObjectId } from 'mongodb';
 import fs from 'fs';
 import path from 'path';
 import bcrypt from 'bcryptjs';
@@ -14,8 +14,8 @@ import {
   emitUserSuspended,
   emitUserActivated,
   emitUserUpdated,
-} from './socket';
-import { cache } from './cache';
+} from './socket.ts';
+import { cache } from './cache.ts';
 
 dotenv.config({ override: true });
 
@@ -166,6 +166,10 @@ export interface UserDoc {
   role: UserRole;
   permissions: string[];
   phone?: string;
+  altPhone?: string;
+  nid?: string;
+  address?: string;
+  extraInfo?: string;
   status: 'active' | 'suspended' | 'inactive';
   createdAt: string;
   lastLogin?: string;
@@ -325,6 +329,22 @@ export interface SupportTicketDoc {
   createdAt: string;
   updatedAt: string;
   messages: SupportMessage[];
+}
+
+export interface AdminNoticeDoc {
+  _id: string;
+  id?: string;
+  targetStoreId: string; // 'all' or specific storeId
+  targetStoreName: string;
+  title: string;
+  message: string;
+  priority: 'info' | 'warning' | 'urgent';
+  senderId: string;
+  senderName: string;
+  readByStores?: Record<string, string>; // { [storeId]: ISO readAt }
+  isRead?: boolean;
+  readAt?: string | null;
+  createdAt: string;
 }
 
 export interface FeatureDefinition {
@@ -515,6 +535,7 @@ interface LocalDatabaseState {
   plans: PlanDoc[];
   payments: PaymentDoc[];
   support_tickets: SupportTicketDoc[];
+  admin_notices: AdminNoticeDoc[];
   settings: PlatformSettingsDoc;
 }
 
@@ -529,6 +550,7 @@ let localDb: LocalDatabaseState = {
   plans: [],
   payments: [],
   support_tickets: [],
+  admin_notices: [],
   settings: {
     _id: 'platform_settings_default',
     name: 'Super Admin',
@@ -706,6 +728,7 @@ async function loadLocalDb(initialData: Awaited<ReturnType<typeof seedInitialDat
         plans: Array.isArray(parsed.plans) && parsed.plans.length > 0 ? parsed.plans : initialData.initialPlans,
         payments: Array.isArray(parsed.payments) ? parsed.payments : initialData.initialPayments,
         support_tickets: Array.isArray(parsed.support_tickets) ? parsed.support_tickets : initialData.initialSupportTickets,
+        admin_notices: Array.isArray(parsed.admin_notices) ? parsed.admin_notices : [],
         settings: parsed.settings || initialData.initialSettings,
       };
       return;
@@ -725,6 +748,7 @@ async function loadLocalDb(initialData: Awaited<ReturnType<typeof seedInitialDat
     plans: initialData.initialPlans,
     payments: initialData.initialPayments,
     support_tickets: initialData.initialSupportTickets,
+    admin_notices: [],
     settings: initialData.initialSettings,
   };
   saveLocalDb();
@@ -743,6 +767,7 @@ export async function resetDatabaseToCleanSeed() {
     plans: initialData.initialPlans,
     payments: initialData.initialPayments,
     support_tickets: initialData.initialSupportTickets,
+    admin_notices: [],
     settings: initialData.initialSettings,
   };
   saveLocalDb();
@@ -3037,3 +3062,182 @@ export const PlatformSettingsRepo = {
     return updatedUser;
   },
 };
+
+export const NoticesRepo = {
+  async create(input: {
+    targetStoreId: string;
+    targetStoreName: string;
+    title: string;
+    message: string;
+    priority?: 'info' | 'warning' | 'urgent';
+    senderId: string;
+    senderName: string;
+  }): Promise<AdminNoticeDoc> {
+    const newDoc: AdminNoticeDoc = {
+      _id: `ntc_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+      targetStoreId: input.targetStoreId,
+      targetStoreName: input.targetStoreName,
+      title: input.title,
+      message: input.message,
+      priority: input.priority || 'info',
+      senderId: input.senderId,
+      senderName: input.senderName,
+      createdAt: new Date().toISOString(),
+    };
+
+    if (isUsingRemoteMongo && nativeDb) {
+      await nativeDb.collection<any>('admin_notices').insertOne(newDoc);
+    } else {
+      if (!localDb.admin_notices) localDb.admin_notices = [];
+      localDb.admin_notices.unshift(newDoc);
+      saveLocalDb();
+    }
+
+    cache.invalidateNotices();
+    return normalizeDoc<AdminNoticeDoc>(newDoc);
+  },
+
+  async getAll(targetStoreId?: string): Promise<AdminNoticeDoc[]> {
+    const cacheKey = targetStoreId ? `notices:admin:${targetStoreId}` : 'admin:notices:all';
+    return cache.getOrSet(cacheKey, async () => {
+      let list: AdminNoticeDoc[] = [];
+      if (isUsingRemoteMongo && nativeDb) {
+        const query: any = {};
+        if (targetStoreId && targetStoreId !== 'all') {
+          query.targetStoreId = { $in: [targetStoreId, 'all'] };
+        }
+        const docs = await nativeDb
+          .collection<any>('admin_notices')
+          .find(query)
+          .sort({ createdAt: -1 })
+          .limit(100)
+          .toArray();
+        list = docs.map((d: any) => normalizeDoc<AdminNoticeDoc>(d));
+      } else {
+        list = (localDb.admin_notices || []).filter((n) => {
+          if (targetStoreId && targetStoreId !== 'all') {
+            return n.targetStoreId === targetStoreId || n.targetStoreId === 'all';
+          }
+          return true;
+        });
+        list = [...list]
+          .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+          .slice(0, 100);
+      }
+      return list;
+    }, 30000);
+  },
+
+  async getForStore(storeId: string): Promise<AdminNoticeDoc[]> {
+    return cache.getOrSet(`notices:store:${storeId}`, async () => {
+      let docs: AdminNoticeDoc[] = [];
+      if (isUsingRemoteMongo && nativeDb) {
+        const raw = await nativeDb
+          .collection<any>('admin_notices')
+          .find({ targetStoreId: { $in: [storeId, 'all'] } })
+          .sort({ createdAt: -1 })
+          .limit(40)
+          .toArray();
+        docs = raw.map((d: any) => normalizeDoc<AdminNoticeDoc>(d));
+      } else {
+        docs = [...(localDb.admin_notices || [])]
+          .filter((n) => n.targetStoreId === storeId || n.targetStoreId === 'all')
+          .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+          .slice(0, 40);
+      }
+
+      return docs.map((d) => {
+        const readAt = d.readByStores?.[storeId] || null;
+        const { readByStores: _omit, ...safeDoc } = d;
+        return {
+          ...safeDoc,
+          isRead: Boolean(readAt),
+          readAt,
+        };
+      });
+    }, 30000);
+  },
+
+  async markAsRead(noticeId: string, storeId: string): Promise<AdminNoticeDoc | null> {
+    const readAt = new Date().toISOString();
+    if (isUsingRemoteMongo && nativeDb) {
+      const existing = await nativeDb.collection<any>('admin_notices').findOne({
+        _id: noticeId,
+        targetStoreId: { $in: [storeId, 'all'] },
+      });
+      if (!existing) return null;
+      const finalReadAt = existing.readByStores?.[storeId] || readAt;
+      await nativeDb.collection<any>('admin_notices').updateOne(
+        { _id: noticeId },
+        { $set: { [`readByStores.${storeId}`]: finalReadAt } }
+      );
+      cache.invalidateNotices();
+      const normalized = normalizeDoc<AdminNoticeDoc>(existing);
+      const { readByStores: _omit, ...safeDoc } = normalized;
+      return {
+        ...safeDoc,
+        isRead: true,
+        readAt: finalReadAt,
+      };
+    }
+
+    const idx = (localDb.admin_notices || []).findIndex(
+      (n) => (n._id === noticeId || n.id === noticeId) && (n.targetStoreId === storeId || n.targetStoreId === 'all')
+    );
+    if (idx === -1) return null;
+    const notice = localDb.admin_notices[idx];
+    if (!notice.readByStores) notice.readByStores = {};
+    if (!notice.readByStores[storeId]) {
+      notice.readByStores[storeId] = readAt;
+      saveLocalDb();
+    }
+    cache.invalidateNotices();
+    const finalReadAt = notice.readByStores[storeId];
+    const { readByStores: _omit, ...safeDoc } = normalizeDoc<AdminNoticeDoc>(notice);
+    return {
+      ...safeDoc,
+      isRead: true,
+      readAt: finalReadAt,
+    };
+  },
+
+  async markAllAsRead(storeId: string): Promise<number> {
+    const readAt = new Date().toISOString();
+    let updatedCount = 0;
+
+    if (isUsingRemoteMongo && nativeDb) {
+      const docs = await nativeDb
+        .collection<any>('admin_notices')
+        .find({ targetStoreId: { $in: [storeId, 'all'] } })
+        .toArray();
+      const unreadIds = docs
+        .filter((d: any) => !d.readByStores?.[storeId])
+        .map((d: any) => d._id);
+      if (unreadIds.length > 0) {
+        const res = await nativeDb.collection<any>('admin_notices').updateMany(
+          { _id: { $in: unreadIds } },
+          { $set: { [`readByStores.${storeId}`]: readAt } }
+        );
+        updatedCount = res.modifiedCount || unreadIds.length;
+      }
+      cache.invalidateNotices();
+      return updatedCount;
+    }
+
+    let changed = false;
+    (localDb.admin_notices || []).forEach((n) => {
+      if (n.targetStoreId === storeId || n.targetStoreId === 'all') {
+        if (!n.readByStores) n.readByStores = {};
+        if (!n.readByStores[storeId]) {
+          n.readByStores[storeId] = readAt;
+          updatedCount += 1;
+          changed = true;
+        }
+      }
+    });
+    if (changed) saveLocalDb();
+    cache.invalidateNotices();
+    return updatedCount;
+  },
+};
+

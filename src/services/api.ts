@@ -278,6 +278,10 @@ export interface ApiUser {
   permissions: string[];
   pin?: string;
   phone?: string;
+  altPhone?: string;
+  nid?: string;
+  address?: string;
+  extraInfo?: string;
   status: 'active' | 'suspended';
   createdAt: string;
   lastLogin?: string;
@@ -312,6 +316,22 @@ export const api = {
 
   async getMe(): Promise<{ user: ApiUser }> {
     return request<{ user: ApiUser }>('/api/auth/me');
+  },
+
+  async updateProfile(payload: {
+    name?: string;
+    email?: string;
+    altPhone?: string;
+    nid?: string;
+    address?: string;
+    extraInfo?: string;
+    currentPassword?: string;
+    password?: string;
+  }): Promise<{ success?: boolean; user: ApiUser }> {
+    return request<{ success?: boolean; user: ApiUser }>('/api/auth/me', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
   },
 
   async getUsers(): Promise<{ users: ApiUser[] }> {
@@ -790,6 +810,32 @@ export const api = {
     );
   },
 
+  async updateAdminStore(
+    storeId: string,
+    payload: { name?: string; branch?: string; phone?: string; address?: string; storeType?: string }
+  ) {
+    return request<{ success: boolean; message: string; store: any }>(
+      `/api/admin/stores/${storeId}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+
+  async adminAddStaff(
+    storeId: string,
+    payload: { name: string; email: string; role: string; password?: string; pin?: string; phone?: string }
+  ) {
+    return request<{ success: boolean; message: string; user: any }>(
+      `/api/admin/stores/${storeId}/staff`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+
   async deleteAdminStore(storeId: string, adminPassword?: string) {
     return request<{ success: boolean; message: string }>(
       `/api/admin/stores/${storeId}`,
@@ -999,6 +1045,49 @@ export const api = {
     return request<any>('/api/admin/features/global', {
       method: 'PUT',
       body: JSON.stringify({ features, applyToAllStores }),
+    });
+  },
+
+  async getAdminNotices(storeId?: string): Promise<{ success: boolean; notices: any[] }> {
+    const qs = storeId ? `?storeId=${encodeURIComponent(storeId)}` : '';
+    return request<any>(`/api/admin/notices${qs}`);
+  },
+
+  async sendAdminNotice(payload: {
+    targetStoreId: string;
+    title: string;
+    message: string;
+    priority?: 'info' | 'warning' | 'urgent';
+  }): Promise<{ success: boolean; message: string; notice: any }> {
+    return request<any>('/api/admin/notices', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async adminResetCredentials(
+    storeId: string,
+    payload: { userId?: string; newPassword?: string; newPin?: string }
+  ): Promise<{ success: boolean; message: string; user: any }> {
+    return request<any>(`/api/admin/stores/${storeId}/reset-credentials`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getStoreNotices(): Promise<{ success: boolean; notices: any[] }> {
+    return request<any>('/api/notices');
+  },
+
+  async markStoreNoticeRead(noticeId: string): Promise<{ success: boolean; notice: any }> {
+    return request<any>(`/api/notices/${encodeURIComponent(noticeId)}/read`, {
+      method: 'POST',
+    });
+  },
+
+  async markAllStoreNoticesRead(): Promise<{ success: boolean; updatedCount: number }> {
+    return request<any>('/api/notices/read-all', {
+      method: 'POST',
     });
   },
 };

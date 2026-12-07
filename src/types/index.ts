@@ -138,6 +138,10 @@ export interface StaffUser {
   status?: 'active' | 'suspended' | 'inactive';
   lastLogin?: string;
   phone?: string;
+  altPhone?: string;
+  nid?: string;
+  address?: string;
+  extraInfo?: string;
 }
 
 export type NotificationType =

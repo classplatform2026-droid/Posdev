@@ -1,9 +1,9 @@
-import { Router, Response } from 'express';
+import { Router, type Response } from 'express';
 import bcrypt from 'bcryptjs';
-import { UsersRepo, StoreRepo, AuditRepo, enforcePlanLimits } from '../db';
-import { authenticateToken, requireRole, generateToken, AuthRequest } from '../auth';
-import { cache } from '../cache';
-import { emitUserSuspended, emitUserActivated, emitUserUpdated } from '../socket';
+import { UsersRepo, StoreRepo, AuditRepo, enforcePlanLimits } from '../db.ts';
+import { authenticateToken, requireRole, generateToken, type AuthRequest } from '../auth.ts';
+import { cache } from '../cache.ts';
+import { emitUserSuspended, emitUserActivated, emitUserUpdated } from '../socket.ts';
 
 export const authRouter = Router();
 
@@ -102,8 +102,107 @@ authRouter.post('/login', async (req: AuthRequest, res: Response) => {
 
 authRouter.get('/me', authenticateToken as any, async (req: AuthRequest, res: Response) => {
   if (!req.user) return res.status(401).json({ error: 'Unauthorized' });
-  const { passwordHash: _, pinHash: __, ...safeUser } = req.user;
+  const { passwordHash: _, pinHash: __, password: ___, pin: ____, ...safeUser } = req.user as any;
   return res.json({ user: safeUser });
+});
+
+authRouter.put('/me', authenticateToken as any, async (req: AuthRequest, res: Response) => {
+  try {
+    if (!req.user) return res.status(401).json({ error: 'Unauthorized' });
+
+    const {
+      name,
+      email,
+      altPhone,
+      nid,
+      address,
+      extraInfo,
+      currentPassword,
+      password,
+    } = req.body || {};
+
+    const existing = await UsersRepo.findById(req.user._id);
+    if (!existing) {
+      return res.status(404).json({ error: 'User account not found.' });
+    }
+
+    const updates: Record<string, any> = {};
+
+    if (name !== undefined) {
+      const cleanName = String(name).trim();
+      if (!cleanName) {
+        return res.status(400).json({ error: 'নাম খালি রাখা যাবে না।' });
+      }
+      updates.name = cleanName;
+    }
+
+    if (email !== undefined) {
+      const cleanEmail = String(email).trim().toLowerCase();
+      if (cleanEmail && cleanEmail !== (existing.email || '').toLowerCase()) {
+        const conflict = await UsersRepo.findByEmail(cleanEmail);
+        if (conflict && conflict._id !== existing._id) {
+          return res.status(400).json({ error: 'এই ইমেইলটি অন্য একটি অ্যাকাউন্টে ব্যবহৃত হচ্ছে।' });
+        }
+      }
+      updates.email = cleanEmail;
+    }
+
+    if (altPhone !== undefined) {
+      updates.altPhone = String(altPhone).trim();
+    }
+    if (nid !== undefined) {
+      updates.nid = String(nid).trim();
+    }
+    if (address !== undefined) {
+      updates.address = String(address).trim();
+    }
+    if (extraInfo !== undefined) {
+      updates.extraInfo = String(extraInfo).trim();
+    }
+
+    if (password !== undefined && String(password).trim() !== '') {
+      const rawCurrentPassword = currentPassword !== undefined ? String(currentPassword) : '';
+      if (!rawCurrentPassword.trim()) {
+        return res.status(400).json({ error: 'পাসওয়ার্ড পরিবর্তন করতে বর্তমান পাসওয়ার্ড দিন।' });
+      }
+
+      const existingPass = existing.passwordHash || (existing as any).password;
+      let matches = false;
+      if (existingPass) {
+        matches = await bcrypt.compare(rawCurrentPassword, existingPass);
+      }
+      if (!matches) {
+        return res.status(400).json({ error: 'বর্তমান পাসওয়ার্ডটি সঠিক নয়।' });
+      }
+
+      const rawPassword = String(password).trim();
+      if (rawPassword.length < 6) {
+        return res.status(400).json({ error: 'নতুন পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।' });
+      }
+      const salt = await bcrypt.genSalt(10);
+      updates.passwordHash = await bcrypt.hash(rawPassword, salt);
+    }
+
+    // Login phone number, role, permissions, and status are intentionally immutable here
+    const updated = await UsersRepo.update(existing.storeId || '', existing._id, updates);
+    if (!updated) {
+      return res.status(404).json({ error: 'প্রোফাইল আপডেট করা যায়নি।' });
+    }
+
+    await AuditRepo.log({
+      storeId: existing.storeId || 'platform',
+      userId: existing._id,
+      userName: updated.name,
+      action: 'UPDATE_PROFILE',
+      details: `Updated owner/user profile for "${updated.name}"`,
+    });
+
+    const { passwordHash: _, pinHash: __, password: ___, pin: ____, ...safeUser } = updated as any;
+    return res.json({ success: true, user: safeUser });
+  } catch (err) {
+    console.error('Update profile error:', err);
+    return res.status(500).json({ error: 'প্রোফাইল সংরক্ষণ করতে সমস্যা হয়েছে।' });
+  }
 });
 
 authRouter.get(

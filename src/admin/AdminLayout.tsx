@@ -7,9 +7,7 @@ import { AdminMobileBottomNav } from './AdminMobileBottomNav';
 import { AdminTab } from './types';
 import { AdminDashboardScreen } from './screens/AdminDashboardScreen';
 import { AdminShopsScreen } from './screens/AdminShopsScreen';
-import { AdminSubscriptionsScreen } from './screens/AdminSubscriptionsScreen';
-import { AdminPaymentsScreen } from './screens/AdminPaymentsScreen';
-import { AdminFeaturesScreen } from './screens/AdminFeaturesScreen';
+import { AdminBillingScreen } from './screens/AdminBillingScreen';
 import { AdminSupportScreen } from './screens/AdminSupportScreen';
 import { AdminSettingsScreen } from './screens/AdminSettingsScreen';
 
@@ -22,13 +20,32 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
   const [currentTab, setCurrentTab] = useState<AdminTab>('dashboard');
   const [headerSearch, setHeaderSearch] = useState('');
   const [selectedShopIdForDetails, setSelectedShopIdForDetails] = useState<string | null>(null);
+  const [billingSubTab, setBillingSubTab] = useState<'payments' | 'plans'>('payments');
   const [selectedPaymentForReview, setSelectedPaymentForReview] = useState<any | null>(null);
   const [openPaymentAddModal, setOpenPaymentAddModal] = useState(false);
+  const [openSupportNoticeModal, setOpenSupportNoticeModal] = useState(false);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'danger' } | null>(null);
   const [adminNotifications, setAdminNotifications] = useState<AdminNotification[]>([]);
+  const [pendingPaymentsCount, setPendingPaymentsCount] = useState(0);
+  const [openTicketsCount, setOpenTicketsCount] = useState(0);
 
-  const handleNavigateToSupport = () => {
+  const handleNavigateToSupport = (openNoticeModal = false) => {
+    if (openNoticeModal) setOpenSupportNoticeModal(true);
     setCurrentTab('support');
+  };
+
+  const handleNavigateToShops = (shopId?: string) => {
+    if (shopId) {
+      setSelectedShopIdForDetails(shopId);
+    }
+    setCurrentTab('shops');
+  };
+
+  const handleNavigateToBilling = (subTab: 'payments' | 'plans' = 'payments', payment?: any, openAdd?: boolean) => {
+    setBillingSubTab(subTab);
+    if (payment) setSelectedPaymentForReview(payment);
+    if (openAdd) setOpenPaymentAddModal(true);
+    setCurrentTab('billing');
   };
 
   useEffect(() => {
@@ -36,28 +53,32 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
       .then((res) => {
         if (!res) return;
         const notifs: AdminNotification[] = [];
-        if (res.pendingPayments && res.pendingPayments.length > 0) {
-          res.pendingPayments.forEach((p: any) => {
+        const pendingList = res.pendingPayments || [];
+        setPendingPaymentsCount(res.stats?.pendingPayments ?? pendingList.length);
+        setOpenTicketsCount(res.stats?.openTickets ?? 0);
+
+        if (pendingList.length > 0) {
+          pendingList.forEach((p: any) => {
             notifs.push({
               id: `pay-${p._id || p.id}`,
-              title: `পেমেন্ট অনুমোদন প্রয়োজন: ${p.shopName || 'দোকান'}`,
-              message: `${p.method || 'bKash'} পেমেন্ট ৳${(p.amount || 0).toLocaleString()} (TrxID: ${p.transactionId || 'N/A'}) এসেছে।`,
+              title: `Payment Review: ${p.shop || p.storeName || 'Shop'}`,
+              message: `${p.method || 'bKash'} ${p.amount || ''} (TrxID: ${p.transactionId || 'N/A'}) awaits verification.`,
               type: 'payment',
-              time: 'মুলতবি',
-              actionLabel: 'রিভিউ ও অনুমোদন করুন',
-              onAction: () => handleNavigateToPayments(p),
+              time: 'Pending',
+              actionLabel: 'Review Payment',
+              onAction: () => handleNavigateToBilling('payments', p),
             });
           });
         }
         if (res.stats?.openTickets && res.stats.openTickets > 0) {
           notifs.push({
             id: 'support-open-tickets',
-            title: `কাস্টমার সাপোর্ট টিকেট: ${res.stats.openTickets}টি নতুন`,
-            message: `দোকানদারদের ${res.stats.openTickets}টি মেসেজ/টিকেট পেন্ডিং রয়েছে।`,
+            title: `${res.stats.openTickets} Open Support Tickets`,
+            message: `Shop owners have ${res.stats.openTickets} open support request(s).`,
             type: 'support',
-            time: 'সাপোর্ট',
-            actionLabel: 'সাপোর্ট স্ক্রিনে যান',
-            onAction: () => handleNavigateToSupport(),
+            time: 'Support',
+            actionLabel: 'Open Support Inbox',
+            onAction: () => handleNavigateToSupport(false),
           });
         }
         setAdminNotifications(notifs);
@@ -72,37 +93,28 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
     }, 3500);
   };
 
-  const handleNavigateToShops = (shopId?: string) => {
-    if (shopId) {
-      setSelectedShopIdForDetails(shopId);
+  const handleSelectTab = (tab: AdminTab) => {
+    setCurrentTab(tab);
+    setHeaderSearch('');
+    if (tab !== 'shops') setSelectedShopIdForDetails(null);
+    if (tab !== 'billing') {
+      setSelectedPaymentForReview(null);
+      setOpenPaymentAddModal(false);
     }
-    setCurrentTab('shops');
-  };
-
-  const handleNavigateToPayments = (payment?: any, openAddModal?: boolean) => {
-    if (payment) {
-      setSelectedPaymentForReview(payment);
+    if (tab !== 'support') {
+      setOpenSupportNoticeModal(false);
     }
-    if (openAddModal) {
-      setOpenPaymentAddModal(true);
-    }
-    setCurrentTab('payments');
   };
 
   return (
     <div className="flex h-screen w-full bg-slate-50 text-slate-900 overflow-hidden font-sans">
       <AdminSidebar
         currentTab={currentTab}
-        onSelectTab={(tab) => {
-          setCurrentTab(tab);
-          if (tab !== 'shops') setSelectedShopIdForDetails(null);
-          if (tab !== 'payments') {
-            setSelectedPaymentForReview(null);
-            setOpenPaymentAddModal(false);
-          }
-        }}
+        onSelectTab={handleSelectTab}
         adminName={currentUser?.name || 'Admin Manager'}
-        adminRole={currentUser?.role || 'Super Admin'}
+        adminRole={currentUser?.role === 'SuperAdmin' ? 'Super Admin' : 'Platform Admin'}
+        openTicketsCount={openTicketsCount}
+        pendingPaymentsCount={pendingPaymentsCount}
         onLogout={logoutUser}
         onSwitchToOwnerPos={onSwitchToOwnerPos}
       />
@@ -115,80 +127,67 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
           adminName={currentUser?.name || 'Admin Manager'}
           adminRole={currentUser?.role === 'SuperAdmin' ? 'Super Admin' : 'Platform Admin'}
           notifications={adminNotifications}
-          onReviewPayment={(payment) => handleNavigateToPayments(payment)}
-          onNavigateToShops={(shopId) => handleNavigateToShops(shopId)}
+          onLogout={logoutUser}
         />
 
         <main className="flex-1 overflow-y-auto pb-24 md:pb-6">
           {currentTab === 'dashboard' && (
             <AdminDashboardScreen
-              onNavigateToShops={() => handleNavigateToShops()}
-              onNavigateToPayments={() => handleNavigateToPayments()}
-              onNavigateToSupport={() => handleNavigateToSupport()}
-              onReviewPayment={(payment) => handleNavigateToPayments(payment)}
-              onAddPayment={() => handleNavigateToPayments(undefined, true)}
-              onSwitchToOwnerPos={onSwitchToOwnerPos}
+              searchQuery={headerSearch}
+              onNavigateToShops={(shopId) => handleNavigateToShops(shopId)}
+              onNavigateToBilling={(subTab) => handleNavigateToBilling(subTab)}
+              onNavigateToSupport={() => handleNavigateToSupport(false)}
+              onReviewPayment={(payment) => handleNavigateToBilling('payments', payment)}
+              onAddPayment={() => handleNavigateToBilling('payments', undefined, true)}
+              onSendBroadcast={() => handleNavigateToSupport(true)}
             />
           )}
 
           {currentTab === 'shops' && (
             <AdminShopsScreen
               initialSelectedShopId={selectedShopIdForDetails}
+              searchQuery={headerSearch}
               onClearSelectedShop={() => setSelectedShopIdForDetails(null)}
               onShowToast={showToast}
               onSwitchToOwnerPos={onSwitchToOwnerPos}
             />
           )}
 
-          {currentTab === 'subscriptions' && (
-            <AdminSubscriptionsScreen
-              onShowToast={showToast}
-              onNavigateToShop={(shopId) => handleNavigateToShops(shopId)}
-            />
-          )}
-
-          {currentTab === 'payments' && (
-            <AdminPaymentsScreen
+          {currentTab === 'billing' && (
+            <AdminBillingScreen
+              initialSubTab={billingSubTab}
               initialPaymentToReview={selectedPaymentForReview}
               initialOpenAddModal={openPaymentAddModal}
+              searchQuery={headerSearch}
               onClearAddModal={() => setOpenPaymentAddModal(false)}
               onClearReviewPayment={() => setSelectedPaymentForReview(null)}
               onShowToast={showToast}
             />
           )}
 
-          {currentTab === 'features' && (
-            <AdminFeaturesScreen
+          {currentTab === 'support' && (
+            <AdminSupportScreen
+              searchQuery={headerSearch}
+              initialOpenNoticeModal={openSupportNoticeModal}
+              onClearNoticeModal={() => setOpenSupportNoticeModal(false)}
               onShowToast={showToast}
-              onSwitchToOwnerPos={onSwitchToOwnerPos}
             />
           )}
 
-          {currentTab === 'support' && (
-            <AdminSupportScreen onShowToast={showToast} />
-          )}
-
           {currentTab === 'settings' && (
-            <AdminSettingsScreen onShowToast={showToast} />
+            <AdminSettingsScreen onShowToast={showToast} onLogout={logoutUser} />
           )}
         </main>
 
-        <AdminMobileBottomNav
-          currentTab={currentTab}
-          onSelectTab={(tab) => {
-            setCurrentTab(tab);
-            if (tab !== 'shops') setSelectedShopIdForDetails(null);
-            if (tab !== 'payments') setSelectedPaymentForReview(null);
-          }}
-        />
+        <AdminMobileBottomNav currentTab={currentTab} onSelectTab={handleSelectTab} />
       </div>
 
       {toast && (
         <div
-          className={`fixed bottom-20 md:bottom-5 right-5 z-50 px-4 py-3 rounded-xl shadow-lg border text-xs font-bold flex items-center gap-2.5 transition-all ${
+          className={`fixed bottom-20 md:bottom-5 right-5 z-50 px-4 py-2.5 rounded-xl shadow-lg border text-xs font-semibold flex items-center gap-2 ${
             toast.type === 'danger'
               ? 'bg-rose-600 text-white border-rose-700'
-              : 'bg-emerald-600 text-white border-emerald-700'
+              : 'bg-slate-900 text-white border-slate-800'
           }`}
         >
           <span>{toast.message}</span>

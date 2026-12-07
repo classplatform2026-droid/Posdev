@@ -213,7 +213,7 @@
       ],
       "status": "active",
       "createdAt": "2026-10-04T00:00:00.000Z",
-      "lastLogin": "2026-12-06T11:57:26.250Z"
+      "lastLogin": "2026-12-06T13:01:23.811Z"
     }
   ],
   "categories": [
@@ -885,6 +885,19 @@
   ],
   "customers": [],
   "audit_logs": [
+    {
+      "storeId": "",
+      "userId": "usr_admin",
+      "userName": "Super Admin",
+      "action": "LOGIN",
+      "details": "User logged in to store  with role SuperAdmin",
+      "_id": "log_1796562083815_953",
+      "timestamp": "2026-12-06T13:01:23.815Z",
+      "adminId": "usr_admin",
+      "targetStoreId": "platform",
+      "previousValue": null,
+      "newValue": null
+    },
     {
       "storeId": "",
       "userId": "usr_admin",

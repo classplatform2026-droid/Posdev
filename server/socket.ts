@@ -1,7 +1,7 @@
-import { Server as HttpServer } from 'http';
-import { Server as SocketIOServer, Socket } from 'socket.io';
+import type { Server as HttpServer } from 'http';
+import { Server as SocketIOServer, type Socket } from 'socket.io';
 import jwt from 'jsonwebtoken';
-import { UsersRepo, StoreRepo, StoreSubscription } from './db';
+import { UsersRepo, StoreRepo, type StoreSubscription } from './db.ts';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'shoppos_production_jwt_secret_key_884920';
 
@@ -305,3 +305,20 @@ export function emitFeaturesUpdated(storeId: string, features: Record<string, bo
   emitToStore(storeId, 'FEATURES_UPDATED', { storeId, features });
   emitToAdmin('FEATURES_UPDATED', { storeId, features });
 }
+
+export function emitAdminNotice(targetStoreId: string, notice: any) {
+  if (!io) return;
+  console.log(`[Realtime Event] Emitting ADMIN_NOTICE for target=${targetStoreId}`);
+  if (targetStoreId === 'all') {
+    io.emit('ADMIN_NOTICE', {
+      event: 'ADMIN_NOTICE',
+      storeId: 'all',
+      timestamp: new Date().toISOString(),
+      notice,
+    });
+  } else {
+    emitToStore(targetStoreId, 'ADMIN_NOTICE', { notice });
+    emitToAdmin('ADMIN_NOTICE', { storeId: targetStoreId, notice });
+  }
+}
+

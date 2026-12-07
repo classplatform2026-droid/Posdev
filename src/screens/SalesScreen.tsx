@@ -13,6 +13,96 @@ import {
 import { usePos } from '../context/PosContext';
 import { PaymentMethod, Sale } from '../types';
 
+function buildSmoothSparkPaths(
+  values: number[],
+  width = 104,
+  height = 32,
+  padTop = 4,
+  padBottom = 4,
+  padX = 2
+): { linePath: string; areaPath: string } {
+  const baselineY = height - padBottom;
+  const usableHeight = Math.max(1, baselineY - padTop);
+  const maxVal = Math.max(...values, 1);
+  const minVal = Math.min(...values, 0);
+  const range = Math.max(1, maxVal - minVal);
+  const n = values.length;
+
+  if (n === 0) {
+    return {
+      linePath: `M ${padX} ${baselineY} L ${width - padX} ${baselineY}`,
+      areaPath: `M ${padX} ${baselineY} L ${width - padX} ${baselineY} Z`,
+    };
+  }
+
+  const usableWidth = Math.max(1, width - padX * 2);
+  const coords = values.map((v, i) => {
+    const x = n === 1 ? width / 2 : padX + (i / (n - 1)) * usableWidth;
+    const normalized = (v - minVal) / range;
+    const y = baselineY - normalized * usableHeight;
+    return { x: Number(x.toFixed(2)), y: Number(y.toFixed(2)) };
+  });
+
+  if (coords.length === 1) {
+    const p = coords[0];
+    return {
+      linePath: `M ${padX} ${p.y} L ${width - padX} ${p.y}`,
+      areaPath: `M ${padX} ${baselineY} L ${padX} ${p.y} L ${width - padX} ${p.y} L ${width - padX} ${baselineY} Z`,
+    };
+  }
+
+  let linePath = `M ${coords[0].x} ${coords[0].y}`;
+  for (let i = 0; i < coords.length - 1; i++) {
+    const curr = coords[i];
+    const next = coords[i + 1];
+    const midX = Number(((curr.x + next.x) / 2).toFixed(2));
+    linePath += ` C ${midX} ${curr.y}, ${midX} ${next.y}, ${next.x} ${next.y}`;
+  }
+
+  const last = coords[coords.length - 1];
+  const first = coords[0];
+  const areaPath = `${linePath} L ${last.x} ${baselineY} L ${first.x} ${baselineY} Z`;
+
+  return { linePath, areaPath };
+}
+
+interface SparklineProps {
+  values: number[];
+  strokeColor: string;
+  gradientId: string;
+}
+
+const MiniSparkline: React.FC<SparklineProps> = ({ values, strokeColor, gradientId }) => {
+  const { linePath, areaPath } = useMemo(
+    () => buildSmoothSparkPaths(values, 104, 32, 4, 4, 2),
+    [values]
+  );
+
+  return (
+    <svg
+      viewBox="0 0 104 32"
+      className="w-20 h-7 shrink-0 overflow-visible"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={strokeColor} stopOpacity="0.2" />
+          <stop offset="100%" stopColor={strokeColor} stopOpacity="0.0" />
+        </linearGradient>
+      </defs>
+      <path d={areaPath} fill={`url(#${gradientId})`} />
+      <path
+        d={linePath}
+        fill="none"
+        stroke={strokeColor}
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+};
+
 export const SalesScreen: React.FC = () => {
   const {
     sales,
@@ -91,6 +181,11 @@ export const SalesScreen: React.FC = () => {
     [filteredSales]
   );
 
+  const refundedCount = useMemo(
+    () => filteredSales.filter((s) => s.status === 'refunded').length,
+    [filteredSales]
+  );
+
   const currentSalesTotal = useMemo(
     () => completedFilteredSales.reduce((sum, s) => sum + s.total, 0),
     [completedFilteredSales]
@@ -101,7 +196,100 @@ export const SalesScreen: React.FC = () => {
     [completedFilteredSales, productCostMap]
   );
 
+  const netSalesRevenue = useMemo(
+    () =>
+      completedFilteredSales.reduce(
+        (acc, s) => acc + Math.max(0, (s.total || 0) - (s.taxAmount || 0)),
+        0
+      ),
+    [completedFilteredSales]
+  );
+
+  const profitMarginPercent = useMemo(() => {
+    if (netSalesRevenue <= 0) return 0;
+    return Math.round((currentSalesProfit / netSalesRevenue) * 100);
+  }, [currentSalesProfit, netSalesRevenue]);
+
   const completedCount = completedFilteredSales.length;
+
+  const averageOrderValue = useMemo(
+    () => (completedCount > 0 ? Math.round(currentSalesTotal / completedCount) : 0),
+    [currentSalesTotal, completedCount]
+  );
+
+  const totalItemsSold = useMemo(
+    () =>
+      completedFilteredSales.reduce(
+        (sum, s) =>
+          sum + (s.items || []).reduce((itemAcc, item) => itemAcc + (item.quantity || 1), 0),
+        0
+      ),
+    [completedFilteredSales]
+  );
+
+  const paymentSummary = useMemo(() => {
+    let cash = 0;
+    let digital = 0;
+    let due = 0;
+
+    completedFilteredSales.forEach((s) => {
+      const amt = s.total || 0;
+      if (s.paymentMethod === 'Due') {
+        due += amt;
+      } else if (s.paymentMethod === 'bKash' || s.paymentMethod === 'Nagad' || s.paymentMethod === 'Card') {
+        digital += amt;
+      } else {
+        cash += amt;
+      }
+    });
+
+    const total = cash + digital + due;
+    const cashPercent = total > 0 ? Math.round((cash / total) * 100) : 0;
+    const digitalPercent = total > 0 ? Math.round((digital / total) * 100) : 0;
+    const duePercent = total > 0 ? Math.max(0, 100 - cashPercent - digitalPercent) : 0;
+
+    return { cash, digital, due, cashPercent, digitalPercent, duePercent };
+  }, [completedFilteredSales]);
+
+  const sparkSeries = useMemo(() => {
+    const now = new Date();
+    const buckets = 8;
+    const salesPts: number[] = Array(buckets).fill(0);
+    const profitPts: number[] = Array(buckets).fill(0);
+
+    if (activeTab === 'today') {
+      const y = now.getFullYear();
+      const m = now.getMonth();
+      const d = now.getDate();
+      for (let i = 0; i < buckets; i++) {
+        const startMs = new Date(y, m, d, i * 3, 0, 0).getTime();
+        const endMs = new Date(y, m, d, (i + 1) * 3, 0, 0).getTime() - 1;
+        completedFilteredSales.forEach((s) => {
+          const t = new Date(s.createdAt).getTime();
+          if (t >= startMs && t <= endMs) {
+            salesPts[i] += s.total || 0;
+            profitPts[i] += Math.max(0, getSaleProfit(s));
+          }
+        });
+      }
+    } else {
+      for (let i = 0; i < buckets; i++) {
+        const offsetDays = buckets - i;
+        const target = new Date(now.getFullYear(), now.getMonth(), now.getDate() - offsetDays);
+        const startMs = new Date(target.getFullYear(), target.getMonth(), target.getDate(), 0, 0, 0, 0).getTime();
+        const endMs = new Date(target.getFullYear(), target.getMonth(), target.getDate(), 23, 59, 59, 999).getTime();
+        completedFilteredSales.forEach((s) => {
+          const t = new Date(s.createdAt).getTime();
+          if (t >= startMs && t <= endMs) {
+            salesPts[i] += s.total || 0;
+            profitPts[i] += Math.max(0, getSaleProfit(s));
+          }
+        });
+      }
+    }
+
+    return { salesPts, profitPts };
+  }, [activeTab, completedFilteredSales, productCostMap]);
 
   const exportToCSV = () => {
     if (filteredSales.length === 0) return;
@@ -181,34 +369,17 @@ export const SalesScreen: React.FC = () => {
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-6xl mx-auto space-y-4">
-      {/* Ultra-Minimal Header with Inline Summary */}
+      {/* Minimal 1-Row Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="min-w-0">
           <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight truncate">
             বিক্রয় ও অর্ডার
           </h1>
-          <p className="text-xs text-slate-500 mt-1 flex items-center gap-2 flex-wrap">
-            <span>
-              মোট:{' '}
-              <strong className="font-mono tabular-nums text-slate-800">
-                {storeInfo.currency} {currentSalesTotal.toLocaleString()}
-              </strong>
-            </span>
+          <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-1.5 flex-wrap">
+            <span>{storeInfo.name}</span>
             <span aria-hidden="true">·</span>
-            <span>
-              লাভ:{' '}
-              <strong
-                className={`font-mono tabular-nums ${
-                  currentSalesProfit >= 0 ? 'text-emerald-700' : 'text-rose-600'
-                }`}
-              >
-                {currentSalesProfit >= 0 ? '+' : ''}
-                {storeInfo.currency} {currentSalesProfit.toLocaleString()}
-              </strong>
-            </span>
-            <span aria-hidden="true">·</span>
-            <span className="font-mono tabular-nums font-medium text-slate-700">
-              {completedCount}টি অর্ডার
+            <span className="font-medium text-slate-700">
+              {activeTab === 'today' ? 'আজকের হিসাব' : 'পূর্বের হিসাব'}
             </span>
           </p>
         </div>
@@ -260,6 +431,120 @@ export const SalesScreen: React.FC = () => {
         </div>
       </div>
 
+      {/* Single Unified Summary Card (3 Clean Hairline-Divided Sections) */}
+      <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5">
+        <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-slate-100">
+          {/* Column 1: Total Sales & Orders */}
+          <div className="pb-4 md:pb-0 md:pr-5 flex flex-col justify-between gap-2.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <span className="text-xs font-medium text-slate-500">মোট বিক্রি</span>
+                <h2 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight font-mono tabular-nums mt-0.5 truncate">
+                  {storeInfo.currency} {currentSalesTotal.toLocaleString()}
+                </h2>
+              </div>
+              <MiniSparkline
+                values={sparkSeries.salesPts}
+                strokeColor="#2563EB"
+                gradientId="sales-summary-total"
+              />
+            </div>
+            <div className="flex items-center gap-1.5 text-[11px] text-slate-500 font-mono tabular-nums flex-wrap">
+              <span className="font-semibold text-slate-700">{completedCount} অর্ডার</span>
+              <span aria-hidden="true">·</span>
+              <span>{totalItemsSold} পিস</span>
+              {refundedCount > 0 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-rose-600 font-semibold">{refundedCount} রিফান্ড</span>
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* Column 2: Net Profit & Margin */}
+          <div className="py-4 md:py-0 md:px-5 flex flex-col justify-between gap-2.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <span className="text-xs font-medium text-slate-500">নিট লাভ</span>
+                <h2
+                  className={`text-xl sm:text-2xl font-bold tracking-tight font-mono tabular-nums mt-0.5 truncate ${
+                    currentSalesProfit >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                  }`}
+                >
+                  {currentSalesProfit >= 0 ? '+' : ''}
+                  {storeInfo.currency} {currentSalesProfit.toLocaleString()}
+                </h2>
+              </div>
+              <MiniSparkline
+                values={sparkSeries.profitPts}
+                strokeColor="#16A34A"
+                gradientId="sales-summary-profit"
+              />
+            </div>
+            <div className="flex items-center gap-1.5 text-[11px] text-slate-500 font-mono tabular-nums flex-wrap">
+              <span className="font-semibold text-emerald-700">{profitMarginPercent}% মার্জিন</span>
+              <span aria-hidden="true">·</span>
+              <span>গড় বিল {storeInfo.currency} {averageOrderValue.toLocaleString()}</span>
+            </div>
+          </div>
+
+          {/* Column 3: Payment Breakdown */}
+          <div className="pt-4 md:pt-0 md:pl-5 flex flex-col justify-between gap-2.5">
+            <div className="flex items-baseline justify-between gap-2">
+              <div>
+                <span className="text-xs font-medium text-slate-500">পেমেন্ট মাধ্যম</span>
+                <h2 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight font-mono tabular-nums mt-0.5">
+                  {storeInfo.currency} {paymentSummary.cash.toLocaleString()}
+                  <span className="text-xs font-sans font-medium text-slate-400 ml-1">নগদ</span>
+                </h2>
+              </div>
+              <span className="text-xs font-mono tabular-nums font-semibold text-blue-600">
+                {paymentSummary.cashPercent}%
+              </span>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden flex">
+                {paymentSummary.cashPercent > 0 && (
+                  <div
+                    className="h-full bg-blue-600 transition-all duration-300"
+                    style={{ width: `${paymentSummary.cashPercent}%` }}
+                  />
+                )}
+                {paymentSummary.digitalPercent > 0 && (
+                  <div
+                    className="h-full bg-pink-500 transition-all duration-300"
+                    style={{ width: `${paymentSummary.digitalPercent}%` }}
+                  />
+                )}
+                {paymentSummary.duePercent > 0 && (
+                  <div
+                    className="h-full bg-rose-500 transition-all duration-300"
+                    style={{ width: `${paymentSummary.duePercent}%` }}
+                  />
+                )}
+              </div>
+              <div className="flex items-center gap-2 text-[11px] text-slate-500 font-mono tabular-nums flex-wrap">
+                <span>
+                  ডিজিটাল{' '}
+                  <strong className="text-slate-700">
+                    {storeInfo.currency}{paymentSummary.digital.toLocaleString()}
+                  </strong>
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  বাকি{' '}
+                  <strong className={paymentSummary.due > 0 ? 'text-rose-600' : 'text-slate-700'}>
+                    {storeInfo.currency}{paymentSummary.due.toLocaleString()}
+                  </strong>
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
       {/* Offline Pending Sync Strip (Only when offline items exist) */}
       {pendingOfflineCount > 0 && (
         <div className="bg-amber-50/90 border border-amber-200/80 rounded-2xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -281,9 +566,8 @@ export const SalesScreen: React.FC = () => {
         </div>
       )}
 
-      {/* Single Unified Card: Search/Filter Bar + Sales List */}
+      {/* Unified Sales List Card */}
       <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden">
-        {/* Integrated Search & Payment Dropdown */}
         <div className="p-3 border-b border-slate-100 flex items-center gap-2">
           <div className="relative flex-1 min-w-0">
             <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
@@ -320,7 +604,6 @@ export const SalesScreen: React.FC = () => {
           </select>
         </div>
 
-        {/* Clean List */}
         {filteredSales.length === 0 ? (
           <div className="py-12 px-4 text-center">
             <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-2.5">
