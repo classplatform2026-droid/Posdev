@@ -11,6 +11,7 @@ import { authRouter } from './server/routes/authRoutes.ts';
 import { posRouter } from './server/routes/posRoutes.ts';
 import { adminRouter } from './server/routes/adminRoutes.ts';
 import { subscriptionRouter } from './server/routes/subscriptionRoutes.ts';
+import { publicRouter } from './server/routes/publicRoutes.ts';
 import { runSubscriptionMigrations } from './server/migrations.ts';
 import { processAllExpiredSubscriptions } from './server/services/subscriptionService.ts';
 import { runRetentionSweep } from './server/services/retentionService.ts';
@@ -95,6 +96,7 @@ async function startServer() {
   });
 
   app.use('/api/auth', authRouter);
+  app.use('/api/public', publicRouter);
   app.use('/api/admin', adminRouter);
   app.use('/api', subscriptionRouter);
   app.use('/api', posRouter);

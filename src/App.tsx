@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Lock, ArrowRight, WifiOff, RefreshCw } from 'lucide-react';
 import { PosProvider, usePos, ScreenType } from './context/PosContext';
 import { Sidebar } from './components/Sidebar';
@@ -15,6 +15,7 @@ import { ProfitAnalyticsScreen } from './screens/ProfitAnalyticsScreen';
 import { PricingScreen } from './screens/PricingScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
 import { LoginScreen } from './screens/LoginScreen';
+import { LandingScreen } from './screens/LandingScreen';
 import { AdminLayout } from './admin/AdminLayout';
 import { ShopMasterLoader } from './components/ShopMasterLoader';
 import { InstallPwaModal } from './components/InstallPwaModal';
@@ -35,12 +36,21 @@ const MainLayout: React.FC = () => {
     pendingOfflineCount,
     isSyncing,
     syncOfflineNow,
+    suspendedAlertMessage,
+    sessionNoticeMessage,
   } = usePos();
 
   const [headerSearch, setHeaderSearch] = useState('');
   const [barcodeModalOpen, setBarcodeModalOpen] = useState(false);
   const [adminViewMode, setAdminViewMode] = useState<'admin' | 'pos'>('admin');
   const [loaderMounted, setLoaderMounted] = useState(true);
+  const [authView, setAuthView] = useState<'landing' | 'login'>('landing');
+
+  useEffect(() => {
+    if (currentUser) {
+      setAuthView('landing');
+    }
+  }, [currentUser]);
 
   const isPlatformAdmin = currentUser?.role === 'SuperAdmin' || currentUser?.role === 'Admin';
 
@@ -68,7 +78,10 @@ const MainLayout: React.FC = () => {
 
   const renderContent = () => {
     if (!currentUser) {
-      return <LoginScreen />;
+      if (suspendedAlertMessage || sessionNoticeMessage || authView === 'login') {
+        return <LoginScreen onBackToLanding={() => setAuthView('landing')} />;
+      }
+      return <LandingScreen onGoToLogin={() => setAuthView('login')} />;
     }
 
     if (isPlatformAdmin && adminViewMode === 'admin') {

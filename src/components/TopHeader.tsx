@@ -2,7 +2,6 @@ import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   Search,
   Bell,
-  Store,
   ShoppingBag,
   Volume2,
   VolumeX,
@@ -25,7 +24,7 @@ import {
 import { usePos } from '../context/PosContext';
 import { playSound } from '../utils/sound';
 import { ShopMasterLogo } from './ShopMasterLogo';
-import { api } from '../services/api';
+import { api, invalidateClientCache } from '../services/api';
 import { subscribeToRealtimeEvent } from '../services/socket';
 
 interface TopHeaderProps {
@@ -60,6 +59,11 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     syncOfflineNow,
   } = usePos();
 
+  const storageScope = storeInfo?.id || currentUser?.storeId || currentUser?.id || 'default';
+  const readStorageKey = `shoppos_read_notifications_${storageScope}`;
+  const dismissedStorageKey = `shoppos_dismissed_notifications_${storageScope}`;
+  const adminMsgStorageKey = `shoppos_admin_messages_${storageScope}`;
+
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [notificationFilter, setNotificationFilter] = useState<'all' | 'stock' | 'support' | 'admin'>('all');
   const [supportTickets, setSupportTickets] = useState<any[]>([]);
@@ -72,14 +76,66 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     severity: 'critical' | 'warning' | 'info' | 'success';
     createdAt: string;
     targetTab?: 'subscription' | 'support';
-  }>>(() => {
+  }>>([]);
+
+  // Read / dismissed notifications stored per-store in localStorage
+  const [readNotificationIds, setReadNotificationIds] = useState<Set<string>>(new Set());
+  const [dismissedNotificationIds, setDismissedNotificationIds] = useState<Set<string>>(new Set());
+
+  // Sync persisted notification state whenever store/user context changes
+  useEffect(() => {
     try {
-      const saved = localStorage.getItem('shoppos_admin_messages');
-      return saved ? JSON.parse(saved) : [];
+      const savedRead = localStorage.getItem(readStorageKey);
+      setReadNotificationIds(savedRead ? new Set(JSON.parse(savedRead)) : new Set());
     } catch {
-      return [];
+      setReadNotificationIds(new Set());
     }
-  });
+    try {
+      const savedDismissed = localStorage.getItem(dismissedStorageKey);
+      setDismissedNotificationIds(savedDismissed ? new Set(JSON.parse(savedDismissed)) : new Set());
+    } catch {
+      setDismissedNotificationIds(new Set());
+    }
+    try {
+      const savedMsgs = localStorage.getItem(adminMsgStorageKey);
+      setAdminMessages(savedMsgs ? JSON.parse(savedMsgs) : []);
+    } catch {
+      setAdminMessages([]);
+    }
+  }, [readStorageKey, dismissedStorageKey, adminMsgStorageKey]);
+
+  // Automatically re-enable dismissed stock alerts when a product recovers or changes alert tier
+  useEffect(() => {
+    if (!products || products.length === 0 || dismissedNotificationIds.size === 0) return;
+    const productMap = new Map(products.map((p) => [p.id, p]));
+    let changed = false;
+    const next = new Set(dismissedNotificationIds);
+
+    for (const id of Array.from(next)) {
+      if (id.startsWith('stock-out-')) {
+        const pid = id.slice('stock-out-'.length);
+        const prod = productMap.get(pid);
+        if (!prod || prod.stock > 0) {
+          next.delete(id);
+          changed = true;
+        }
+      } else if (id.startsWith('stock-low-')) {
+        const pid = id.slice('stock-low-'.length);
+        const prod = productMap.get(pid);
+        if (!prod || prod.stock <= 0 || prod.stock > (prod.lowStockThreshold || 5)) {
+          next.delete(id);
+          changed = true;
+        }
+      }
+    }
+
+    if (changed) {
+      setDismissedNotificationIds(next);
+      try {
+        localStorage.setItem(dismissedStorageKey, JSON.stringify(Array.from(next)));
+      } catch {}
+    }
+  }, [products, dismissedNotificationIds, dismissedStorageKey]);
 
   const notificationsRef = useRef<HTMLDivElement>(null);
 
@@ -97,11 +153,16 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Load support tickets for notifications & listen for realtime support/admin updates
+  // Load support tickets & notices for notifications & listen for realtime support/admin updates
   useEffect(() => {
+    if (!currentUser) {
+      setSupportTickets([]);
+      setStoreNotices([]);
+      return;
+    }
+
     let active = true;
-    const loadTickets = async () => {
-      if (!currentUser) return;
+    const loadTicketsAndNotices = async () => {
       try {
         const [ticketRes, noticeRes] = await Promise.all([
           api.getStoreSupportTickets().catch(() => null),
@@ -118,7 +179,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
       }
     };
 
-    loadTickets();
+    loadTicketsAndNotices();
 
     const pushAdminMessage = (msg: {
       id: string;
@@ -131,15 +192,18 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
         if (prev.some((m) => m.id === msg.id)) return prev;
         const next = [{ ...msg, createdAt: new Date().toISOString() }, ...prev].slice(0, 15);
         try {
-          localStorage.setItem('shoppos_admin_messages', JSON.stringify(next));
+          localStorage.setItem(adminMsgStorageKey, JSON.stringify(next));
         } catch {}
         return next;
       });
     };
 
     const unsubTicket = subscribeToRealtimeEvent('TICKET_UPDATED', (data: any) => {
+      invalidateClientCache('/api/support');
       if (data?.ticket) {
         const incoming = data.ticket;
+        const myStoreId = storeInfo?.id || currentUser?.storeId;
+        if (incoming.storeId && myStoreId && incoming.storeId !== myStoreId) return;
         const incomingId = incoming._id || incoming.id;
         setSupportTickets((prev) => {
           const exists = prev.some((t) => (t._id || t.id) === incomingId);
@@ -149,13 +213,15 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           return [incoming, ...prev];
         });
       } else {
-        loadTickets();
+        loadTicketsAndNotices();
       }
     });
 
     const unsubPayApproved = subscribeToRealtimeEvent('PAYMENT_APPROVED', (data: any) => {
+      const myStoreId = storeInfo?.id || currentUser?.storeId;
+      if (data?.storeId && myStoreId && data.storeId !== myStoreId) return;
       pushAdminMessage({
-        id: `admin-pay-ok-${data?.paymentId || Date.now()}`,
+        id: `admin-pay-ok-${data?.paymentId || (data?.timestamp ? String(data.timestamp).slice(0, 16) : 'latest')}`,
         title: 'অ্যাডমিন বার্তা: পেমেন্ট অনুমোদিত',
         message: data?.message || 'আপনার সাবস্ক্রিপশন পেমেন্ট অনুমোদন করা হয়েছে এবং প্ল্যান সক্রিয় হয়েছে।',
         severity: 'success',
@@ -164,8 +230,10 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     });
 
     const unsubPayRejected = subscribeToRealtimeEvent('PAYMENT_REJECTED', (data: any) => {
+      const myStoreId = storeInfo?.id || currentUser?.storeId;
+      if (data?.storeId && myStoreId && data.storeId !== myStoreId) return;
       pushAdminMessage({
-        id: `admin-pay-rej-${data?.paymentId || Date.now()}`,
+        id: `admin-pay-rej-${data?.paymentId || (data?.timestamp ? String(data.timestamp).slice(0, 16) : 'latest')}`,
         title: 'অ্যাডমিন বার্তা: পেমেন্ট বাতিল',
         message: data?.reason || data?.message || 'আপনার পেমেন্টটি অ্যাডমিন কর্তৃক বাতিল করা হয়েছে।',
         severity: 'critical',
@@ -174,8 +242,10 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     });
 
     const unsubActivated = subscribeToRealtimeEvent('ACCOUNT_ACTIVATED', (data: any) => {
+      const myStoreId = storeInfo?.id || currentUser?.storeId;
+      if (data?.storeId && myStoreId && data.storeId !== myStoreId) return;
       pushAdminMessage({
-        id: `admin-acc-act-${Date.now()}`,
+        id: `admin-acc-act-${data?.timestamp ? String(data.timestamp).slice(0, 16) : 'latest'}`,
         title: 'অ্যাডমিন বার্তা: অ্যাকাউন্ট সক্রিয়',
         message: data?.message || 'অ্যাডমিন আপনার দোকানের অ্যাকাউন্ট পুনরায় সক্রিয় করেছেন।',
         severity: 'success',
@@ -184,8 +254,10 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     });
 
     const unsubSubActivated = subscribeToRealtimeEvent('SUBSCRIPTION_ACTIVATED', (data: any) => {
+      const myStoreId = storeInfo?.id || currentUser?.storeId;
+      if (data?.storeId && myStoreId && data.storeId !== myStoreId) return;
       pushAdminMessage({
-        id: `admin-sub-act-${data?.subscription?.expiryDate || Date.now()}`,
+        id: `admin-sub-act-${data?.subscription?.expiryDate || (data?.timestamp ? String(data.timestamp).slice(0, 16) : 'latest')}`,
         title: 'অ্যাডমিন বার্তা: সাবস্ক্রিপশন সক্রিয়',
         message: data?.message || 'অ্যাডমিন আপনার সাবস্ক্রিপশন প্ল্যান সক্রিয় করেছেন।',
         severity: 'success',
@@ -193,7 +265,20 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
       });
     });
 
+    const unsubSubExpired = subscribeToRealtimeEvent('SUBSCRIPTION_EXPIRED', (data: any) => {
+      const myStoreId = storeInfo?.id || currentUser?.storeId;
+      if (data?.storeId && myStoreId && data.storeId !== myStoreId) return;
+      pushAdminMessage({
+        id: `admin-sub-exp-${data?.timestamp ? String(data.timestamp).slice(0, 10) : new Date().toISOString().slice(0, 10)}`,
+        title: 'অ্যাডমিন বার্তা: সাবস্ক্রিপশন মেয়াদোত্তীর্ণ',
+        message: data?.message || 'আপনার সাবস্ক্রিপশনের মেয়াদ শেষ হয়েছে। প্ল্যান নবায়ন করুন।',
+        severity: 'critical',
+        targetTab: 'subscription',
+      });
+    });
+
     const unsubAdminNotice = subscribeToRealtimeEvent('ADMIN_NOTICE', (data: any) => {
+      invalidateClientCache('/api/notices');
       const incoming = data?.notice;
       if (!incoming) return;
       const target = incoming.targetStoreId || data?.storeId;
@@ -203,7 +288,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
       const incomingId = incoming._id || incoming.id;
       setStoreNotices((prev) => {
         if (incomingId && prev.some((n) => (n._id || n.id) === incomingId)) {
-          return prev;
+          return prev.map((n) => ((n._id || n.id) === incomingId ? { ...n, ...incoming } : n));
         }
         return [incoming, ...prev];
       });
@@ -226,7 +311,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           const next = new Set(prev);
           next.add(id);
           try {
-            localStorage.setItem('shoppos_read_notifications', JSON.stringify(Array.from(next)));
+            localStorage.setItem(readStorageKey, JSON.stringify(Array.from(next)));
           } catch {}
           return next;
         });
@@ -242,13 +327,16 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
       unsubPayRejected();
       unsubActivated();
       unsubSubActivated();
+      unsubSubExpired();
       unsubAdminNotice();
     };
-  }, [currentUser, storeInfo?.id]);
+  }, [currentUser, storeInfo?.id, adminMsgStorageKey, readStorageKey]);
 
   // Refresh support tickets and admin notices when opening the notification menu
   useEffect(() => {
     if (!notificationsOpen || !currentUser) return;
+    invalidateClientCache('/api/notices');
+    invalidateClientCache('/api/support');
     Promise.all([
       api.getStoreSupportTickets().catch(() => null),
       api.getStoreNotices().catch(() => null),
@@ -258,34 +346,26 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     });
   }, [notificationsOpen, currentUser]);
 
-  // Read notifications stored in localStorage
-  const [readNotificationIds, setReadNotificationIds] = useState<Set<string>>(() => {
-    try {
-      const saved = localStorage.getItem('shoppos_read_notifications');
-      return saved ? new Set(JSON.parse(saved)) : new Set();
-    } catch {
-      return new Set();
-    }
-  });
-
-  const [dismissedNotificationIds, setDismissedNotificationIds] = useState<Set<string>>(() => {
-    try {
-      const saved = localStorage.getItem('shoppos_dismissed_notifications');
-      return saved ? new Set(JSON.parse(saved)) : new Set();
-    } catch {
-      return new Set();
-    }
-  });
-
-  const openSettingsTab = (tab: 'profile' | 'store' | 'subscription' | 'support') => {
+  const openSettingsTab = (tab: 'profile' | 'store' | 'subscription' | 'support', ticketId?: string) => {
     if (tab === 'subscription') {
       setActiveScreen('pricing');
       setNotificationsOpen(false);
       return;
     }
     if (typeof window !== 'undefined') {
+      try {
+        if (ticketId) {
+          sessionStorage.setItem('shoppos_open_ticket_id', ticketId);
+        } else {
+          sessionStorage.removeItem('shoppos_open_ticket_id');
+        }
+      } catch {}
       window.location.hash = `#${tab}`;
-      window.dispatchEvent(new CustomEvent('shoppos:open_settings_tab', { detail: tab }));
+      window.dispatchEvent(
+        new CustomEvent('shoppos:open_settings_tab', {
+          detail: ticketId ? { tab, ticketId } : tab,
+        })
+      );
     }
     setActiveScreen('settings');
     setNotificationsOpen(false);
@@ -339,7 +419,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
       }
     });
 
-    // 2. Support Page Updates & Admin Messages from Tickets
+    // 2. Support Page Updates & Admin Replies from Tickets
     supportTickets.forEach((t) => {
       const ticketId = t._id || t.id || '';
       const shortId = ticketId.slice(-6).toUpperCase();
@@ -365,31 +445,26 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           severity: 'info',
           timeAgo: msgTime,
           actionLabel: 'বার্তা দেখুন',
-          onAction: () => openSettingsTab('support'),
+          onAction: () => openSettingsTab('support', ticketId),
         });
       }
 
-      // Support ticket status update (in_progress / resolved / updated)
-      if (t.status === 'in_progress' || t.status === 'resolved' || (t.updatedAt && t.updatedAt !== t.createdAt)) {
-        const statusText =
-          t.status === 'resolved'
-            ? 'সমাধানকৃত'
-            : t.status === 'in_progress'
-            ? 'প্রক্রিয়াধীন'
-            : 'আপডেট হয়েছে';
+      // Support ticket status update ONLY when status changed by support team (in_progress / resolved)
+      if (t.status === 'in_progress' || t.status === 'resolved') {
+        const statusText = t.status === 'resolved' ? 'সমাধানকৃত' : 'প্রক্রিয়াধীন';
         const timeStr = t.updatedAt
           ? new Date(t.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
           : statusText;
 
         list.push({
-          id: `support-update-${ticketId}-${t.status}-${t.updatedAt || t.createdAt}`,
+          id: `support-update-${ticketId}-${t.status}`,
           title: `সাপোর্ট আপডেট: #${shortId} (${statusText})`,
           message: t.subject || 'আপনার সাপোর্ট টিকেটে নতুন আপডেট রয়েছে।',
           category: 'support',
           severity: t.status === 'resolved' ? 'success' : 'info',
           timeAgo: timeStr,
           actionLabel: 'সাপোর্ট দেখুন',
-          onAction: () => openSettingsTab('support'),
+          onAction: () => openSettingsTab('support', ticketId),
         });
       }
     });
@@ -477,7 +552,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     allNotifications.forEach((n) => next.add(n.id));
     setReadNotificationIds(next);
     try {
-      localStorage.setItem('shoppos_read_notifications', JSON.stringify(Array.from(next)));
+      localStorage.setItem(readStorageKey, JSON.stringify(Array.from(next)));
     } catch {}
 
     const nowIso = new Date().toISOString();
@@ -493,7 +568,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     next.add(id);
     setReadNotificationIds(next);
     try {
-      localStorage.setItem('shoppos_read_notifications', JSON.stringify(Array.from(next)));
+      localStorage.setItem(readStorageKey, JSON.stringify(Array.from(next)));
     } catch {}
 
     if (rawNotice) {
@@ -511,13 +586,32 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     }
   };
 
-  const dismissItem = (id: string, e: React.MouseEvent) => {
+  const dismissItem = (item: (typeof allNotifications)[number], e: React.MouseEvent) => {
     e.stopPropagation();
     const next = new Set(dismissedNotificationIds);
-    next.add(id);
+    next.add(item.id);
     setDismissedNotificationIds(next);
     try {
-      localStorage.setItem('shoppos_dismissed_notifications', JSON.stringify(Array.from(next)));
+      localStorage.setItem(dismissedStorageKey, JSON.stringify(Array.from(next)));
+    } catch {}
+
+    if (item.rawNotice && !item.isServerRead) {
+      const rawId = item.rawNotice._id || item.rawNotice.id;
+      const nowIso = new Date().toISOString();
+      setStoreNotices((prev) =>
+        prev.map((n) => ((n._id || n.id) === rawId ? { ...n, isRead: true, readAt: n.readAt || nowIso } : n))
+      );
+      if (rawId) {
+        api.markStoreNoticeRead(rawId).catch(() => {});
+        window.dispatchEvent(new CustomEvent('shoppos:notices_read_sync', { detail: { noticeId: rawId } }));
+      }
+    }
+  };
+
+  const resetDismissedNotifications = () => {
+    setDismissedNotificationIds(new Set());
+    try {
+      localStorage.removeItem(dismissedStorageKey);
     } catch {}
   };
 
@@ -586,17 +680,6 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
       </div>
 
       <div className="flex items-center gap-2 sm:gap-3">
-        <div className="hidden lg:flex items-center gap-1.5 px-3 py-1.5 bg-slate-50 border border-slate-200/80 rounded-xl text-xs">
-          <Store className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-          <span className="font-bold text-slate-800">{storeInfo.name}</span>
-          <span className="text-[10px] text-slate-400">({storeInfo.branch})</span>
-          {currentUser?.storeId && (
-            <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-blue-100 text-blue-700 font-mono font-bold">
-              {currentUser.storeId}
-            </span>
-          )}
-        </div>
-
         {/* Real-time Online / Offline Status Pill */}
         <div className="flex items-center">
           {isOnline ? (
@@ -674,7 +757,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           </button>
 
           {notificationsOpen && (
-            <div className="absolute right-0 mt-2 w-84 sm:w-96 bg-white rounded-2xl shadow-2xl border border-slate-200/90 z-50 animate-in fade-in slide-in-from-top-2 duration-150 overflow-hidden flex flex-col max-h-[85vh]">
+            <div className="absolute right-0 mt-2 w-[calc(100vw-1.5rem)] max-w-96 sm:w-96 bg-white rounded-2xl shadow-2xl border border-slate-200/90 z-50 animate-in fade-in slide-in-from-top-2 duration-150 overflow-hidden flex flex-col max-h-[85vh]">
               {/* Top Title Bar */}
               <div className="p-3.5 bg-slate-50/90 border-b border-slate-100 flex items-center justify-between">
                 <div className="flex items-center gap-2">
@@ -760,6 +843,15 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                     <p className="text-[11px] text-slate-400 mt-0.5">
                       স্টক, সাপোর্ট ও অ্যাডমিন বার্তা সব আপডেট রয়েছে
                     </p>
+                    {dismissedNotificationIds.size > 0 && (
+                      <button
+                        type="button"
+                        onClick={resetDismissedNotifications}
+                        className="mt-2.5 px-3 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[11px] font-semibold cursor-pointer"
+                      >
+                        সরানো অ্যালার্ট ফিরিয়ে আনুন
+                      </button>
+                    )}
                   </div>
                 ) : (
                   filteredNotifications.map((n) => {
@@ -813,44 +905,46 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                             {n.message}
                           </p>
 
-                          {/* Quick action button */}
-                          {n.actionLabel && (
-                            <div className="mt-2 flex items-center justify-between">
+                          {/* Quick action button & Read/Dismiss controls */}
+                          <div className="mt-2 flex items-center justify-between">
+                            {n.actionLabel ? (
                               <span className="text-[11px] font-bold text-blue-600 hover:text-blue-700 flex items-center gap-1 group-hover:underline">
                                 {n.actionLabel}
                                 <ArrowRight className="w-3 h-3 transition-transform group-hover:translate-x-0.5" />
                               </span>
-                              <div className="flex items-center gap-1">
-                                {!isRead ? (
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      markItemRead(n.id, n.rawNotice);
-                                    }}
-                                    title="পঠিত হিসেবে চিহ্নিত করুন"
-                                    className="px-1.5 py-0.5 text-[10px] font-semibold text-blue-600 hover:bg-blue-100 rounded-md transition-colors inline-flex items-center gap-0.5 cursor-pointer"
-                                  >
-                                    <Check className="w-2.5 h-2.5" />
-                                    <span>পঠিত</span>
-                                  </button>
-                                ) : (
-                                  <span className="text-[10px] text-slate-400 inline-flex items-center gap-0.5 px-1">
-                                    <CheckCheck className="w-3 h-3 text-emerald-500" />
-                                    <span>পঠিত</span>
-                                  </span>
-                                )}
+                            ) : (
+                              <span />
+                            )}
+                            <div className="flex items-center gap-1">
+                              {!isRead ? (
                                 <button
                                   type="button"
-                                  onClick={(e) => dismissItem(n.id, e)}
-                                  title="নোটিফিকেশনটি সরান"
-                                  className="p-1 text-slate-400 hover:text-slate-600 hover:bg-slate-200/60 rounded-md transition-colors cursor-pointer"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    markItemRead(n.id, n.rawNotice);
+                                  }}
+                                  title="পঠিত হিসেবে চিহ্নিত করুন"
+                                  className="px-1.5 py-0.5 text-[10px] font-semibold text-blue-600 hover:bg-blue-100 rounded-md transition-colors inline-flex items-center gap-0.5 cursor-pointer"
                                 >
-                                  <X className="w-3 h-3" />
+                                  <Check className="w-2.5 h-2.5" />
+                                  <span>পঠিত</span>
                                 </button>
-                              </div>
+                              ) : (
+                                <span className="text-[10px] text-slate-400 inline-flex items-center gap-0.5 px-1">
+                                  <CheckCheck className="w-3 h-3 text-emerald-500" />
+                                  <span>পঠিত</span>
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                onClick={(e) => dismissItem(n, e)}
+                                title="নোটিফিকেশনটি সরান"
+                                className="p-1 text-slate-400 hover:text-slate-600 hover:bg-slate-200/60 rounded-md transition-colors cursor-pointer"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
                             </div>
-                          )}
+                          </div>
                         </div>
                       </div>
                     );
@@ -859,10 +953,21 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               </div>
 
               {/* Bottom Footer */}
-              <div className="p-2.5 bg-slate-50 border-t border-slate-100 text-center flex items-center justify-between px-3">
-                <span className="text-[11px] text-slate-400">
-                  মোট {allNotifications.length}টি নোটিফিকেশন
-                </span>
+              <div className="p-2.5 bg-slate-50 border-t border-slate-100 text-center flex items-center justify-between px-3 gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] text-slate-400">
+                    মোট {allNotifications.length}টি নোটিফিকেশন
+                  </span>
+                  {dismissedNotificationIds.size > 0 && filteredNotifications.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={resetDismissedNotifications}
+                      className="text-[10px] font-semibold text-slate-500 hover:text-blue-600 underline cursor-pointer"
+                    >
+                      রিসেট
+                    </button>
+                  )}
+                </div>
                 <button
                   type="button"
                   onClick={() => {

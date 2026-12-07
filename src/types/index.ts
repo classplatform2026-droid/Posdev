@@ -285,6 +285,7 @@ export interface ProductProfitRow {
   name: string;
   sku: string;
   category: string;
+  currentCostPrice?: number;
   unitsSold: number;
   grossRevenue: number;
   discountAllocated: number;
@@ -294,6 +295,21 @@ export interface ProductProfitRow {
   netProfit: number;
   marginPct: number;
   hasMissingCost: boolean;
+}
+
+export interface OrderProfitRow {
+  id: string;
+  invoiceNo: string;
+  createdAt: string;
+  customerName: string;
+  paymentMethod: string;
+  status: 'completed' | 'refunded';
+  itemsCount: number;
+  revenue: number;
+  cost: number;
+  discount: number;
+  netProfit: number;
+  marginPct: number;
 }
 
 export interface ProfitAnalyticsReport {
@@ -358,6 +374,7 @@ export interface ProfitAnalyticsReport {
   categories: string[];
   categoryBreakdown: CategoryProfitRow[];
   productBreakdown: ProductProfitRow[];
+  orderBreakdown?: OrderProfitRow[];
   missingCostProductsCount: number;
 }
 

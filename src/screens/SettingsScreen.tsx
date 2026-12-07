@@ -162,7 +162,20 @@ export const SettingsScreen: React.FC = () => {
       const res = await api.getStoreSupportTickets();
       if (res && res.tickets) {
         setSupportTickets(res.tickets);
-        if (selectedTicketForChat) {
+        let pendingTicketId: string | null = null;
+        try {
+          pendingTicketId = sessionStorage.getItem('shoppos_open_ticket_id');
+        } catch {}
+
+        if (pendingTicketId) {
+          const target = res.tickets.find((t: any) => (t._id || t.id) === pendingTicketId);
+          if (target) {
+            setSelectedTicketForChat(target);
+            try {
+              sessionStorage.removeItem('shoppos_open_ticket_id');
+            } catch {}
+          }
+        } else if (selectedTicketForChat) {
           const fresh = res.tickets.find(
             (t: any) => (t._id || t.id) === (selectedTicketForChat._id || selectedTicketForChat.id)
           );
@@ -243,8 +256,22 @@ export const SettingsScreen: React.FC = () => {
     };
     const handleCustomTabEvent = (e: Event) => {
       const detail = (e as CustomEvent).detail;
-      if (detail === 'profile' || detail === 'store' || detail === 'support') {
-        setActiveTab(detail);
+      const tabName = typeof detail === 'string' ? detail : detail?.tab;
+      const ticketId = typeof detail === 'object' ? detail?.ticketId : undefined;
+      if (tabName === 'profile' || tabName === 'store' || tabName === 'support') {
+        setActiveTab(tabName);
+      }
+      if (ticketId) {
+        setSupportTickets((prev) => {
+          const matched = prev.find((t) => (t._id || t.id) === ticketId);
+          if (matched) {
+            setSelectedTicketForChat(matched);
+            try {
+              sessionStorage.removeItem('shoppos_open_ticket_id');
+            } catch {}
+          }
+          return prev;
+        });
       }
     };
     window.addEventListener('hashchange', syncTabFromLocation);
@@ -253,6 +280,8 @@ export const SettingsScreen: React.FC = () => {
     const unsubTicket = subscribeToRealtimeEvent('TICKET_UPDATED', (data: any) => {
       if (data?.ticket) {
         const incoming = data.ticket;
+        const myStoreId = storeInfo?.id || currentUser?.storeId;
+        if (incoming.storeId && myStoreId && incoming.storeId !== myStoreId) return;
         const incomingId = incoming._id || incoming.id;
         setSupportTickets((prev) => {
           const exists = prev.some((t) => (t._id || t.id) === incomingId);
@@ -280,7 +309,7 @@ export const SettingsScreen: React.FC = () => {
       const incomingId = incoming._id || incoming.id;
       setAdminNotices((prev) => {
         if (incomingId && prev.some((n) => (n._id || n.id) === incomingId)) {
-          return prev;
+          return prev.map((n) => ((n._id || n.id) === incomingId ? { ...n, ...incoming } : n));
         }
         return [incoming, ...prev];
       });
@@ -1145,7 +1174,7 @@ export const SettingsScreen: React.FC = () => {
           {/* Quick Contact Links Card */}
           <div className="bg-white rounded-2xl border border-slate-200/80 divide-y sm:divide-y-0 sm:divide-x divide-slate-100 grid grid-cols-1 sm:grid-cols-3">
             <a
-              href={`https://wa.me/8801700000000?text=${encodeURIComponent(
+              href={`https://wa.me/8801915647290?text=${encodeURIComponent(
                 `আসসালামু আলাইকুম, আমার দোকান: ${storeInfo.name} (${storeInfo.branch}), ফোন: ${storeInfo.phone || 'N/A'}। সহায়তা প্রয়োজন:`
               )}`}
               target="_blank"
@@ -1156,14 +1185,14 @@ export const SettingsScreen: React.FC = () => {
                 <MessageCircle className="w-4 h-4 text-emerald-600 shrink-0" />
                 <div className="min-w-0">
                   <p className="text-xs sm:text-sm font-bold text-slate-900">WhatsApp চ্যাট</p>
-                  <p className="text-[11px] text-slate-500 truncate">তাৎক্ষণিক সহায়তা</p>
+                  <p className="text-[11px] text-slate-500 font-mono tabular-nums truncate">01915647290</p>
                 </div>
               </div>
               <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-slate-700 shrink-0" />
             </a>
 
             <a
-              href="tel:+8801700000000"
+              href="tel:+8801915647290"
               className="p-4 hover:bg-slate-50/80 transition-colors flex items-center justify-between gap-3 group"
             >
               <div className="flex items-center gap-3 min-w-0">
@@ -1171,7 +1200,7 @@ export const SettingsScreen: React.FC = () => {
                 <div className="min-w-0">
                   <p className="text-xs sm:text-sm font-bold text-slate-900">হটলাইনে কল</p>
                   <p className="text-[11px] text-slate-500 font-mono tabular-nums truncate">
-                    +880 1700-000000
+                    01915647290
                   </p>
                 </div>
               </div>
@@ -1179,7 +1208,7 @@ export const SettingsScreen: React.FC = () => {
             </a>
 
             <a
-              href={`mailto:support@shoppos.cloud?subject=${encodeURIComponent(
+              href={`mailto:zumooflex.official@gmail.com?subject=${encodeURIComponent(
                 `Support Request - ${storeInfo.name}`
               )}`}
               className="p-4 hover:bg-slate-50/80 transition-colors flex items-center justify-between gap-3 group"
@@ -1188,7 +1217,7 @@ export const SettingsScreen: React.FC = () => {
                 <Mail className="w-4 h-4 text-slate-600 shrink-0" />
                 <div className="min-w-0">
                   <p className="text-xs sm:text-sm font-bold text-slate-900">ইমেইল পাঠান</p>
-                  <p className="text-[11px] text-slate-500 truncate">support@shoppos.cloud</p>
+                  <p className="text-[11px] text-slate-500 truncate">zumooflex.official@gmail.com</p>
                 </div>
               </div>
               <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-slate-700 shrink-0" />

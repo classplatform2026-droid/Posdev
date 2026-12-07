@@ -11,7 +11,8 @@ import {
   AlertCircle,
   AlertTriangle,
 } from 'lucide-react';
-import { api } from '../../services/api';
+import { api, invalidateClientCache } from '../../services/api';
+import { subscribeToRealtimeEvent } from '../../services/socket';
 import { AdminPaymentItem, AdminPlanItem } from '../types';
 
 interface AdminBillingScreenProps {
@@ -22,6 +23,7 @@ interface AdminBillingScreenProps {
   onClearAddModal?: () => void;
   onClearReviewPayment?: () => void;
   onShowToast?: (msg: string, type?: 'success' | 'danger') => void;
+  onAlertsChanged?: () => void;
 }
 
 export const AdminBillingScreen: React.FC<AdminBillingScreenProps> = ({
@@ -32,6 +34,7 @@ export const AdminBillingScreen: React.FC<AdminBillingScreenProps> = ({
   onClearAddModal,
   onClearReviewPayment,
   onShowToast,
+  onAlertsChanged,
 }) => {
   const [subTab, setSubTab] = useState<'payments' | 'plans'>(initialSubTab);
 
@@ -132,27 +135,40 @@ export const AdminBillingScreen: React.FC<AdminBillingScreenProps> = ({
   useEffect(() => {
     loadStores();
     fetchPlans();
+
+    const refreshOnSocket = () => {
+      invalidateClientCache('/api/admin/payments');
+      fetchPayments();
+    };
+    const unsubPaySubmitted = subscribeToRealtimeEvent('PAYMENT_SUBMITTED', refreshOnSocket);
+    const unsubPayStatus = subscribeToRealtimeEvent('PAYMENT_STATUS_CHANGED', refreshOnSocket);
+
+    return () => {
+      unsubPaySubmitted();
+      unsubPayStatus();
+    };
   }, []);
 
   useEffect(() => {
     if (initialPaymentToReview) {
       setSubTab('payments');
+      const targetId = initialPaymentToReview._id || initialPaymentToReview.id;
       const match = payments.find(
-        (p) => p._id === initialPaymentToReview.id || p.transactionId === initialPaymentToReview.transactionId
+        (p) => (targetId && p._id === targetId) || (initialPaymentToReview.transactionId && p.transactionId === initialPaymentToReview.transactionId)
       );
       if (match) {
         setSelectedPayment(match);
       } else {
         setSelectedPayment({
-          _id: initialPaymentToReview.id || 'pay_001',
-          storeId: 'store_001',
+          _id: targetId || 'pay_001',
+          storeId: initialPaymentToReview.storeId || 'store_001',
           storeName: initialPaymentToReview.shop || initialPaymentToReview.storeName || 'Shop',
-          planName: 'Standard',
+          planName: initialPaymentToReview.planName || 'Standard',
           transactionId: initialPaymentToReview.transactionId || `TXN-${Date.now().toString().slice(-6)}`,
-          amount: initialPaymentToReview.rawAmount || 399,
+          amount: initialPaymentToReview.rawAmount || initialPaymentToReview.amount || 399,
           method: initialPaymentToReview.method || 'bKash',
-          status: 'pending',
-          submittedAt: new Date().toISOString(),
+          status: initialPaymentToReview.status || 'pending',
+          submittedAt: initialPaymentToReview.submittedAt || new Date().toISOString(),
         });
       }
     }
@@ -195,6 +211,7 @@ export const AdminBillingScreen: React.FC<AdminBillingScreenProps> = ({
       onShowToast?.(`Payment of ৳${amount} recorded.`, 'success');
       setIsAddModalOpen(false);
       fetchPayments();
+      onAlertsChanged?.();
     } catch (err: any) {
       setFormError(err.message || 'Failed to record payment.');
     } finally {
@@ -210,6 +227,7 @@ export const AdminBillingScreen: React.FC<AdminBillingScreenProps> = ({
       setSelectedPayment(null);
       onClearReviewPayment?.();
       fetchPayments();
+      onAlertsChanged?.();
     } catch (err: any) {
       onShowToast?.(err.message || 'Failed to approve payment.', 'danger');
     }
@@ -223,6 +241,7 @@ export const AdminBillingScreen: React.FC<AdminBillingScreenProps> = ({
       setSelectedPayment(null);
       onClearReviewPayment?.();
       fetchPayments();
+      onAlertsChanged?.();
     } catch (err: any) {
       onShowToast?.(err.message || 'Failed to reject payment.', 'danger');
     }

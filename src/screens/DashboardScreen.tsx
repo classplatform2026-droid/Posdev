@@ -11,8 +11,6 @@ import {
   Receipt,
   CheckCircle2,
   Lock,
-  Crown,
-  Archive,
 } from 'lucide-react';
 import { usePos } from '../context/PosContext';
 import { ProductThumb } from '../components/ProductThumb';
@@ -308,14 +306,6 @@ export const DashboardScreen: React.FC = () => {
     if (dateFilter === 'All Time') return analyticsSummary.allTime;
     return null;
   }, [analyticsSummary, dateFilter]);
-
-  const usesArchivedSummary = useMemo(() => {
-    if (!summaryBucketForFilter) return false;
-    if (dateFilter === 'This Year' || dateFilter === 'All Time') {
-      return Boolean(analyticsSummary?.historyMeta?.hasArchivedSummaries);
-    }
-    return false;
-  }, [summaryBucketForFilter, dateFilter, analyticsSummary?.historyMeta?.hasArchivedSummaries]);
 
   const detailedSalesTotal = useMemo(
     () => filteredSales.reduce((acc, s) => acc + (s.total || 0), 0),
@@ -816,37 +806,6 @@ export const DashboardScreen: React.FC = () => {
         </div>
       </div>
 
-      {/* Detailed vs Archived Summary Scope Indicator */}
-      {analyticsSummary?.historyMeta && (
-        <div className="bg-white rounded-2xl border border-slate-200/80 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-2 text-slate-600 flex-wrap">
-            <Archive className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-            <span>
-              <strong>Detailed History Window:</strong> Last {analyticsSummary.historyMeta.retentionDays} days (since{' '}
-              <span className="font-mono">{analyticsSummary.historyMeta.cutoffDateKey}</span>)
-            </span>
-            <span aria-hidden="true" className="text-slate-300">·</span>
-            {analyticsSummary.historyMeta.hasArchivedSummaries || usesArchivedSummary ? (
-              <span className="text-emerald-700 font-semibold">
-                Archived Historical Summary Active ({analyticsSummary.historyMeta.archivedSummaryTransactions.toLocaleString()} past orders · {storeInfo.currency}{' '}
-                {analyticsSummary.historyMeta.archivedSummaryRevenue.toLocaleString()} preserved)
-              </span>
-            ) : (
-              <span className="text-slate-500">
-                Permanent Long-Term Summary Active (totals preserved after {analyticsSummary.historyMeta.retentionDays}-day detail retention)
-              </span>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={() => setActiveScreen('pricing')}
-            className="text-blue-600 hover:underline font-semibold cursor-pointer shrink-0"
-          >
-            {analyticsSummary.planName} Plan ({analyticsSummary.historyMeta.retentionDays}d history) →
-          </button>
-        </div>
-      )}
-
       {/* 4 Minimal Bento KPI Cards with Sparklines */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
         {/* Card 1: Total Sales */}
@@ -943,33 +902,26 @@ export const DashboardScreen: React.FC = () => {
           </div>
         ) : (
           <div className="bg-slate-50 rounded-2xl p-4 sm:p-5 border border-dashed border-slate-300 flex flex-col justify-between gap-3">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-slate-600 flex items-center gap-1.5">
-                    <Lock className="w-3.5 h-3.5 text-amber-600" />
-                    <span>Profit Analytics</span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setActiveScreen('profit')}
-                    className="text-[11px] font-semibold text-blue-600 hover:underline cursor-pointer shrink-0"
-                  >
-                    প্রিভিউ →
-                  </button>
-                </div>
-                <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
-                  Net profit, margin %, and cost insights are unlocked on the Standard plan (৳399/mo).
-                </p>
-              </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-600 flex items-center gap-1.5">
+                <Lock className="w-3.5 h-3.5 text-amber-600" />
+                <span>নিট লাভ (Standard)</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setActiveScreen('profit')}
+                className="text-[11px] font-semibold text-blue-600 hover:underline cursor-pointer shrink-0"
+              >
+                দেখুন →
+              </button>
             </div>
+            <div className="text-xs font-medium text-slate-500">৳399/মাস</div>
             <button
               type="button"
               onClick={() => setActiveScreen('pricing')}
-              className="w-full py-1.5 px-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              className="w-full py-1.5 px-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-[11px] font-bold transition-colors cursor-pointer"
             >
-              <Crown className="w-3 h-3" />
-              <span>Upgrade to Standard</span>
+              Upgrade
             </button>
           </div>
         )}
@@ -1243,7 +1195,6 @@ export const DashboardScreen: React.FC = () => {
           <div>
             <div className="pb-3 border-b border-slate-100">
               <h2 className="text-sm sm:text-base font-bold text-slate-900">পেমেন্ট মাধ্যম</h2>
-              <p className="text-xs text-slate-500 mt-0.5">নগদ, মোবাইল ব্যাংকিং ও বাকি</p>
             </div>
 
             {/* Clean Donut SVG */}
@@ -1568,9 +1519,6 @@ export const DashboardScreen: React.FC = () => {
             </div>
             <p className="text-xs font-bold text-slate-700">
               সব পণ্যের স্টক পর্যাপ্ত রয়েছে
-            </p>
-            <p className="text-[11px] text-slate-400 mt-0.5">
-              বর্তমানে কোনো পণ্যের স্টক কমে যায়নি।
             </p>
           </div>
         )}

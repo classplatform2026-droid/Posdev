@@ -6,7 +6,6 @@ import {
   Receipt,
   Settings,
   BookOpen,
-  Crown,
   TrendingUp,
   Lock,
 } from 'lucide-react';
@@ -47,7 +46,6 @@ export const Sidebar: React.FC = () => {
     { id: 'products', label: 'Products', icon: Package },
     { id: 'sales', label: 'Sales', icon: Receipt },
     { id: 'profit', label: 'Profit Analytics', icon: TrendingUp, locked: profitLocked },
-    { id: 'pricing', label: 'Pricing & Plan', icon: Crown },
     { id: 'settings', label: 'Settings', icon: Settings },
   ];
 

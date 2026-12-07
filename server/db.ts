@@ -132,6 +132,7 @@ export interface StoreSubscription {
   lastPaymentId?: string;
   paymentStatus?: 'pending' | 'approved' | 'rejected' | 'free';
   transactionReference?: string;
+  customLimits?: boolean;
   createdAt?: string;
   updatedAt?: string;
   downgradedAt?: string;
@@ -588,6 +589,7 @@ export interface PlatformSettingsDoc {
   email: string;
   platformName: string;
   supportEmail: string;
+  supportPhone?: string;
   currency: string;
   defaultTaxRate: number;
   allowSelfRegistration: boolean;
@@ -643,7 +645,8 @@ let localDb: LocalDatabaseState = {
     name: 'Super Admin',
     email: 'admin@shoppos.com',
     platformName: 'ShopPOS SaaS Cloud',
-    supportEmail: 'support@shoppos.com',
+    supportEmail: 'zumooflex.official@gmail.com',
+    supportPhone: '01915647290',
     currency: '৳',
     defaultTaxRate: 0,
     allowSelfRegistration: true,
@@ -824,7 +827,8 @@ export async function seedInitialData() {
     name: 'Super Admin',
     email: 'admin@shoppos.com',
     platformName: 'ShopPOS SaaS Cloud',
-    supportEmail: 'support@shoppos.com',
+    supportEmail: 'zumooflex.official@gmail.com',
+    supportPhone: '01915647290',
     currency: '৳',
     defaultTaxRate: 0,
     allowSelfRegistration: true,
@@ -930,10 +934,23 @@ export async function resetDatabaseToCleanSeed() {
   return localDb;
 }
 
+function isPlaceholderMongoUri(uri: string): boolean {
+  const lower = (uri || '').toLowerCase();
+  if (!lower) return true;
+  return (
+    lower.includes('<password>') ||
+    lower.includes('<username>') ||
+    lower.includes('username:password') ||
+    lower.includes('@cluster0.mongodb.net') ||
+    lower.includes('your-') ||
+    lower.includes('example.com')
+  );
+}
+
 export async function initDatabase() {
   const initialData = await seedInitialData();
 
-  if (MONGODB_URI && MONGODB_URI.startsWith('mongodb')) {
+  if (MONGODB_URI && MONGODB_URI.startsWith('mongodb') && !isPlaceholderMongoUri(MONGODB_URI)) {
     try {
       console.log(`[MongoDB] Attempting connection to MongoDB URI...`);
       mongoClient = new MongoClient(MONGODB_URI, {
@@ -975,14 +992,19 @@ export async function initDatabase() {
           await nativeDb.collection('settings').insertOne(initialData.initialSettings as any);
           console.log(`[MongoDB] Auto-seed complete.`);
         }
-      } catch (seedErr) {
-        console.warn('[MongoDB] Auto-seed check failed:', seedErr);
+      } catch {
+        // Ignore auto-seed check error
       }
 
       await AuditRepo.purgeOlderThanDays(90).catch(() => {});
       return;
-    } catch (err) {
-      console.warn(`[MongoDB] Remote connection failed: ${(err as Error).message}. Falling back to multi-tenant storage.`);
+    } catch {
+      if (mongoClient) {
+        await mongoClient.close().catch(() => {});
+        mongoClient = null;
+      }
+      nativeDb = null;
+      console.log(`[MongoDB] Remote database unavailable in this environment. Using local multi-tenant storage.`);
     }
   }
 
@@ -1168,29 +1190,66 @@ export const StoreRepo = {
     const store = await StoreRepo.getStore(storeId);
     if (!store) return null;
 
+    const now = new Date();
+    const nowIso = now.toISOString();
     const currentSub = store.subscription || {
       plan: 'Free',
       planId: 'plan_free',
-      startDate: new Date().toISOString(),
+      startDate: nowIso,
       expiryDate: new Date(Date.now() + 3650 * 86400000).toISOString(),
       billingCycle: 'monthly' as const,
       amount: 0,
-      status: 'active',
+      status: 'active' as const,
     };
 
-    let updatedSub: StoreSubscription = { ...currentSub, status, subscriptionStatus: status };
-    if (status === 'expired' || status === 'cancelled') {
-      const nowIso = new Date().toISOString();
+    let updatedSub: StoreSubscription = {
+      ...currentSub,
+      status,
+      subscriptionStatus: status,
+      updatedAt: nowIso,
+    };
+
+    if (status === 'active') {
+      const isStandard = (currentSub.plan || '').toLowerCase() === 'standard' || currentSub.planId === 'plan_standard';
+      const currentExpiryMs = currentSub.expiryDate ? new Date(currentSub.expiryDate).getTime() : 0;
+      const ensuredExpiry =
+        isStandard && currentExpiryMs <= now.getTime()
+          ? new Date(now.getTime() + 30 * 86400000).toISOString()
+          : currentSub.expiryDate || new Date(now.getTime() + (isStandard ? 30 : 3650) * 86400000).toISOString();
+      updatedSub = {
+        ...updatedSub,
+        status: 'active',
+        subscriptionStatus: 'active',
+        expiryDate: ensuredExpiry,
+        endDate: ensuredExpiry,
+        paymentStatus: isStandard ? 'approved' : currentSub.paymentStatus || 'free',
+        downgradedAt: undefined,
+        downgradedFrom: undefined,
+      };
+    } else if (status === 'pending') {
+      updatedSub = {
+        ...updatedSub,
+        status: 'pending',
+        subscriptionStatus: 'pending',
+        paymentStatus: 'pending',
+      };
+    } else if (status === 'expired' || status === 'cancelled') {
+      const pastIso = new Date(now.getTime() - 1000).toISOString();
       updatedSub = {
         ...updatedSub,
         plan: 'Free',
         planId: 'plan_free',
+        status: 'active',
+        subscriptionStatus: status,
         amount: 0,
-        productLimit: 120,
-        customerLimit: 30,
-        monthlySalesLimit: 360,
-        retentionDays: 60,
-        staffLimit: 10,
+        productLimit: updatedSub.customLimits ? updatedSub.productLimit : 120,
+        customerLimit: updatedSub.customLimits ? updatedSub.customerLimit : 30,
+        monthlySalesLimit: updatedSub.customLimits ? updatedSub.monthlySalesLimit : 360,
+        retentionDays: updatedSub.customLimits ? updatedSub.retentionDays : 60,
+        staffLimit: updatedSub.customLimits ? updatedSub.staffLimit : 10,
+        expiryDate: pastIso,
+        endDate: pastIso,
+        paymentStatus: 'free',
         downgradedAt: nowIso,
         downgradedFrom: currentSub.plan || 'Standard',
         updatedAt: nowIso,
@@ -1211,8 +1270,8 @@ export const StoreRepo = {
       userName: adminUser?.name || 'Super Admin',
       action: 'SUBSCRIPTION_STATUS_CHANGED',
       targetStoreId: storeId,
-      previousValue: { status: currentSub.status, plan: currentSub.plan },
-      newValue: { status, plan: updatedSub.plan },
+      previousValue: { status: currentSub.subscriptionStatus || currentSub.status, plan: currentSub.plan },
+      newValue: { status, plan: updatedSub.plan, expiryDate: updatedSub.expiryDate },
       details: `Admin changed subscription status for "${store.name}" to "${status}" (plan: ${updatedSub.plan})`,
     });
 
@@ -1220,8 +1279,10 @@ export const StoreRepo = {
     if (status === 'active') {
       emitAccountActivated(storeId);
       emitSubscriptionActivated(storeId, updatedSub);
-    } else if (status === 'expired') {
+    } else if (status === 'expired' || status === 'cancelled') {
       emitSubscriptionExpired(storeId);
+    } else {
+      emitSubscriptionUpdated(storeId, updatedSub);
     }
     return updated;
   },
@@ -1306,11 +1367,15 @@ export const StoreRepo = {
     const store = await StoreRepo.getStore(storeId);
     if (!store) return null;
 
-    const nowIso = new Date().toISOString();
+    const now = Date.now();
+    const nowIso = new Date(now).toISOString();
+    const isCurrentlyStandard =
+      (store.subscription?.plan || '').toLowerCase() === 'standard' || store.subscription?.planId === 'plan_standard';
     const currentExpiry = store.subscription?.expiryDate ? new Date(store.subscription.expiryDate).getTime() : 0;
-    const baseTime = currentExpiry > Date.now() ? currentExpiry : Date.now();
+    const baseTime = isCurrentlyStandard && currentExpiry > now ? currentExpiry : now;
     const newExpiry = new Date(baseTime + days * 86400000).toISOString();
 
+    const keepCustom = Boolean(store.subscription?.customLimits);
     const updatedSub: StoreSubscription = {
       ...(store.subscription || {
         plan: 'Standard',
@@ -1323,15 +1388,18 @@ export const StoreRepo = {
       planId: 'plan_standard',
       status: 'active',
       subscriptionStatus: 'active',
-      amount: 399,
-      staffLimit: 15,
-      productLimit: 500,
-      customerLimit: 300,
-      monthlySalesLimit: -1,
-      retentionDays: 150,
+      startDate: isCurrentlyStandard && store.subscription?.startDate ? store.subscription.startDate : nowIso,
+      amount: store.subscription?.billingCycle === 'yearly' ? 399 * 12 : 399,
+      staffLimit: keepCustom && store.subscription?.staffLimit !== undefined ? store.subscription.staffLimit : 15,
+      productLimit: keepCustom && store.subscription?.productLimit !== undefined ? store.subscription.productLimit : 500,
+      customerLimit: keepCustom && store.subscription?.customerLimit !== undefined ? store.subscription.customerLimit : 300,
+      monthlySalesLimit: keepCustom && store.subscription?.monthlySalesLimit !== undefined ? store.subscription.monthlySalesLimit : -1,
+      retentionDays: keepCustom && store.subscription?.retentionDays !== undefined ? store.subscription.retentionDays : 150,
       endDate: newExpiry,
       expiryDate: newExpiry,
       paymentStatus: 'approved',
+      downgradedAt: undefined,
+      downgradedFrom: undefined,
       updatedAt: nowIso,
     };
 
@@ -1420,6 +1488,29 @@ export const StoreRepo = {
       const customers = await CustomersRepo.getAll(storeId);
 
       const totalSales = sales.reduce((sum, s) => sum + (s.status !== 'refunded' && s.status !== 'cancelled' ? s.total : 0), 0);
+      const tz = store.timezone || 'Asia/Dhaka';
+      const nowMonthKey = new Intl.DateTimeFormat('en-CA', {
+        timeZone: tz,
+        year: 'numeric',
+        month: '2-digit',
+      })
+        .format(new Date())
+        .slice(0, 7);
+      const monthlySalesCount = sales.filter((s) => {
+        if (s.status !== 'completed') return false;
+        try {
+          const k = new Intl.DateTimeFormat('en-CA', {
+            timeZone: tz,
+            year: 'numeric',
+            month: '2-digit',
+          })
+            .format(new Date(s.createdAt))
+            .slice(0, 7);
+          return k === nowMonthKey;
+        } catch {
+          return false;
+        }
+      }).length;
 
       return {
         store,
@@ -1430,6 +1521,8 @@ export const StoreRepo = {
         metrics: {
           totalSales30Days: totalSales,
           totalOrders: sales.length,
+          monthlySalesCount,
+          staffCount: allUsers.length,
           totalCustomers: customers.filter((c) => !c.isArchived).length,
           totalProducts: products.filter((p) => !p.isArchived).length,
         },
@@ -1437,50 +1530,84 @@ export const StoreRepo = {
     }, 45000);
   },
 
-  async changePlan(storeId: string, planName: string, planId?: string, adminUser?: { id: string; name: string }): Promise<StoreDoc | null> {
+  async changePlan(
+    storeId: string,
+    planName: string,
+    planId?: string,
+    adminUser?: { id: string; name: string },
+    options?: { durationDays?: number; billingCycle?: 'monthly' | 'yearly' }
+  ): Promise<StoreDoc | null> {
     const store = await StoreRepo.getStore(storeId);
     if (!store) return null;
 
-    const normalizedName = (planName || 'Free').toLowerCase();
-    const isStandard = normalizedName.includes('standard') || normalizedName.includes('pro') || planId === 'plan_standard';
-    const targetPlanName = isStandard ? 'Standard' : 'Free';
+    const allPlans = await PlansRepo.getAll();
+    const matchedPlan = allPlans.find(
+      (p) =>
+        (planId && p._id === planId) ||
+        p.name.toLowerCase() === (planName || '').trim().toLowerCase()
+    );
+
+    const normalizedName = (planName || matchedPlan?.name || 'Free').toLowerCase();
+    const isFree = normalizedName === 'free' || planId === 'plan_free';
+    const isStandard = !isFree;
+    const targetPlanName = matchedPlan?.name || (isStandard ? 'Standard' : 'Free');
     const targetPlanId = isStandard ? 'plan_standard' : 'plan_free';
-    const amount = isStandard ? 399 : 0;
+    const basePrice = matchedPlan ? Number(matchedPlan.price) || 0 : isStandard ? 399 : 0;
+    const billingCycle: 'monthly' | 'yearly' =
+      options?.billingCycle ||
+      (matchedPlan?.billingPeriod?.toLowerCase().includes('year') ? 'yearly' : 'monthly');
+    const durationDays =
+      options?.durationDays && Number(options.durationDays) > 0
+        ? Number(options.durationDays)
+        : billingCycle === 'yearly'
+        ? 365
+        : 30;
+    const amount = isStandard
+      ? billingCycle === 'yearly' && basePrice === 399
+        ? 399 * 12
+        : basePrice
+      : 0;
     const nowIso = new Date().toISOString();
 
     const currentSub = store.subscription || {
       status: 'active' as const,
       startDate: nowIso,
-      expiryDate: new Date(Date.now() + (isStandard ? 30 : 3650) * 86400000).toISOString(),
+      expiryDate: new Date(Date.now() + (isStandard ? durationDays : 3650) * 86400000).toISOString(),
       billingCycle: 'monthly' as const,
       amount,
     };
 
     const nextExpiry = isStandard
-      ? (currentSub.expiryDate && new Date(currentSub.expiryDate).getTime() > Date.now()
-          ? currentSub.expiryDate
-          : new Date(Date.now() + 30 * 86400000).toISOString())
+      ? new Date(Date.now() + durationDays * 86400000).toISOString()
       : new Date(Date.now() + 3650 * 86400000).toISOString();
 
     const updatedSub: StoreSubscription = {
       ...currentSub,
       plan: targetPlanName,
       planId: targetPlanId,
+      billingCycle,
       amount,
       status: 'active',
       subscriptionStatus: 'active',
-      staffLimit: isStandard ? 15 : 10,
-      productLimit: isStandard ? 500 : 120,
+      startDate: nowIso,
+      staffLimit: matchedPlan?.staffLimit ?? (isStandard ? 15 : 10),
+      productLimit: matchedPlan?.productLimit ?? (isStandard ? 500 : 120),
       customerLimit: isStandard ? 300 : 30,
       monthlySalesLimit: isStandard ? -1 : 360,
       retentionDays: isStandard ? 150 : 60,
+      customLimits: false,
       expiryDate: nextExpiry,
       endDate: nextExpiry,
       paymentStatus: isStandard ? 'approved' : 'free',
+      downgradedAt: undefined,
+      downgradedFrom: undefined,
       updatedAt: nowIso,
     };
 
-    const updated = await StoreRepo.updateStore(storeId, { subscription: updatedSub });
+    const updated = await StoreRepo.updateStore(storeId, {
+      status: 'active',
+      subscription: updatedSub,
+    });
 
     await AuditRepo.log({
       storeId,
@@ -1489,9 +1616,146 @@ export const StoreRepo = {
       userName: adminUser?.name || 'Super Admin',
       action: 'PLAN_CHANGED',
       targetStoreId: storeId,
-      previousValue: { plan: currentSub.plan },
-      newValue: { plan: targetPlanName },
-      details: `Admin changed subscription plan for "${store.name}" to "${targetPlanName}"`,
+      previousValue: { plan: currentSub.plan, expiryDate: currentSub.expiryDate },
+      newValue: { plan: targetPlanName, durationDays, expiryDate: nextExpiry },
+      details: `Admin changed subscription plan for "${store.name}" to "${targetPlanName}" (${durationDays}d)`,
+    });
+
+    cache.invalidateStores(storeId);
+    emitAccountActivated(storeId);
+    emitSubscriptionActivated(storeId, updatedSub);
+    emitSubscriptionUpdated(storeId, updatedSub);
+    return updated;
+  },
+
+  async updateSubscriptionControl(
+    storeId: string,
+    payload: {
+      plan?: string;
+      subscriptionStatus?: 'active' | 'pending' | 'expired' | 'cancelled';
+      billingCycle?: 'monthly' | 'yearly';
+      expiryDate?: string;
+      amount?: number;
+      productLimit?: number;
+      customerLimit?: number;
+      monthlySalesLimit?: number;
+      staffLimit?: number;
+      retentionDays?: number;
+      resetLimitsToPlan?: boolean;
+    },
+    adminUser?: { id: string; name: string }
+  ): Promise<StoreDoc | null> {
+    const store = await StoreRepo.getStore(storeId);
+    if (!store) return null;
+
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const currentSub: StoreSubscription = store.subscription || {
+      plan: 'Free',
+      planId: 'plan_free',
+      status: 'active',
+      subscriptionStatus: 'active',
+      startDate: nowIso,
+      expiryDate: new Date(now.getTime() + 3650 * 86400000).toISOString(),
+      billingCycle: 'monthly',
+      amount: 0,
+      productLimit: 120,
+      customerLimit: 30,
+      monthlySalesLimit: 360,
+      retentionDays: 60,
+      staffLimit: 10,
+    };
+
+    const targetPlan = payload.plan || currentSub.plan || 'Free';
+    const isFree = targetPlan.toLowerCase() === 'free';
+    const defaults = isFree
+      ? { products: 120, customers: 30, monthlySales: 360, retentionDays: 60, staff: 10, amount: 0, planId: 'plan_free' }
+      : { products: 500, customers: 300, monthlySales: -1, retentionDays: 150, staff: 15, amount: 399, planId: 'plan_standard' };
+
+    let nextExpiry = currentSub.expiryDate;
+    if (payload.expiryDate) {
+      const parsed = new Date(payload.expiryDate);
+      if (!isNaN(parsed.getTime())) {
+        // Set to end of day in UTC/local if date-only string provided
+        if (/^\d{4}-\d{2}-\d{2}$/.test(payload.expiryDate.trim())) {
+          parsed.setUTCHours(23, 59, 59, 999);
+        }
+        nextExpiry = parsed.toISOString();
+      }
+    }
+
+    const nextSubStatus = payload.subscriptionStatus || currentSub.subscriptionStatus || (currentSub.status === 'trial' ? 'active' : (currentSub.status as any)) || 'active';
+
+    const hasLimitEdits =
+      payload.productLimit !== undefined ||
+      payload.customerLimit !== undefined ||
+      payload.monthlySalesLimit !== undefined ||
+      payload.staffLimit !== undefined ||
+      payload.retentionDays !== undefined;
+
+    const nextCustomLimits = payload.resetLimitsToPlan
+      ? false
+      : hasLimitEdits
+      ? true
+      : Boolean(currentSub.customLimits);
+
+    const updatedSub: StoreSubscription = {
+      ...currentSub,
+      plan: targetPlan,
+      planId: defaults.planId,
+      billingCycle: payload.billingCycle || currentSub.billingCycle || 'monthly',
+      amount: payload.amount !== undefined ? Number(payload.amount) : isFree ? 0 : currentSub.amount || defaults.amount,
+      status: nextSubStatus === 'expired' || nextSubStatus === 'cancelled' ? (isFree ? 'active' : nextSubStatus) : nextSubStatus,
+      subscriptionStatus: nextSubStatus,
+      expiryDate: nextExpiry,
+      endDate: nextExpiry,
+      customLimits: nextCustomLimits,
+      productLimit: payload.resetLimitsToPlan
+        ? defaults.products
+        : payload.productLimit !== undefined
+        ? Number(payload.productLimit)
+        : currentSub.productLimit ?? defaults.products,
+      customerLimit: payload.resetLimitsToPlan
+        ? defaults.customers
+        : payload.customerLimit !== undefined
+        ? Number(payload.customerLimit)
+        : currentSub.customerLimit ?? defaults.customers,
+      monthlySalesLimit: payload.resetLimitsToPlan
+        ? defaults.monthlySales
+        : payload.monthlySalesLimit !== undefined
+        ? Number(payload.monthlySalesLimit)
+        : currentSub.monthlySalesLimit ?? defaults.monthlySales,
+      staffLimit: payload.resetLimitsToPlan
+        ? defaults.staff
+        : payload.staffLimit !== undefined
+        ? Number(payload.staffLimit)
+        : currentSub.staffLimit ?? defaults.staff,
+      retentionDays: payload.resetLimitsToPlan
+        ? defaults.retentionDays
+        : payload.retentionDays !== undefined
+        ? Number(payload.retentionDays)
+        : currentSub.retentionDays ?? defaults.retentionDays,
+      paymentStatus: isFree ? 'free' : nextSubStatus === 'pending' ? 'pending' : 'approved',
+      downgradedAt: nextSubStatus === 'active' ? undefined : currentSub.downgradedAt,
+      downgradedFrom: nextSubStatus === 'active' ? undefined : currentSub.downgradedFrom,
+      updatedAt: nowIso,
+    };
+
+    const updated = await StoreRepo.updateStore(storeId, {
+      status: nextSubStatus === 'active' && store.status === 'suspended' ? 'active' : store.status,
+      subscription: updatedSub,
+    });
+
+    await AuditRepo.log({
+      storeId,
+      adminId: adminUser?.id || 'admin_console',
+      userId: adminUser?.id || 'admin_console',
+      userName: adminUser?.name || 'Super Admin',
+      action: 'SUBSCRIPTION_CONTROL_UPDATED',
+      targetStoreId: storeId,
+      previousValue: currentSub,
+      newValue: updatedSub,
+      details: `Admin updated subscription control for "${store.name}" (${updatedSub.plan}, expiry ${updatedSub.expiryDate})`,
     });
 
     cache.invalidateStores(storeId);
@@ -3527,13 +3791,13 @@ export const NoticesRepo = {
     const readAt = new Date().toISOString();
     if (isUsingRemoteMongo && nativeDb) {
       const existing = await nativeDb.collection<any>('admin_notices').findOne({
-        _id: noticeId,
+        $or: [{ _id: noticeId }, { id: noticeId }],
         targetStoreId: { $in: [storeId, 'all'] },
       });
       if (!existing) return null;
       const finalReadAt = existing.readByStores?.[storeId] || readAt;
       await nativeDb.collection<any>('admin_notices').updateOne(
-        { _id: noticeId },
+        { _id: existing._id },
         { $set: { [`readByStores.${storeId}`]: finalReadAt } }
       );
       cache.invalidateNotices();

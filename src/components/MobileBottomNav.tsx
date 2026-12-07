@@ -1,5 +1,5 @@
 import React from 'react';
-import { LayoutDashboard, ShoppingBag, Package, Receipt, Settings, BookOpen, Crown, TrendingUp } from 'lucide-react';
+import { LayoutDashboard, ShoppingBag, Package, Receipt, Settings, BookOpen, TrendingUp } from 'lucide-react';
 import { usePos, ScreenType } from '../context/PosContext';
 
 export const MobileBottomNav: React.FC = () => {
@@ -19,7 +19,6 @@ export const MobileBottomNav: React.FC = () => {
     { id: 'products', label: 'Items', icon: Package },
     { id: 'sales', label: 'Sales', icon: Receipt },
     { id: 'profit', label: 'লাভ', icon: TrendingUp },
-    { id: 'pricing', label: 'Plan', icon: Crown },
     { id: 'settings', label: 'More', icon: Settings },
   ];
 

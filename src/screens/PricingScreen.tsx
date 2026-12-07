@@ -1,25 +1,13 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   Check,
-  Lock,
-  Sparkles,
-  Crown,
+  Minus,
   RefreshCw,
-  Package,
-  Users,
-  Receipt,
-  Calendar,
-  Clock,
-  ShieldCheck,
   AlertTriangle,
   CheckCircle2,
   X,
-  Wallet,
-  KeyRound,
-  Phone,
-  Send,
   Copy,
-  History,
+  Send,
 } from 'lucide-react';
 import { usePos } from '../context/PosContext';
 import { api } from '../services/api';
@@ -49,13 +37,11 @@ const FALLBACK_PLANS: PricingPlan[] = [
       priority_support: false,
     },
     featureList: [
-      { key: 'pos_register', label: 'Full POS Register', included: true },
-      { key: 'products_limit', label: 'Maximum 120 Products & Inventory', included: true },
-      { key: 'monthly_sales_limit', label: 'Maximum 360 Sales Transactions per month', included: true },
-      { key: 'retention_days', label: '60 Days Detailed Sales History', included: true },
-      { key: 'long_term_summary', label: 'Long-term Sales Summary', included: true },
-      { key: 'customers_limit', label: 'Maximum 30 Customers (Due & Khata)', included: true },
-      { key: 'receipt_printing', label: 'Receipt Printing', included: true },
+      { key: 'pos_register', label: 'Full POS Register & Receipt Printing', included: true },
+      { key: 'products_limit', label: 'Up to 120 Products', included: true },
+      { key: 'monthly_sales_limit', label: 'Up to 360 Sales / month', included: true },
+      { key: 'customers_limit', label: 'Up to 30 Customers (Due & Khata)', included: true },
+      { key: 'retention_days', label: '60 Days Detailed History + Permanent Summary', included: true },
       { key: 'barcode_printing', label: 'Barcode Printing', included: false },
       { key: 'profit_analytics', label: 'Profit Analytics', included: false },
       { key: 'priority_support', label: 'Priority Support', included: false },
@@ -84,13 +70,11 @@ const FALLBACK_PLANS: PricingPlan[] = [
       priority_support: true,
     },
     featureList: [
-      { key: 'pos_register', label: 'Full POS Register', included: true },
-      { key: 'products_limit', label: 'Maximum 500 Products & Inventory', included: true },
+      { key: 'pos_register', label: 'Full POS Register & Receipt Printing', included: true },
+      { key: 'products_limit', label: 'Up to 500 Products', included: true },
       { key: 'monthly_sales_limit', label: 'Unlimited Sales Transactions', included: true },
-      { key: 'retention_days', label: '150 Days Detailed Sales History', included: true },
-      { key: 'long_term_summary', label: 'Long-term Sales Summary', included: true },
-      { key: 'customers_limit', label: 'Maximum 300 Customers (Due & Khata)', included: true },
-      { key: 'receipt_printing', label: 'Receipt Printing', included: true },
+      { key: 'customers_limit', label: 'Up to 300 Customers (Due & Khata)', included: true },
+      { key: 'retention_days', label: '150 Days Detailed History + Permanent Summary', included: true },
       { key: 'barcode_printing', label: 'Barcode Printing', included: true },
       { key: 'profit_analytics', label: 'Profit Analytics', included: true },
       { key: 'priority_support', label: 'Priority Support', included: true },
@@ -115,6 +99,7 @@ export const PricingScreen: React.FC = () => {
   const [payments, setPayments] = useState<any[]>([]);
   const [loadingPayments, setLoadingPayments] = useState(false);
   const [verifyingPaymentId, setVerifyingPaymentId] = useState<string | null>(null);
+  const [showHistory, setShowHistory] = useState(false);
 
   // Upgrade Checkout Modal State
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
@@ -209,7 +194,7 @@ export const PricingScreen: React.FC = () => {
   };
 
   const formatDate = (iso?: string | null) => {
-    if (!iso) return 'Lifetime (No Expiry)';
+    if (!iso) return 'No expiry';
     const d = new Date(iso);
     if (isNaN(d.getTime())) return 'N/A';
     return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
@@ -225,9 +210,9 @@ export const PricingScreen: React.FC = () => {
 
   const standardPrice = 399;
   const totalPayable = standardPrice * durationMonths;
-
   const isSslEnabled = Boolean(gatewayCapabilities?.sslcommerzEnabled);
-  const canSubmitUpgrade = currentUser?.role === 'Owner' || currentUser?.role === 'SuperAdmin' || currentUser?.role === 'Admin';
+  const canSubmitUpgrade =
+    currentUser?.role === 'Owner' || currentUser?.role === 'SuperAdmin' || currentUser?.role === 'Admin';
 
   const handleInitiateUpgrade = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -257,7 +242,7 @@ export const PricingScreen: React.FC = () => {
       if (res.mode === 'gateway_redirect' && res.gatewayUrl) {
         setFeedback({
           type: 'success',
-          message: `Gateway session created (${res.transactionReference}). Complete payment at the gateway to activate Standard.`,
+          message: `Gateway session created (${res.transactionReference}). Redirecting...`,
         });
         window.location.href = res.gatewayUrl;
         return;
@@ -267,7 +252,7 @@ export const PricingScreen: React.FC = () => {
         type: 'success',
         message:
           res.message ||
-          `Upgrade payment submitted (Ref: ${res.transactionReference}). Your plan upgrades automatically once verified/approved.`,
+          `Payment submitted (Ref: ${res.transactionReference}). Your plan will activate once verified.`,
       });
       setUpgradeModalOpen(false);
       setTransactionId('');
@@ -298,70 +283,49 @@ export const PricingScreen: React.FC = () => {
     }
   };
 
-  const usageCards: Array<{
-    key: string;
-    title: string;
-    subtitle: string;
-    metric: UsageMetric;
-    icon: React.ComponentType<{ className?: string }>;
-  }> = [
-    {
-      key: 'products',
-      title: 'Products & Inventory',
-      subtitle: 'Counts active (non-archived) catalog items',
-      metric: usage.products,
-      icon: Package,
-    },
-    {
-      key: 'customers',
-      title: 'Customers (Due & Khata)',
-      subtitle: 'Counts active (non-archived) customer ledgers',
-      metric: usage.customers,
-      icon: Users,
-    },
-    {
-      key: 'monthlySales',
-      title: 'Monthly Sales Transactions',
-      subtitle: `Completed sales in ${subscriptionSnapshot?.currentMonthKey || 'current month'} (${subscriptionSnapshot?.timezone || storeInfo.timezone || 'Asia/Dhaka'})`,
-      metric: usage.monthlySales,
-      icon: Receipt,
-    },
+  const usageMetrics = [
+    { key: 'products', label: 'Products', metric: usage.products },
+    { key: 'customers', label: 'Customers', metric: usage.customers },
+    { key: 'monthlySales', label: 'Monthly Sales', metric: usage.monthlySales },
   ];
 
+  const expiryText = isStandard
+    ? `Expires ${formatDate(subscriptionSnapshot?.expiryDate || storeInfo.subscription?.expiryDate)}`
+    : `${subscriptionSnapshot?.retentionDays || 60}d history`;
+
   return (
-    <div className="p-4 sm:p-6 lg:p-8 max-w-6xl mx-auto space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <div className="p-4 sm:p-6 lg:p-8 max-w-5xl mx-auto space-y-6">
+      {/* Minimal Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-slate-200/80">
         <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
-              Pricing & Subscription Plans
-            </h1>
-            <span
-              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold border ${
-                isStandard
-                  ? 'bg-blue-50 text-blue-700 border-blue-200'
-                  : 'bg-slate-100 text-slate-700 border-slate-200'
-              }`}
-            >
-              {isStandard ? <Crown className="w-3 h-3" /> : <Sparkles className="w-3 h-3" />}
-              <span>Current: {currentPlanName}</span>
-            </span>
+          <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+            Plans & Billing
+          </h1>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 mt-1">
+            <span className="font-medium text-slate-700">{currentPlanName} Plan</span>
+            <span aria-hidden="true">·</span>
+            <span className="capitalize">{subscriptionStatus}</span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono tabular-nums">{expiryText}</span>
+            {subscriptionSnapshot?.paymentStatus === 'pending' && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-amber-700 font-medium">Payment pending</span>
+              </>
+            )}
           </div>
-          <p className="text-xs text-slate-500 mt-1">
-            Transparent monthly pricing, live quota usage, and long-term summary retention for {storeInfo.name}.
-          </p>
         </div>
 
-        <div className="flex items-center gap-2 self-start sm:self-auto">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={handleRefresh}
             disabled={refreshing}
-            className="px-3 py-2 bg-white hover:bg-slate-50 border border-slate-200/80 text-slate-700 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+            title="Refresh usage"
+            className="px-3 py-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin text-blue-600' : ''}`} />
-            <span>Refresh Usage</span>
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin text-blue-600' : 'text-slate-500'}`} />
+            <span>Refresh</span>
           </button>
           {canSubmitUpgrade && (
             <button
@@ -370,19 +334,18 @@ export const PricingScreen: React.FC = () => {
                 setFeedback(null);
                 setUpgradeModalOpen(true);
               }}
-              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors shadow-xs cursor-pointer"
+              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Crown className="w-3.5 h-3.5" />
-              <span>{isStandard ? 'Extend Standard' : 'Upgrade to Standard'}</span>
+              {isStandard ? 'Renew Standard' : 'Upgrade to Standard'}
             </button>
           )}
         </div>
       </div>
 
-      {/* Feedback Banner */}
+      {/* Feedback / Expiry Alerts */}
       {feedback && (
         <div
-          className={`px-4 py-3 rounded-2xl border text-xs font-medium flex items-center justify-between gap-3 ${
+          className={`px-4 py-3 rounded-xl border text-xs flex items-center justify-between gap-3 ${
             feedback.type === 'success'
               ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
               : 'bg-rose-50 border-rose-200 text-rose-900'
@@ -406,180 +369,92 @@ export const PricingScreen: React.FC = () => {
         </div>
       )}
 
-      {/* Downgrade or Expiring Soon Notice */}
       {subscriptionSnapshot?.isExpiringSoon && (
-        <div className="px-4 py-3 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Clock className="w-4 h-4 text-amber-600 shrink-0" />
-            <span>
-              <strong>Renewal Reminder:</strong> Your Standard plan expires in{' '}
-              <strong>{subscriptionSnapshot.daysRemaining} day(s)</strong> on{' '}
-              <span className="font-mono">{formatDate(subscriptionSnapshot.expiryDate)}</span>.
-            </span>
-          </div>
+        <div className="px-4 py-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex flex-wrap items-center justify-between gap-3">
+          <span>
+            Standard expires in <strong>{subscriptionSnapshot.daysRemaining} day(s)</strong> on{' '}
+            <span className="font-mono">{formatDate(subscriptionSnapshot.expiryDate)}</span>.
+          </span>
           {canSubmitUpgrade && (
             <button
               type="button"
               onClick={() => setUpgradeModalOpen(true)}
-              className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold cursor-pointer"
+              className="text-xs font-semibold text-amber-900 underline underline-offset-2 hover:text-amber-700 cursor-pointer"
             >
-              Renew Now (৳399/mo)
+              Renew now
             </button>
           )}
         </div>
       )}
 
       {!isStandard && subscriptionSnapshot?.downgradedAt && (
-        <div className="px-4 py-3 rounded-2xl bg-blue-50 border border-blue-200 text-blue-900 text-xs flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-blue-600 shrink-0" />
-            <span>
-              Your previous {subscriptionSnapshot.downgradedFrom || 'Standard'} plan expired on{' '}
-              <span className="font-mono">{formatDate(subscriptionSnapshot.downgradedAt)}</span> and automatically transitioned to Free. All existing data & permanent summaries remain safe.
-            </span>
-          </div>
+        <div className="px-4 py-3 rounded-xl bg-slate-100 border border-slate-200 text-slate-700 text-xs flex flex-wrap items-center justify-between gap-3">
+          <span>
+            Previous {subscriptionSnapshot.downgradedFrom || 'Standard'} plan ended on{' '}
+            <span className="font-mono">{formatDate(subscriptionSnapshot.downgradedAt)}</span>. Your data remains safe on Free.
+          </span>
           {canSubmitUpgrade && (
             <button
               type="button"
               onClick={() => setUpgradeModalOpen(true)}
-              className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold cursor-pointer"
+              className="text-xs font-semibold text-blue-600 hover:text-blue-700 cursor-pointer"
             >
-              Upgrade to Standard
+              Upgrade
             </button>
           )}
         </div>
       )}
 
-      {/* Active Subscription Metadata Strip */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div>
-          <span className="text-[11px] font-medium text-slate-500 block">Current Plan</span>
-          <span className="text-base font-bold text-slate-900 mt-0.5 flex items-center gap-1.5">
-            <span>{currentPlanName} Plan</span>
-            <span className="text-xs font-mono text-blue-600">
-              ({isStandard ? '৳399/mo' : '৳0/mo'})
-            </span>
-          </span>
-        </div>
+      {/* Flat Usage Strip */}
+      <div className="bg-white rounded-xl border border-slate-200 grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-slate-200">
+        {usageMetrics.map(({ key, label, metric }) => {
+          const barColor = metric.unlimited
+            ? 'bg-emerald-500'
+            : metric.atLimit
+            ? 'bg-rose-600'
+            : metric.percentage >= 80
+            ? 'bg-amber-500'
+            : 'bg-blue-600';
 
-        <div>
-          <span className="text-[11px] font-medium text-slate-500 block">Subscription Status</span>
-          <span className="text-sm font-bold text-emerald-700 mt-1 inline-flex items-center gap-1.5 capitalize">
-            <span className="w-2 h-2 rounded-full bg-emerald-500" />
-            <span>{subscriptionStatus}</span>
-            {subscriptionSnapshot?.paymentStatus === 'pending' && (
-              <span className="text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded-md">
-                Payment Pending
-              </span>
-            )}
-          </span>
-        </div>
-
-        <div>
-          <span className="text-[11px] font-medium text-slate-500 block">
-            {isStandard ? 'Expiry Date' : 'Detailed Sales History'}
-          </span>
-          <span className="text-sm font-bold text-slate-900 font-mono tabular-nums mt-1 flex items-center gap-1.5">
-            <Calendar className="w-3.5 h-3.5 text-slate-400" />
-            <span>
-              {isStandard
-                ? `${formatDate(subscriptionSnapshot?.expiryDate || storeInfo.subscription?.expiryDate)} (${subscriptionSnapshot?.daysRemaining ?? 0}d left)`
-                : '60 Days + Permanent Summary'}
-            </span>
-          </span>
-        </div>
-
-        <div>
-          <span className="text-[11px] font-medium text-slate-500 block">History Retention Policy</span>
-          <span className="text-sm font-bold text-slate-900 font-mono tabular-nums mt-1 flex items-center gap-1.5">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-            <span>{subscriptionSnapshot?.retentionDays || (isStandard ? 150 : 60)} Days Detailed</span>
-          </span>
-        </div>
-      </div>
-
-      {/* Live Quota Usage Progress Section */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 p-5 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
-          <div>
-            <h2 className="text-sm sm:text-base font-bold text-slate-900">Live Usage & Remaining Limits</h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Real-time database counters enforced across your shop
-            </p>
-          </div>
-          <span className="text-[11px] font-mono text-slate-500">
-            Timezone: {subscriptionSnapshot?.timezone || storeInfo.timezone || 'Asia/Dhaka'}
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {usageCards.map((item) => {
-            const Icon = item.icon;
-            const m = item.metric;
-            const barColor = m.unlimited
-              ? 'bg-emerald-500'
-              : m.atLimit
-              ? 'bg-rose-600'
-              : m.percentage >= 80
-              ? 'bg-amber-500'
-              : 'bg-blue-600';
-
-            return (
-              <div
-                key={item.key}
-                className={`p-4 rounded-xl border space-y-2.5 ${
-                  m.atLimit ? 'border-rose-200 bg-rose-50/40' : 'border-slate-200/80 bg-slate-50/50'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <div className="w-8 h-8 rounded-lg bg-white border border-slate-200/80 flex items-center justify-center shrink-0 text-blue-600">
-                      <Icon className="w-4 h-4" />
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-slate-900 truncate">{item.title}</p>
-                      <p className="text-[11px] text-slate-500 truncate">{item.subtitle}</p>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex items-baseline justify-between font-mono tabular-nums text-xs pt-1">
-                  <span className="font-bold text-slate-900 text-sm">
-                    {m.used.toLocaleString()} / {m.unlimited ? 'Unlimited' : m.limit.toLocaleString()}
-                  </span>
-                  <span
-                    className={`font-semibold ${
-                      m.unlimited
-                        ? 'text-emerald-700'
-                        : m.atLimit
-                        ? 'text-rose-600'
-                        : 'text-slate-600'
-                    }`}
-                  >
-                    {m.unlimited ? 'No Limit' : `${m.remaining.toLocaleString()} left`}
-                  </span>
-                </div>
-
-                <div className="w-full h-2 rounded-full bg-slate-200/80 overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all duration-300 ${barColor}`}
-                    style={{ width: m.unlimited ? '100%' : `${Math.min(100, m.percentage)}%` }}
-                  />
-                </div>
-
-                {m.atLimit && (
-                  <p className="text-[11px] font-semibold text-rose-700">
-                    Limit reached — new additions blocked until upgrade or cleanup.
-                  </p>
-                )}
+          return (
+            <div key={key} className="p-4 space-y-2">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-xs font-medium text-slate-500">{label}</span>
+                <span
+                  className={`text-[11px] font-medium ${
+                    metric.unlimited
+                      ? 'text-emerald-700'
+                      : metric.atLimit
+                      ? 'text-rose-600'
+                      : 'text-slate-500'
+                  }`}
+                >
+                  {metric.unlimited
+                    ? 'Unlimited'
+                    : metric.atLimit
+                    ? 'Limit reached'
+                    : `${metric.remaining.toLocaleString()} left`}
+                </span>
               </div>
-            );
-          })}
-        </div>
+              <div className="text-base font-bold font-mono tabular-nums text-slate-900">
+                {metric.used.toLocaleString()}{' '}
+                <span className="text-xs font-normal text-slate-400">
+                  / {metric.unlimited ? '∞' : metric.limit.toLocaleString()}
+                </span>
+              </div>
+              <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${barColor}`}
+                  style={{ width: metric.unlimited ? '100%' : `${Math.min(100, metric.percentage)}%` }}
+                />
+              </div>
+            </div>
+          );
+        })}
       </div>
 
-      {/* Two Pricing Cards */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
+      {/* Two Minimal Plan Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-stretch">
         {plans.map((plan) => {
           const isCurrent = plan.planId === currentPlanId;
           const isPlanStandard = plan.planId === 'plan_standard';
@@ -587,112 +462,66 @@ export const PricingScreen: React.FC = () => {
           return (
             <div
               key={plan.planId}
-              className={`bg-white rounded-2xl border p-6 flex flex-col justify-between relative transition-all ${
-                isPlanStandard
-                  ? 'border-blue-600 ring-2 ring-blue-600/10 shadow-sm'
-                  : 'border-slate-200/80'
+              className={`bg-white rounded-xl border p-6 flex flex-col justify-between ${
+                isPlanStandard ? 'border-blue-600' : 'border-slate-200'
               }`}
             >
               <div>
-                {/* Top Badges */}
-                <div className="flex items-center justify-between gap-2 mb-4">
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`w-9 h-9 rounded-xl flex items-center justify-center ${
-                        isPlanStandard
-                          ? 'bg-blue-600 text-white'
-                          : 'bg-slate-100 text-slate-700'
-                      }`}
-                    >
-                      {isPlanStandard ? <Crown className="w-4.5 h-4.5" /> : <Sparkles className="w-4.5 h-4.5" />}
-                    </span>
-                    <div>
-                      <h3 className="text-lg font-bold text-slate-900">{plan.name.toUpperCase()} PLAN</h3>
-                      <p className="text-xs text-slate-500">
-                        {isPlanStandard
-                          ? 'For growing retail shops needing analytics & barcodes'
-                          : 'Essential POS & Khata register to start selling'}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {plan.popular && (
-                      <span className="px-2.5 py-1 rounded-full bg-blue-600 text-white text-[11px] font-bold">
-                        Popular
-                      </span>
-                    )}
-                    {isCurrent && (
-                      <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold">
-                        Current Plan
-                      </span>
-                    )}
-                  </div>
+                <div className="flex items-baseline justify-between gap-2">
+                  <h2 className="text-base font-bold text-slate-900">{plan.name}</h2>
+                  <span className="text-xs font-medium text-slate-500">
+                    {isCurrent ? 'Current plan' : isPlanStandard ? 'Recommended' : 'Starter'}
+                  </span>
                 </div>
 
-                {/* Price */}
-                <div className="pb-5 mb-5 border-b border-slate-100 flex items-baseline gap-1.5">
-                  <span className="text-3xl sm:text-4xl font-black font-mono tabular-nums text-slate-900">
+                <p className="text-xs text-slate-500 mt-1">
+                  {isPlanStandard
+                    ? 'For growing shops needing unlimited sales & analytics'
+                    : 'Essential POS & Khata register for daily sales'}
+                </p>
+
+                <div className="mt-4 pb-4 border-b border-slate-100 flex items-baseline gap-1">
+                  <span className="text-3xl font-bold font-mono tabular-nums text-slate-900">
                     ৳{plan.price}
                   </span>
-                  <span className="text-xs font-semibold text-slate-500">/ {plan.billingPeriod}</span>
+                  <span className="text-xs text-slate-500">/ {plan.billingPeriod}</span>
                 </div>
 
-                {/* Features List */}
-                <ul className="space-y-2.5 mb-6">
+                <ul className="mt-4 space-y-2.5">
                   {plan.featureList.map((feat) => (
                     <li
                       key={feat.key}
-                      className={`flex items-center justify-between gap-3 text-xs sm:text-sm py-1 ${
-                        feat.included ? 'text-slate-800' : 'text-slate-400'
+                      className={`flex items-center gap-2.5 text-xs ${
+                        feat.included ? 'text-slate-700' : 'text-slate-400'
                       }`}
                     >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        {feat.included ? (
-                          <span className="w-5 h-5 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
-                            <Check className="w-3.5 h-3.5 stroke-[2.5]" />
-                          </span>
-                        ) : (
-                          <span className="w-5 h-5 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center shrink-0">
-                            <Lock className="w-3 h-3" />
-                          </span>
-                        )}
-                        <span className={feat.included ? 'font-medium' : 'line-through decoration-slate-300'}>
-                          {feat.label}
-                        </span>
-                      </div>
-                      {!feat.included && (
-                        <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-slate-100 text-slate-500 shrink-0">
-                          Locked
-                        </span>
+                      {feat.included ? (
+                        <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      ) : (
+                        <Minus className="w-3.5 h-3.5 text-slate-300 shrink-0" />
                       )}
+                      <span className={feat.included ? '' : 'line-through decoration-slate-300'}>
+                        {feat.label}
+                      </span>
                     </li>
                   ))}
                 </ul>
               </div>
 
-              {/* Action CTA */}
-              <div className="pt-4 border-t border-slate-100">
+              <div className="mt-6 pt-4 border-t border-slate-100">
                 {isCurrent ? (
                   isPlanStandard ? (
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-emerald-700 inline-flex items-center gap-1.5">
-                        <CheckCircle2 className="w-4 h-4" />
-                        <span>Active until {formatDate(subscriptionSnapshot?.expiryDate)}</span>
-                      </span>
-                      {canSubmitUpgrade && (
-                        <button
-                          type="button"
-                          onClick={() => setUpgradeModalOpen(true)}
-                          className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer"
-                        >
-                          Renew / Extend
-                        </button>
-                      )}
-                    </div>
+                    <button
+                      type="button"
+                      disabled={!canSubmitUpgrade}
+                      onClick={() => setUpgradeModalOpen(true)}
+                      className="w-full py-2.5 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold transition-colors cursor-pointer"
+                    >
+                      Renew / Extend Plan
+                    </button>
                   ) : (
-                    <div className="w-full py-2.5 px-4 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold text-center">
-                      Current Active Plan
+                    <div className="w-full py-2.5 px-4 rounded-lg bg-slate-100 text-slate-600 text-xs font-medium text-center">
+                      Active Plan
                     </div>
                   )
                 ) : isPlanStandard ? (
@@ -703,14 +532,13 @@ export const PricingScreen: React.FC = () => {
                       setFeedback(null);
                       setUpgradeModalOpen(true);
                     }}
-                    className="w-full py-3 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-colors shadow-xs cursor-pointer"
+                    className="w-full py-2.5 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold transition-colors cursor-pointer"
                   >
-                    <Crown className="w-4 h-4" />
-                    <span>Upgrade to Standard — ৳399/month</span>
+                    Upgrade to Standard
                   </button>
                 ) : (
-                  <div className="w-full py-2.5 px-4 rounded-xl border border-slate-200 text-slate-500 text-xs font-semibold text-center">
-                    Included automatically after Standard expiry
+                  <div className="w-full py-2.5 px-4 rounded-lg border border-slate-200 text-slate-500 text-xs text-center">
+                    Default fallback tier
                   </div>
                 )}
               </div>
@@ -719,88 +547,98 @@ export const PricingScreen: React.FC = () => {
         })}
       </div>
 
-      {/* Payment History Table */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <History className="w-4 h-4 text-slate-500" />
-            <h3 className="text-sm font-bold text-slate-900">Subscription Payment History</h3>
-          </div>
-          <span className="text-xs font-mono text-slate-400">{payments.length} record(s)</span>
+      {/* Collapsible Minimal Payment History */}
+      <div className="border-t border-slate-200/80 pt-4">
+        <div className="flex items-center justify-between">
+          <button
+            type="button"
+            onClick={() => setShowHistory((prev) => !prev)}
+            className="text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+          >
+            {showHistory ? 'Hide payment history' : `Payment history (${payments.length})`}
+          </button>
+          {payments.some((p) => p.status === 'pending') && !showHistory && (
+            <button
+              type="button"
+              onClick={() => setShowHistory(true)}
+              className="text-xs font-medium text-amber-700 hover:underline cursor-pointer"
+            >
+              Pending payment awaiting check
+            </button>
+          )}
         </div>
 
-        {loadingPayments ? (
-          <div className="py-8 text-center text-xs text-slate-400">Loading payment records...</div>
-        ) : payments.length === 0 ? (
-          <div className="py-8 text-center text-xs text-slate-500">
-            No upgrade payments submitted yet.
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50/80 text-slate-500 border-b border-slate-100">
-                <tr>
-                  <th className="px-5 py-2.5">Date</th>
-                  <th className="px-5 py-2.5">Reference / TrxID</th>
-                  <th className="px-5 py-2.5">Method</th>
-                  <th className="px-5 py-2.5 text-right">Amount</th>
-                  <th className="px-5 py-2.5 text-right">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {payments.map((p) => {
-                  const pid = p._id || p.id;
-                  return (
-                    <tr key={pid} className="hover:bg-slate-50/70">
-                      <td className="px-5 py-3 font-mono text-slate-600 whitespace-nowrap">
-                        {formatDate(p.submittedAt || p.createdAt)}
-                      </td>
-                      <td className="px-5 py-3 font-mono font-semibold text-slate-900">
-                        {p.transactionReference || p.transactionId}
-                      </td>
-                      <td className="px-5 py-3 text-slate-700">{p.method}</td>
-                      <td className="px-5 py-3 text-right font-mono font-bold text-slate-900">
-                        ৳{Number(p.amount || 0).toLocaleString()}
-                      </td>
-                      <td className="px-5 py-3 text-right whitespace-nowrap">
-                        {p.status === 'approved' ? (
-                          <span className="text-emerald-700 font-semibold">Approved</span>
-                        ) : p.status === 'rejected' ? (
-                          <span className="text-rose-600 font-semibold">Rejected</span>
-                        ) : (
-                          <div className="inline-flex items-center gap-2">
-                            <span className="text-amber-700 font-semibold">Pending</span>
-                            <button
-                              type="button"
-                              disabled={verifyingPaymentId === pid}
-                              onClick={() => handleVerifyPayment(pid)}
-                              className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-semibold text-slate-700 cursor-pointer"
-                            >
-                              {verifyingPaymentId === pid ? 'Checking...' : 'Check'}
-                            </button>
-                          </div>
-                        )}
-                      </td>
+        {showHistory && (
+          <div className="mt-3 bg-white rounded-xl border border-slate-200 overflow-hidden">
+            {loadingPayments ? (
+              <div className="py-6 text-center text-xs text-slate-400">Loading...</div>
+            ) : payments.length === 0 ? (
+              <div className="py-6 text-center text-xs text-slate-500">No payments submitted yet.</div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
+                    <tr>
+                      <th className="px-4 py-2.5 font-medium">Date</th>
+                      <th className="px-4 py-2.5 font-medium">Reference</th>
+                      <th className="px-4 py-2.5 font-medium">Method</th>
+                      <th className="px-4 py-2.5 font-medium text-right">Amount</th>
+                      <th className="px-4 py-2.5 font-medium text-right">Status</th>
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {payments.map((p) => {
+                      const pid = p._id || p.id;
+                      return (
+                        <tr key={pid} className="hover:bg-slate-50/60">
+                          <td className="px-4 py-2.5 font-mono text-slate-600 whitespace-nowrap">
+                            {formatDate(p.submittedAt || p.createdAt)}
+                          </td>
+                          <td className="px-4 py-2.5 font-mono font-medium text-slate-900">
+                            {p.transactionReference || p.transactionId}
+                          </td>
+                          <td className="px-4 py-2.5 text-slate-700">{p.method}</td>
+                          <td className="px-4 py-2.5 text-right font-mono tabular-nums font-semibold text-slate-900">
+                            ৳{Number(p.amount || 0).toLocaleString()}
+                          </td>
+                          <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                            {p.status === 'approved' ? (
+                              <span className="text-emerald-700 font-medium">Approved</span>
+                            ) : p.status === 'rejected' ? (
+                              <span className="text-rose-600 font-medium">Rejected</span>
+                            ) : (
+                              <span className="inline-flex items-center gap-2">
+                                <span className="text-amber-700 font-medium">Pending</span>
+                                <button
+                                  type="button"
+                                  disabled={verifyingPaymentId === pid}
+                                  onClick={() => handleVerifyPayment(pid)}
+                                  className="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-[11px] font-medium text-slate-700 cursor-pointer"
+                                >
+                                  {verifyingPaymentId === pid ? 'Checking...' : 'Check'}
+                                </button>
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         )}
       </div>
 
       {/* UPGRADE TO STANDARD MODAL */}
       {upgradeModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl p-5 sm:p-6 shadow-2xl border border-slate-200 w-full max-w-md max-h-[92vh] overflow-y-auto space-y-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
+          <div className="bg-white rounded-xl p-5 sm:p-6 shadow-xl border border-slate-200 w-full max-w-md max-h-[92vh] overflow-y-auto space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <div className="flex items-center gap-2">
-                <Wallet className="w-4 h-4 text-blue-600" />
-                <h3 className="font-bold text-slate-900 text-sm sm:text-base">
-                  Upgrade to Standard Plan
-                </h3>
-              </div>
+              <h3 className="font-bold text-slate-900 text-sm sm:text-base">
+                {isStandard ? 'Renew Standard Plan' : 'Upgrade to Standard'}
+              </h3>
               <button
                 type="button"
                 onClick={() => setUpgradeModalOpen(false)}
@@ -811,45 +649,35 @@ export const PricingScreen: React.FC = () => {
             </div>
 
             <form onSubmit={handleInitiateUpgrade} className="space-y-4 text-xs">
-              <div className="flex items-center justify-between py-2.5 px-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
-                <div>
-                  <span className="text-[11px] text-slate-500 block">Standard Monthly Rate</span>
-                  <span className="text-xs font-bold text-slate-900">৳399 / month</span>
-                </div>
-                <div className="text-right">
-                  <span className="text-[11px] text-slate-500 block">Total Payable</span>
-                  <span className="text-base font-bold font-mono tabular-nums text-blue-600">
-                    ৳{totalPayable.toLocaleString()}
-                  </span>
-                </div>
+              <div className="flex items-center justify-between py-2.5 px-3.5 rounded-lg bg-slate-50 border border-slate-200">
+                <span className="text-slate-600">Standard (৳399/mo)</span>
+                <span className="text-base font-bold font-mono tabular-nums text-slate-900">
+                  ৳{totalPayable.toLocaleString()}
+                </span>
               </div>
 
               <div>
-                <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                  Billing Duration
-                </label>
+                <label className="text-xs font-medium text-slate-700 block mb-1.5">Duration</label>
                 <div className="grid grid-cols-4 gap-1.5">
                   {[1, 3, 6, 12].map((m) => (
                     <button
                       key={m}
                       type="button"
                       onClick={() => setDurationMonths(m)}
-                      className={`py-2 px-1 rounded-xl border text-center font-semibold cursor-pointer ${
+                      className={`py-2 px-1 rounded-lg border text-center font-medium cursor-pointer ${
                         durationMonths === m
                           ? 'border-blue-600 bg-blue-600 text-white'
-                          : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300'
+                          : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
                       }`}
                     >
-                      {m} {m === 1 ? 'Month' : 'Months'}
+                      {m}m
                     </button>
                   ))}
                 </div>
               </div>
 
               <div>
-                <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                  Payment Method
-                </label>
+                <label className="text-xs font-medium text-slate-700 block mb-1.5">Payment Method</label>
                 <div className="grid grid-cols-4 gap-1.5">
                   {[
                     ...(isSslEnabled ? ['SSLCommerz'] : []),
@@ -864,7 +692,7 @@ export const PricingScreen: React.FC = () => {
                         key={m}
                         type="button"
                         onClick={() => setSelectedMethod(m)}
-                        className={`py-2 px-1 rounded-xl border text-center font-semibold cursor-pointer ${
+                        className={`py-2 px-1 rounded-lg border text-center font-medium cursor-pointer ${
                           selectedMethod === m
                             ? 'border-blue-600 bg-blue-50 text-blue-700'
                             : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
@@ -878,14 +706,14 @@ export const PricingScreen: React.FC = () => {
 
               {selectedMethod !== 'SSLCommerz' && (
                 <>
-                  <div className="p-3 rounded-xl bg-slate-900 text-white flex items-center justify-between gap-2">
+                  <div className="p-3 rounded-lg bg-slate-900 text-white flex items-center justify-between gap-2">
                     <div>
                       <span className="text-[11px] text-slate-400 block">
                         {selectedMethod === 'Bank'
-                          ? 'Bank Account Number'
+                          ? 'Bank Account'
                           : `${selectedMethod} Personal (Send Money)`}
                       </span>
-                      <span className="font-mono font-bold text-sm text-amber-300">
+                      <span className="font-mono font-semibold text-sm text-white">
                         {selectedMethod === 'Bank'
                           ? '1502-8829-1001'
                           : selectedMethod === 'bKash'
@@ -908,76 +736,66 @@ export const PricingScreen: React.FC = () => {
                             : '019981234567';
                         copyNumber(num, 'num');
                       }}
-                      className="px-2.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                      className="px-2.5 py-1.5 bg-white/10 hover:bg-white/20 text-white rounded-md text-xs font-medium flex items-center gap-1 cursor-pointer"
                     >
-                      <Copy className="w-3.5 h-3.5" />
+                      <Copy className="w-3 h-3" />
                       <span>{copiedKey === 'num' ? 'Copied' : 'Copy'}</span>
                     </button>
                   </div>
 
                   <div>
-                    <label className="text-xs font-semibold text-slate-700 block mb-1">
+                    <label className="text-xs font-medium text-slate-700 block mb-1">
                       Sender Phone <span className="text-rose-500">*</span>
                     </label>
-                    <div className="relative">
-                      <Phone className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                      <input
-                        type="tel"
-                        required
-                        value={senderPhone}
-                        onChange={(e) => setSenderPhone(e.target.value)}
-                        placeholder="01700000000"
-                        className="w-full pl-8 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono focus:bg-white focus:outline-none focus:border-blue-500"
-                      />
-                    </div>
+                    <input
+                      type="tel"
+                      required
+                      value={senderPhone}
+                      onChange={(e) => setSenderPhone(e.target.value)}
+                      placeholder="01700000000"
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono focus:bg-white focus:outline-none focus:border-blue-500"
+                    />
                   </div>
 
                   <div>
-                    <label className="text-xs font-semibold text-slate-700 block mb-1">
+                    <label className="text-xs font-medium text-slate-700 block mb-1">
                       Transaction ID (TrxID) <span className="text-rose-500">*</span>
                     </label>
-                    <div className="relative">
-                      <KeyRound className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                      <input
-                        type="text"
-                        required
-                        value={transactionId}
-                        onChange={(e) => setTransactionId(e.target.value.toUpperCase())}
-                        placeholder="e.g. 9J8K2LA19"
-                        className="w-full pl-8 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold uppercase focus:bg-white focus:outline-none focus:border-blue-500"
-                      />
-                    </div>
+                    <input
+                      type="text"
+                      required
+                      value={transactionId}
+                      onChange={(e) => setTransactionId(e.target.value.toUpperCase())}
+                      placeholder="e.g. 9J8K2LA19"
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono font-semibold uppercase focus:bg-white focus:outline-none focus:border-blue-500"
+                    />
                   </div>
                 </>
               )}
 
               <div>
-                <label className="text-xs font-semibold text-slate-700 block mb-1">Notes (Optional)</label>
+                <label className="text-xs font-medium text-slate-700 block mb-1">Notes (Optional)</label>
                 <input
                   type="text"
                   value={paymentNotes}
                   onChange={(e) => setPaymentNotes(e.target.value)}
-                  placeholder="Optional reference note"
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white focus:outline-none focus:border-blue-500"
+                  placeholder="Optional reference"
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:bg-white focus:outline-none focus:border-blue-500"
                 />
-              </div>
-
-              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 text-[11px] text-slate-600">
-                Your existing products, customers, dues, and sales history remain untouched when upgrading.
               </div>
 
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
                 <button
                   type="button"
                   onClick={() => setUpgradeModalOpen(false)}
-                  className="px-4 py-2 border border-slate-200 rounded-xl text-slate-600 font-semibold hover:bg-slate-50 cursor-pointer"
+                  className="px-4 py-2 border border-slate-200 rounded-lg text-slate-600 font-medium hover:bg-slate-50 cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
                 >
                   <Send className="w-3.5 h-3.5" />
                   <span>
@@ -985,7 +803,7 @@ export const PricingScreen: React.FC = () => {
                       ? 'Processing...'
                       : selectedMethod === 'SSLCommerz'
                       ? `Pay ৳${totalPayable}`
-                      : 'Submit Upgrade Payment'}
+                      : 'Submit Payment'}
                   </span>
                 </button>
               </div>

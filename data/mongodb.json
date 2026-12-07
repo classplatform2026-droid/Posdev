@@ -16,19 +16,29 @@
       "status": "active",
       "subscription": {
         "plan": "Standard",
+        "planId": "plan_standard",
         "status": "active",
-        "startDate": "2026-10-10T06:45:54.183Z",
-        "endDate": "2026-11-09T06:45:54.183Z",
-        "expiryDate": "2026-11-09T06:45:54.183Z",
+        "subscriptionStatus": "active",
+        "startDate": "2026-12-07T05:00:23.724Z",
+        "endDate": "2027-01-06T04:59:14.751Z",
+        "expiryDate": "2027-01-06T04:59:14.751Z",
         "billingCycle": "monthly",
-        "amount": 999,
-        "staffLimit": 10,
+        "amount": 399,
+        "staffLimit": 15,
         "productLimit": 500,
-        "lastPaymentId": "TRX-H1G8X8",
-        "paymentStatus": "approved"
+        "customerLimit": 300,
+        "monthlySalesLimit": -1,
+        "retentionDays": 150,
+        "lastPaymentId": "TRX-X89QNY",
+        "transactionReference": "TRX-X89QNY",
+        "paymentStatus": "approved",
+        "createdAt": "2026-10-05T08:35:11.203Z",
+        "updatedAt": "2026-12-07T05:00:23.756Z",
+        "customLimits": false
       },
       "createdAt": "2026-10-05T08:35:11.203Z",
-      "updatedAt": "2026-10-10T06:45:54.183Z"
+      "updatedAt": "2026-12-07T05:00:23.756Z",
+      "timezone": "Asia/Dhaka"
     },
     {
       "_id": "store_1791175517933",
@@ -46,17 +56,25 @@
       "status": "active",
       "subscription": {
         "status": "active",
-        "plan": "Pro",
+        "plan": "Free",
         "startDate": "2026-10-05T04:45:18.126Z",
         "expiryDate": "2026-11-04T04:45:18.126Z",
         "billingCycle": "monthly",
-        "amount": 999,
-        "paymentStatus": "approved",
+        "amount": 0,
+        "paymentStatus": "free",
         "staffLimit": 10,
-        "productLimit": 500
+        "productLimit": 120,
+        "planId": "plan_free",
+        "subscriptionStatus": "active",
+        "customerLimit": 30,
+        "monthlySalesLimit": 360,
+        "retentionDays": 60,
+        "createdAt": "2026-10-05T04:45:18.126Z",
+        "updatedAt": "2026-12-07T04:35:12.252Z"
       },
       "createdAt": "2026-10-05T04:45:18.126Z",
-      "updatedAt": "2026-10-10T06:28:25.671Z"
+      "updatedAt": "2026-12-07T04:35:12.252Z",
+      "timezone": "Asia/Dhaka"
     },
     {
       "_id": "store_1791097905540",
@@ -74,17 +92,25 @@
       "status": "active",
       "subscription": {
         "status": "active",
-        "plan": "Basic",
+        "plan": "Free",
         "startDate": "2026-10-04T07:11:45.760Z",
         "expiryDate": "2026-11-03T07:11:45.760Z",
         "billingCycle": "monthly",
-        "amount": 499,
-        "paymentStatus": "approved",
+        "amount": 0,
+        "paymentStatus": "free",
         "staffLimit": 10,
-        "productLimit": 500
+        "productLimit": 120,
+        "planId": "plan_free",
+        "subscriptionStatus": "active",
+        "customerLimit": 30,
+        "monthlySalesLimit": 360,
+        "retentionDays": 60,
+        "createdAt": "2026-10-04T07:11:45.760Z",
+        "updatedAt": "2026-12-07T04:35:12.261Z"
       },
       "createdAt": "2026-10-04T07:11:45.760Z",
-      "updatedAt": "2026-10-04T07:11:45.760Z"
+      "updatedAt": "2026-12-07T04:35:12.261Z",
+      "timezone": "Asia/Dhaka"
     }
   ],
   "users": [
@@ -162,7 +188,7 @@
       ],
       "status": "active",
       "createdAt": "2026-10-10T08:32:41.243Z",
-      "lastLogin": "2026-12-07T03:30:41.393Z"
+      "lastLogin": "2026-12-07T04:35:44.930Z"
     },
     {
       "_id": "usr_1791097905540",
@@ -213,7 +239,7 @@
       ],
       "status": "active",
       "createdAt": "2026-10-04T00:00:00.000Z",
-      "lastLogin": "2026-12-07T03:30:55.367Z"
+      "lastLogin": "2026-12-07T05:00:23.699Z"
     }
   ],
   "categories": [
@@ -545,12 +571,13 @@
       "storeType": "grocery",
       "costPrice": 380,
       "price": 420,
-      "stock": 40,
+      "stock": 38,
       "lowStockThreshold": 10,
       "unit": "5KG",
       "iconType": "rice",
       "color": "#F59E0B",
-      "createdAt": "2026-10-05T08:35:11.204Z"
+      "createdAt": "2026-10-05T08:35:11.204Z",
+      "updatedAt": "2026-12-07T05:00:06.678Z"
     },
     {
       "_id": "prod_store_1791189310997_2",
@@ -562,12 +589,13 @@
       "storeType": "grocery",
       "costPrice": 225,
       "price": 260,
-      "stock": 35,
+      "stock": 33,
       "lowStockThreshold": 10,
       "unit": "1L",
       "iconType": "oil",
       "color": "#EAB308",
-      "createdAt": "2026-10-05T08:35:11.204Z"
+      "createdAt": "2026-10-05T08:35:11.204Z",
+      "updatedAt": "2026-12-07T05:00:06.677Z"
     },
     {
       "_id": "prod_store_1791189310997_3",
@@ -579,12 +607,13 @@
       "storeType": "grocery",
       "costPrice": 115,
       "price": 135,
-      "stock": 50,
+      "stock": 49,
       "lowStockThreshold": 10,
       "unit": "1KG",
       "iconType": "sugar",
       "color": "#06B6D4",
-      "createdAt": "2026-10-05T08:35:11.204Z"
+      "createdAt": "2026-10-05T08:35:11.204Z",
+      "updatedAt": "2026-12-07T05:00:06.676Z"
     },
     {
       "_id": "prod_store_1791189310997_4",
@@ -656,6 +685,84 @@
     }
   ],
   "sales": [
+    {
+      "storeId": "store_1791189310997",
+      "invoiceNo": "1002",
+      "createdAt": "2026-12-07T05:00:06.676Z",
+      "items": [
+        {
+          "productId": "prod_store_1791189310997_3",
+          "productName": "Refined White Sugar (1KG)",
+          "quantity": 1,
+          "unitPrice": 135,
+          "totalPrice": 135,
+          "costPrice": 115
+        },
+        {
+          "productId": "prod_store_1791189310997_2",
+          "productName": "Pure Mustard Oil (1L)",
+          "quantity": 1,
+          "unitPrice": 260,
+          "totalPrice": 260,
+          "costPrice": 225
+        },
+        {
+          "productId": "prod_store_1791189310997_1",
+          "productName": "Miniket Rice (5KG)",
+          "quantity": 1,
+          "unitPrice": 420,
+          "totalPrice": 420,
+          "costPrice": 380
+        }
+      ],
+      "subtotal": 815,
+      "discountType": "flat",
+      "discountValue": 0,
+      "discountAmount": 0,
+      "taxAmount": 0,
+      "total": 815,
+      "paymentMethod": "Cash",
+      "changeGiven": 0,
+      "cashierId": "usr_1791189310997",
+      "cashierName": "আরিফ বিল্লাহ",
+      "status": "completed",
+      "_id": "sale_1796619606679_199"
+    },
+    {
+      "storeId": "store_1791189310997",
+      "invoiceNo": "1001",
+      "createdAt": "2026-12-07T05:00:01.529Z",
+      "items": [
+        {
+          "productId": "prod_store_1791189310997_1",
+          "productName": "Miniket Rice (5KG)",
+          "quantity": 1,
+          "unitPrice": 420,
+          "totalPrice": 420,
+          "costPrice": 380
+        },
+        {
+          "productId": "prod_store_1791189310997_2",
+          "productName": "Pure Mustard Oil (1L)",
+          "quantity": 1,
+          "unitPrice": 260,
+          "totalPrice": 260,
+          "costPrice": 225
+        }
+      ],
+      "subtotal": 680,
+      "discountType": "flat",
+      "discountValue": 0,
+      "discountAmount": 0,
+      "taxAmount": 0,
+      "total": 680,
+      "paymentMethod": "Cash",
+      "changeGiven": 0,
+      "cashierId": "usr_1791189310997",
+      "cashierName": "আরিফ বিল্লাহ",
+      "status": "completed",
+      "_id": "sale_1796619601531_828"
+    },
     {
       "storeId": "store_1791175517933",
       "invoiceNo": "1003",
@@ -763,128 +870,756 @@
       "cashierName": "জামাল হোসেন",
       "status": "completed",
       "_id": "sale_1791613644728_423"
+    }
+  ],
+  "sales_summaries": [
+    {
+      "_id": "sum_store_1791175517933_daily_2026-10-10",
+      "storeId": "store_1791175517933",
+      "periodType": "daily",
+      "periodKey": "2026-10-10",
+      "totalRevenue": 1158,
+      "totalProfit": 22,
+      "totalCost": 1080,
+      "totalTax": 56,
+      "totalDiscount": 138,
+      "totalTransactions": 3,
+      "totalItemsSold": 7,
+      "paymentBreakdown": {
+        "Cash": 578,
+        "bKash": 580,
+        "Nagad": 0,
+        "Card": 0,
+        "Due": 0
+      },
+      "createdAt": "2026-12-07T04:35:12.256Z",
+      "updatedAt": "2026-12-07T04:35:12.259Z"
     },
     {
+      "_id": "sum_store_1791175517933_monthly_2026-10",
+      "storeId": "store_1791175517933",
+      "periodType": "monthly",
+      "periodKey": "2026-10",
+      "totalRevenue": 1158,
+      "totalProfit": 22,
+      "totalCost": 1080,
+      "totalTax": 56,
+      "totalDiscount": 138,
+      "totalTransactions": 3,
+      "totalItemsSold": 7,
+      "paymentBreakdown": {
+        "Cash": 578,
+        "bKash": 580,
+        "Nagad": 0,
+        "Card": 0,
+        "Due": 0
+      },
+      "createdAt": "2026-12-07T04:35:12.256Z",
+      "updatedAt": "2026-12-07T04:35:12.260Z"
+    },
+    {
+      "_id": "sum_store_1791175517933_yearly_2026",
+      "storeId": "store_1791175517933",
+      "periodType": "yearly",
+      "periodKey": "2026",
+      "totalRevenue": 1158,
+      "totalProfit": 22,
+      "totalCost": 1080,
+      "totalTax": 56,
+      "totalDiscount": 138,
+      "totalTransactions": 3,
+      "totalItemsSold": 7,
+      "paymentBreakdown": {
+        "Cash": 578,
+        "bKash": 580,
+        "Nagad": 0,
+        "Card": 0,
+        "Due": 0
+      },
+      "createdAt": "2026-12-07T04:35:12.257Z",
+      "updatedAt": "2026-12-07T04:35:12.260Z"
+    },
+    {
+      "_id": "sum_store_1791097905540_daily_2026-10-04",
       "storeId": "store_1791097905540",
-      "invoiceNo": "1002",
-      "createdAt": "2026-10-04T08:40:04.959Z",
-      "items": [
-        {
-          "productId": "prod_store_1791097905540_4",
-          "productName": "Red Lentils / Masoor Dal (1KG)",
-          "quantity": 1,
-          "unitPrice": 140,
-          "totalPrice": 140
-        },
-        {
-          "productId": "prod_store_1791097905540_3",
-          "productName": "Refined White Sugar (1KG)",
-          "quantity": 1,
-          "unitPrice": 135,
-          "totalPrice": 135
-        }
-      ],
-      "subtotal": 275,
-      "discountType": "flat",
-      "discountValue": 0,
-      "discountAmount": 0,
-      "taxAmount": 0,
-      "total": 275,
+      "periodType": "daily",
+      "periodKey": "2026-10-04",
+      "totalRevenue": 795,
+      "totalProfit": 110,
+      "totalCost": 685,
+      "totalTax": 0,
+      "totalDiscount": 0,
+      "totalTransactions": 2,
+      "totalItemsSold": 4,
+      "paymentBreakdown": {
+        "Cash": 520,
+        "bKash": 275,
+        "Nagad": 0,
+        "Card": 0,
+        "Due": 0
+      },
+      "createdAt": "2026-12-07T04:35:12.262Z",
+      "updatedAt": "2026-12-07T04:35:12.264Z"
+    },
+    {
+      "_id": "sum_store_1791097905540_monthly_2026-10",
+      "storeId": "store_1791097905540",
+      "periodType": "monthly",
+      "periodKey": "2026-10",
+      "totalRevenue": 1720,
+      "totalProfit": 235,
+      "totalCost": 1485,
+      "totalTax": 0,
+      "totalDiscount": 0,
+      "totalTransactions": 4,
+      "totalItemsSold": 8,
+      "paymentBreakdown": {
+        "Cash": 520,
+        "bKash": 275,
+        "Nagad": 485,
+        "Card": 440,
+        "Due": 0
+      },
+      "createdAt": "2026-12-07T04:35:12.263Z",
+      "updatedAt": "2026-12-07T04:35:12.268Z"
+    },
+    {
+      "_id": "sum_store_1791097905540_yearly_2026",
+      "storeId": "store_1791097905540",
+      "periodType": "yearly",
+      "periodKey": "2026",
+      "totalRevenue": 1720,
+      "totalProfit": 235,
+      "totalCost": 1485,
+      "totalTax": 0,
+      "totalDiscount": 0,
+      "totalTransactions": 4,
+      "totalItemsSold": 8,
+      "paymentBreakdown": {
+        "Cash": 520,
+        "bKash": 275,
+        "Nagad": 485,
+        "Card": 440,
+        "Due": 0
+      },
+      "createdAt": "2026-12-07T04:35:12.263Z",
+      "updatedAt": "2026-12-07T04:35:12.268Z"
+    },
+    {
+      "_id": "sum_store_1791097905540_daily_2026-10-03",
+      "storeId": "store_1791097905540",
+      "periodType": "daily",
+      "periodKey": "2026-10-03",
+      "totalRevenue": 485,
+      "totalProfit": 55,
+      "totalCost": 430,
+      "totalTax": 0,
+      "totalDiscount": 0,
+      "totalTransactions": 1,
+      "totalItemsSold": 2,
+      "paymentBreakdown": {
+        "Cash": 0,
+        "bKash": 0,
+        "Nagad": 485,
+        "Card": 0,
+        "Due": 0
+      },
+      "createdAt": "2026-12-07T04:35:12.266Z",
+      "updatedAt": "2026-12-07T04:35:12.266Z"
+    },
+    {
+      "_id": "sum_store_1791097905540_daily_2026-10-02",
+      "storeId": "store_1791097905540",
+      "periodType": "daily",
+      "periodKey": "2026-10-02",
+      "totalRevenue": 440,
+      "totalProfit": 70,
+      "totalCost": 370,
+      "totalTax": 0,
+      "totalDiscount": 0,
+      "totalTransactions": 1,
+      "totalItemsSold": 2,
+      "paymentBreakdown": {
+        "Cash": 0,
+        "bKash": 0,
+        "Nagad": 0,
+        "Card": 440,
+        "Due": 0
+      },
+      "createdAt": "2026-12-07T04:35:12.267Z",
+      "updatedAt": "2026-12-07T04:35:12.267Z"
+    },
+    {
+      "_id": "sum_store_1791189310997_daily_2026-12-07",
+      "storeId": "store_1791189310997",
+      "periodType": "daily",
+      "periodKey": "2026-12-07",
+      "totalRevenue": 1495,
+      "totalProfit": 170,
+      "totalCost": 1325,
+      "totalTax": 0,
+      "totalDiscount": 0,
+      "totalTransactions": 2,
+      "totalItemsSold": 5,
+      "paymentBreakdown": {
+        "Cash": 1495,
+        "bKash": 0,
+        "Nagad": 0,
+        "Card": 0,
+        "Due": 0
+      },
+      "createdAt": "2026-12-07T05:00:01.533Z",
+      "updatedAt": "2026-12-07T05:00:06.682Z"
+    },
+    {
+      "_id": "sum_store_1791189310997_monthly_2026-12",
+      "storeId": "store_1791189310997",
+      "periodType": "monthly",
+      "periodKey": "2026-12",
+      "totalRevenue": 1495,
+      "totalProfit": 170,
+      "totalCost": 1325,
+      "totalTax": 0,
+      "totalDiscount": 0,
+      "totalTransactions": 2,
+      "totalItemsSold": 5,
+      "paymentBreakdown": {
+        "Cash": 1495,
+        "bKash": 0,
+        "Nagad": 0,
+        "Card": 0,
+        "Due": 0
+      },
+      "createdAt": "2026-12-07T05:00:01.533Z",
+      "updatedAt": "2026-12-07T05:00:06.682Z"
+    },
+    {
+      "_id": "sum_store_1791189310997_yearly_2026",
+      "storeId": "store_1791189310997",
+      "periodType": "yearly",
+      "periodKey": "2026",
+      "totalRevenue": 1495,
+      "totalProfit": 170,
+      "totalCost": 1325,
+      "totalTax": 0,
+      "totalDiscount": 0,
+      "totalTransactions": 2,
+      "totalItemsSold": 5,
+      "paymentBreakdown": {
+        "Cash": 1495,
+        "bKash": 0,
+        "Nagad": 0,
+        "Card": 0,
+        "Due": 0
+      },
+      "createdAt": "2026-12-07T05:00:01.534Z",
+      "updatedAt": "2026-12-07T05:00:06.683Z"
+    }
+  ],
+  "summary_applied_events": [
+    {
+      "_id": "store_1791175517933:sale_1791614266222_192:completed",
+      "storeId": "store_1791175517933",
+      "saleId": "sale_1791614266222_192",
+      "eventType": "completed",
+      "periodKeys": {
+        "daily": "2026-10-10",
+        "monthly": "2026-10",
+        "yearly": "2026"
+      },
+      "amount": 580,
+      "profit": -58,
+      "cost": 610,
+      "tax": 28,
+      "discount": 138,
+      "itemsSold": 3,
       "paymentMethod": "bKash",
-      "changeGiven": 0,
-      "cashierId": "usr_1791097905540",
-      "cashierName": "Fahim",
-      "status": "completed",
-      "_id": "sale_1791103204960_844"
+      "appliedAt": "2026-12-07T04:35:12.255Z"
     },
     {
-      "storeId": "store_1791097905540",
-      "invoiceNo": "1001",
-      "createdAt": "2026-10-04T08:33:59.403Z",
-      "items": [
-        {
-          "productId": "prod_store_1791097905540_2",
-          "productName": "Pure Mustard Oil (1L)",
-          "quantity": 2,
-          "unitPrice": 260,
-          "totalPrice": 520
-        }
-      ],
-      "subtotal": 520,
-      "discountType": "flat",
-      "discountValue": 0,
-      "discountAmount": 0,
-      "taxAmount": 0,
-      "total": 520,
+      "_id": "store_1791175517933:sale_1791613689497_135:completed",
+      "storeId": "store_1791175517933",
+      "saleId": "sale_1791613689497_135",
+      "eventType": "completed",
+      "periodKeys": {
+        "daily": "2026-10-10",
+        "monthly": "2026-10",
+        "yearly": "2026"
+      },
+      "amount": 289,
+      "profit": 40,
+      "cost": 235,
+      "tax": 14,
+      "discount": 0,
+      "itemsSold": 2,
       "paymentMethod": "Cash",
-      "changeGiven": 0,
-      "cashierId": "usr_1791097905540",
-      "cashierName": "Fahim",
-      "status": "completed",
-      "_id": "sale_1791102839404_558"
+      "appliedAt": "2026-12-07T04:35:12.257Z"
     },
     {
+      "_id": "store_1791175517933:sale_1791613644728_423:completed",
+      "storeId": "store_1791175517933",
+      "saleId": "sale_1791613644728_423",
+      "eventType": "completed",
+      "periodKeys": {
+        "daily": "2026-10-10",
+        "monthly": "2026-10",
+        "yearly": "2026"
+      },
+      "amount": 289,
+      "profit": 40,
+      "cost": 235,
+      "tax": 14,
+      "discount": 0,
+      "itemsSold": 2,
+      "paymentMethod": "Cash",
+      "appliedAt": "2026-12-07T04:35:12.259Z"
+    },
+    {
+      "_id": "store_1791097905540:sale_1791103204960_844:completed",
       "storeId": "store_1791097905540",
-      "invoiceNo": "1000",
-      "createdAt": "2026-10-03T14:20:00.000Z",
-      "items": [
-        {
-          "productId": "prod_store_1791097905540_1",
-          "productName": "Miniket Rice (5KG)",
-          "quantity": 1,
-          "unitPrice": 420,
-          "totalPrice": 420
-        },
-        {
-          "productId": "prod_store_1791097905540_6",
-          "productName": "Crispy Toast Biscuits (350G)",
-          "quantity": 1,
-          "unitPrice": 65,
-          "totalPrice": 65
-        }
-      ],
-      "subtotal": 485,
-      "discountType": "flat",
-      "discountValue": 0,
-      "discountAmount": 0,
-      "taxAmount": 0,
-      "total": 485,
+      "saleId": "sale_1791103204960_844",
+      "eventType": "completed",
+      "periodKeys": {
+        "daily": "2026-10-04",
+        "monthly": "2026-10",
+        "yearly": "2026"
+      },
+      "amount": 275,
+      "profit": 40,
+      "cost": 235,
+      "tax": 0,
+      "discount": 0,
+      "itemsSold": 2,
+      "paymentMethod": "bKash",
+      "appliedAt": "2026-12-07T04:35:12.262Z"
+    },
+    {
+      "_id": "store_1791097905540:sale_1791102839404_558:completed",
+      "storeId": "store_1791097905540",
+      "saleId": "sale_1791102839404_558",
+      "eventType": "completed",
+      "periodKeys": {
+        "daily": "2026-10-04",
+        "monthly": "2026-10",
+        "yearly": "2026"
+      },
+      "amount": 520,
+      "profit": 70,
+      "cost": 450,
+      "tax": 0,
+      "discount": 0,
+      "itemsSold": 2,
+      "paymentMethod": "Cash",
+      "appliedAt": "2026-12-07T04:35:12.264Z"
+    },
+    {
+      "_id": "store_1791097905540:sale_1791101000000_100:completed",
+      "storeId": "store_1791097905540",
+      "saleId": "sale_1791101000000_100",
+      "eventType": "completed",
+      "periodKeys": {
+        "daily": "2026-10-03",
+        "monthly": "2026-10",
+        "yearly": "2026"
+      },
+      "amount": 485,
+      "profit": 55,
+      "cost": 430,
+      "tax": 0,
+      "discount": 0,
+      "itemsSold": 2,
       "paymentMethod": "Nagad",
-      "changeGiven": 0,
-      "cashierId": "usr_1791097905540",
-      "cashierName": "Fahim",
-      "status": "completed",
-      "_id": "sale_1791101000000_100"
+      "appliedAt": "2026-12-07T04:35:12.265Z"
     },
     {
+      "_id": "store_1791097905540:sale_1791100999000_99:completed",
       "storeId": "store_1791097905540",
-      "invoiceNo": "999",
-      "createdAt": "2026-10-02T11:45:00.000Z",
-      "items": [
-        {
-          "productId": "prod_store_1791097905540_5",
-          "productName": "Premium Black Tea (400G)",
-          "quantity": 2,
-          "unitPrice": 220,
-          "totalPrice": 440
-        }
-      ],
-      "subtotal": 440,
-      "discountType": "flat",
-      "discountValue": 0,
-      "discountAmount": 0,
-      "taxAmount": 0,
-      "total": 440,
+      "saleId": "sale_1791100999000_99",
+      "eventType": "completed",
+      "periodKeys": {
+        "daily": "2026-10-02",
+        "monthly": "2026-10",
+        "yearly": "2026"
+      },
+      "amount": 440,
+      "profit": 70,
+      "cost": 370,
+      "tax": 0,
+      "discount": 0,
+      "itemsSold": 2,
       "paymentMethod": "Card",
-      "changeGiven": 0,
-      "cashierId": "usr_1791097905540",
-      "cashierName": "Fahim",
+      "appliedAt": "2026-12-07T04:35:12.267Z"
+    },
+    {
+      "_id": "store_1791189310997:sale_1796619601531_828:completed",
+      "storeId": "store_1791189310997",
+      "saleId": "sale_1796619601531_828",
+      "eventType": "completed",
+      "periodKeys": {
+        "daily": "2026-12-07",
+        "monthly": "2026-12",
+        "yearly": "2026"
+      },
+      "amount": 680,
+      "profit": 75,
+      "cost": 605,
+      "tax": 0,
+      "discount": 0,
+      "itemsSold": 2,
+      "paymentMethod": "Cash",
+      "appliedAt": "2026-12-07T05:00:01.532Z"
+    },
+    {
+      "_id": "store_1791189310997:sale_1796619606679_199:completed",
+      "storeId": "store_1791189310997",
+      "saleId": "sale_1796619606679_199",
+      "eventType": "completed",
+      "periodKeys": {
+        "daily": "2026-12-07",
+        "monthly": "2026-12",
+        "yearly": "2026"
+      },
+      "amount": 815,
+      "profit": 95,
+      "cost": 720,
+      "tax": 0,
+      "discount": 0,
+      "itemsSold": 3,
+      "paymentMethod": "Cash",
+      "appliedAt": "2026-12-07T05:00:06.681Z"
+    }
+  ],
+  "retention_logs": [
+    {
+      "_id": "ret_1796618142619_445",
+      "storeId": "store_1791097905540",
+      "executedAt": "2026-12-07T04:35:42.619Z",
+      "planId": "plan_free",
+      "retentionDays": 60,
+      "cutoffDate": "2026-10-08T04:35:42.615Z",
+      "verifiedCount": 4,
+      "deletedCount": 4,
       "status": "completed",
-      "_id": "sale_1791100999000_99"
+      "auditSummary": {
+        "expiringRevenue": 1720,
+        "expiringProfit": 1720,
+        "expiringTransactions": 4,
+        "periodKeysVerified": [
+          "2026-10-02",
+          "2026-10-03",
+          "2026-10-04"
+        ]
+      }
     }
   ],
   "customers": [],
   "audit_logs": [
+    {
+      "storeId": "store_1791189310997",
+      "adminId": "usr_admin",
+      "userId": "usr_admin",
+      "userName": "Super Admin",
+      "action": "SUBSCRIPTION_CONTROL_UPDATED",
+      "targetStoreId": "store_1791189310997",
+      "previousValue": {
+        "plan": "Free",
+        "planId": "plan_free",
+        "status": "active",
+        "subscriptionStatus": "expired",
+        "startDate": "2026-12-07T05:00:23.724Z",
+        "endDate": "2026-12-06T05:00:23.749Z",
+        "expiryDate": "2026-12-06T05:00:23.749Z",
+        "billingCycle": "monthly",
+        "amount": 0,
+        "staffLimit": 10,
+        "productLimit": 120,
+        "customerLimit": 30,
+        "monthlySalesLimit": 360,
+        "retentionDays": 60,
+        "lastPaymentId": "TRX-X89QNY",
+        "transactionReference": "TRX-X89QNY",
+        "paymentStatus": "free",
+        "createdAt": "2026-10-05T08:35:11.203Z",
+        "updatedAt": "2026-12-07T05:00:23.749Z",
+        "customLimits": true,
+        "downgradedAt": "2026-12-07T05:00:23.749Z",
+        "downgradedFrom": "Standard"
+      },
+      "newValue": {
+        "plan": "Standard",
+        "planId": "plan_standard",
+        "status": "active",
+        "subscriptionStatus": "active",
+        "startDate": "2026-12-07T05:00:23.724Z",
+        "endDate": "2027-01-06T04:59:14.751Z",
+        "expiryDate": "2027-01-06T04:59:14.751Z",
+        "billingCycle": "monthly",
+        "amount": 399,
+        "staffLimit": 15,
+        "productLimit": 500,
+        "customerLimit": 300,
+        "monthlySalesLimit": -1,
+        "retentionDays": 150,
+        "lastPaymentId": "TRX-X89QNY",
+        "transactionReference": "TRX-X89QNY",
+        "paymentStatus": "approved",
+        "createdAt": "2026-10-05T08:35:11.203Z",
+        "updatedAt": "2026-12-07T05:00:23.756Z",
+        "customLimits": false
+      },
+      "details": "Admin updated subscription control for \"ট্রায়াল টেস্ট স্টোর\" (Standard, expiry 2027-01-06T04:59:14.751Z)",
+      "_id": "log_1796619623757_919",
+      "timestamp": "2026-12-07T05:00:23.757Z"
+    },
+    {
+      "storeId": "store_1791189310997",
+      "adminId": "usr_admin",
+      "userId": "usr_admin",
+      "userName": "Super Admin",
+      "action": "SUBSCRIPTION_EXPIRED_BY_ADMIN",
+      "targetStoreId": "store_1791189310997",
+      "details": "Admin expired subscription and downgraded \"ট্রায়াল টেস্ট স্টোর\" to Free plan.",
+      "_id": "log_1796619623750_521",
+      "timestamp": "2026-12-07T05:00:23.750Z",
+      "previousValue": null,
+      "newValue": null
+    },
+    {
+      "storeId": "store_1791189310997",
+      "adminId": "usr_admin",
+      "userId": "usr_admin",
+      "userName": "Super Admin",
+      "action": "SUBSCRIPTION_CONTROL_UPDATED",
+      "targetStoreId": "store_1791189310997",
+      "previousValue": {
+        "plan": "Standard",
+        "planId": "plan_standard",
+        "status": "active",
+        "subscriptionStatus": "active",
+        "startDate": "2026-12-07T05:00:23.724Z",
+        "endDate": "2027-03-22T05:00:23.724Z",
+        "expiryDate": "2027-03-22T05:00:23.724Z",
+        "billingCycle": "monthly",
+        "amount": 399,
+        "staffLimit": 15,
+        "productLimit": 500,
+        "customerLimit": 300,
+        "monthlySalesLimit": -1,
+        "retentionDays": 150,
+        "lastPaymentId": "TRX-X89QNY",
+        "transactionReference": "TRX-X89QNY",
+        "paymentStatus": "approved",
+        "createdAt": "2026-10-05T08:35:11.203Z",
+        "updatedAt": "2026-12-07T05:00:23.734Z",
+        "customLimits": false
+      },
+      "newValue": {
+        "plan": "Standard",
+        "planId": "plan_standard",
+        "status": "active",
+        "subscriptionStatus": "active",
+        "startDate": "2026-12-07T05:00:23.724Z",
+        "endDate": "2027-06-15T23:59:59.999Z",
+        "expiryDate": "2027-06-15T23:59:59.999Z",
+        "billingCycle": "monthly",
+        "amount": 399,
+        "staffLimit": 15,
+        "productLimit": 750,
+        "customerLimit": 300,
+        "monthlySalesLimit": -1,
+        "retentionDays": 200,
+        "lastPaymentId": "TRX-X89QNY",
+        "transactionReference": "TRX-X89QNY",
+        "paymentStatus": "approved",
+        "createdAt": "2026-10-05T08:35:11.203Z",
+        "updatedAt": "2026-12-07T05:00:23.742Z",
+        "customLimits": true
+      },
+      "details": "Admin updated subscription control for \"ট্রায়াল টেস্ট স্টোর\" (Standard, expiry 2027-06-15T23:59:59.999Z)",
+      "_id": "log_1796619623743_313",
+      "timestamp": "2026-12-07T05:00:23.743Z"
+    },
+    {
+      "storeId": "store_1791189310997",
+      "adminId": "usr_admin",
+      "userId": "usr_admin",
+      "userName": "Super Admin",
+      "action": "SUBSCRIPTION_EXTENDED",
+      "targetStoreId": "store_1791189310997",
+      "newValue": {
+        "expiryDate": "2027-03-22T05:00:23.724Z",
+        "days": 15,
+        "plan": "Standard"
+      },
+      "details": "Admin extended Standard subscription by 15 days for store \"ট্রায়াল টেস্ট স্টোর\"",
+      "_id": "log_1796619623736_212",
+      "timestamp": "2026-12-07T05:00:23.736Z",
+      "previousValue": null
+    },
+    {
+      "storeId": "store_1791189310997",
+      "adminId": "usr_admin",
+      "userId": "usr_admin",
+      "userName": "Super Admin",
+      "action": "PLAN_CHANGED",
+      "targetStoreId": "store_1791189310997",
+      "previousValue": {
+        "plan": "Standard",
+        "expiryDate": "2027-01-06T04:59:14.751Z"
+      },
+      "newValue": {
+        "plan": "Standard",
+        "durationDays": 90,
+        "expiryDate": "2027-03-07T05:00:23.724Z"
+      },
+      "details": "Admin changed subscription plan for \"ট্রায়াল টেস্ট স্টোর\" to \"Standard\" (90d)",
+      "_id": "log_1796619623726_567",
+      "timestamp": "2026-12-07T05:00:23.726Z"
+    },
+    {
+      "storeId": "",
+      "userId": "usr_admin",
+      "userName": "Super Admin",
+      "action": "LOGIN",
+      "details": "User logged in to store  with role SuperAdmin",
+      "_id": "log_1796619623702_199",
+      "timestamp": "2026-12-07T05:00:23.702Z",
+      "adminId": "usr_admin",
+      "targetStoreId": "platform",
+      "previousValue": null,
+      "newValue": null
+    },
+    {
+      "storeId": "store_1791189310997",
+      "userId": "usr_1791189310997",
+      "userName": "আরিফ বিল্লাহ",
+      "action": "COMPLETE_SALE",
+      "details": "Completed sale invoice #1002 for amount ৳ 815 in store store_1791189310997",
+      "_id": "log_1796619606683_457",
+      "timestamp": "2026-12-07T05:00:06.683Z",
+      "adminId": "usr_1791189310997",
+      "targetStoreId": "store_1791189310997",
+      "previousValue": null,
+      "newValue": null
+    },
+    {
+      "storeId": "store_1791189310997",
+      "userId": "usr_1791189310997",
+      "userName": "আরিফ বিল্লাহ",
+      "action": "COMPLETE_SALE",
+      "details": "Completed sale invoice #1001 for amount ৳ 680 in store store_1791189310997",
+      "_id": "log_1796619601535_53",
+      "timestamp": "2026-12-07T05:00:01.535Z",
+      "adminId": "usr_1791189310997",
+      "targetStoreId": "store_1791189310997",
+      "previousValue": null,
+      "newValue": null
+    },
+    {
+      "storeId": "store_1791189310997",
+      "adminId": "usr_admin_saad",
+      "userId": "usr_admin_saad",
+      "userName": "Super Admin (Saad)",
+      "action": "PAYMENT_APPROVED",
+      "targetStoreId": "store_1791189310997",
+      "details": "Approved payment TRX-X89QNY for ট্রায়াল টেস্ট স্টোর",
+      "_id": "log_1796619554754_164",
+      "timestamp": "2026-12-07T04:59:14.754Z",
+      "previousValue": null,
+      "newValue": null
+    },
+    {
+      "storeId": "",
+      "userId": "usr_admin",
+      "userName": "Super Admin",
+      "action": "LOGIN",
+      "details": "User logged in to store  with role SuperAdmin",
+      "_id": "log_1796618153552_218",
+      "timestamp": "2026-12-07T04:35:53.552Z",
+      "adminId": "usr_admin",
+      "targetStoreId": "platform",
+      "previousValue": null,
+      "newValue": null
+    },
+    {
+      "storeId": "",
+      "userId": "usr_admin_saad",
+      "userName": "Super Admin (Saad)",
+      "action": "LOGIN",
+      "details": "User logged in to store  with role SuperAdmin",
+      "_id": "log_1796618144934_930",
+      "timestamp": "2026-12-07T04:35:44.934Z",
+      "adminId": "usr_admin_saad",
+      "targetStoreId": "platform",
+      "previousValue": null,
+      "newValue": null
+    },
+    {
+      "storeId": "store_1791097905540",
+      "userId": "system_retention_cron",
+      "userName": "Data Retention Engine",
+      "action": "RETENTION_PURGE_COMPLETED",
+      "targetStoreId": "store_1791097905540",
+      "newValue": {
+        "planId": "plan_free",
+        "retentionDays": 60,
+        "cutoffDate": "2026-10-08T04:35:42.615Z",
+        "deletedCount": 4,
+        "auditSummary": {
+          "expiringRevenue": 1720,
+          "expiringProfit": 1720,
+          "expiringTransactions": 4,
+          "periodKeysVerified": [
+            "2026-10-02",
+            "2026-10-03",
+            "2026-10-04"
+          ]
+        }
+      },
+      "details": "Purged 4 expired detailed sale(s) older than 60 days (Free plan) after verifying permanent summaries.",
+      "_id": "log_1796618142620_521",
+      "timestamp": "2026-12-07T04:35:42.620Z",
+      "adminId": "system_retention_cron",
+      "previousValue": null
+    },
+    {
+      "storeId": "platform",
+      "userId": "system_migration",
+      "userName": "Migration Runner",
+      "action": "SUBSCRIPTION_MIGRATION_APPLIED",
+      "newValue": {
+        "storesMigrated": 3,
+        "summariesBackfilled": 7
+      },
+      "details": "Synchronized Free/Standard plans, migrated 3 store(s), and backfilled 7 historical sale summary record(s).",
+      "_id": "log_1796618112268_479",
+      "timestamp": "2026-12-07T04:35:12.268Z",
+      "adminId": "system_migration",
+      "targetStoreId": "platform",
+      "previousValue": null
+    },
+    {
+      "storeId": "store_1791189310997",
+      "userId": "system_subscription_cron",
+      "userName": "Subscription Engine",
+      "action": "SUBSCRIPTION_AUTO_DOWNGRADED",
+      "targetStoreId": "store_1791189310997",
+      "previousValue": {
+        "plan": "Standard",
+        "expiryDate": "2026-11-09T06:45:54.183Z"
+      },
+      "newValue": {
+        "plan": "Free",
+        "retentionDays": 60,
+        "productLimit": 120,
+        "customerLimit": 30,
+        "monthlySalesLimit": 360
+      },
+      "details": "Standard subscription expired for \"ট্রায়াল টেস্ট স্টোর\". Automatically downgraded to Free plan while preserving all existing shop data.",
+      "_id": "log_1796618112249_219",
+      "timestamp": "2026-12-07T04:35:12.249Z",
+      "adminId": "system_subscription_cron"
+    },
     {
       "storeId": "",
       "userId": "usr_admin",
@@ -970,7 +1705,7 @@
       "name": "Trial",
       "price": 0,
       "billingPeriod": "14 days",
-      "status": "active",
+      "status": "inactive",
       "staffLimit": 10,
       "productLimit": 500,
       "features": [
@@ -981,29 +1716,99 @@
         "Customer Due & Khata",
         "Barcode & Receipt Printing"
       ],
-      "createdAt": "2026-06-01T00:00:00.000Z"
+      "createdAt": "2026-06-01T00:00:00.000Z",
+      "updatedAt": "2026-12-07T05:52:13.778Z"
     },
     {
       "_id": "plan_standard",
       "name": "Standard",
-      "price": 449,
+      "price": 399,
+      "billingPeriod": "month",
+      "status": "active",
+      "staffLimit": 15,
+      "productLimit": 500,
+      "features": [
+        "Full POS Register",
+        "Maximum 500 Products & Inventory",
+        "Unlimited Sales Transactions",
+        "150 Days Detailed Sales History",
+        "Long-term Sales Summary",
+        "Maximum 300 Customers (Due & Khata)",
+        "Receipt Printing",
+        "Barcode Printing",
+        "Profit Analytics",
+        "Priority Support"
+      ],
+      "createdAt": "2026-06-01T00:00:00.000Z",
+      "updatedAt": "2026-12-07T05:52:13.778Z",
+      "customerLimit": 300,
+      "monthlySalesLimit": -1,
+      "retentionDays": 150,
+      "popular": true,
+      "featureFlags": {
+        "pos_register": true,
+        "receipt_printing": true,
+        "long_term_summary": true,
+        "barcode_printing": true,
+        "profit_analytics": true,
+        "priority_support": true
+      }
+    },
+    {
+      "_id": "plan_free",
+      "name": "Free",
+      "price": 0,
       "billingPeriod": "month",
       "status": "active",
       "staffLimit": 10,
-      "productLimit": 500,
+      "productLimit": 120,
+      "customerLimit": 30,
+      "monthlySalesLimit": 360,
+      "retentionDays": 60,
+      "popular": false,
       "features": [
-        "Continuous Full Access",
         "Full POS Register",
-        "Maximum 500 Products & Inventory",
-        "Sales & Profit Analytics",
-        "Customer Due & Khata",
-        "Barcode & Receipt Printing"
+        "Maximum 120 Products & Inventory",
+        "Maximum 360 Sales Transactions per month",
+        "60 Days Detailed Sales History",
+        "Long-term Sales Summary",
+        "Maximum 30 Customers (Due & Khata)",
+        "Receipt Printing"
       ],
-      "createdAt": "2026-06-01T00:00:00.000Z",
-      "updatedAt": "2026-10-10T06:44:28.033Z"
+      "featureFlags": {
+        "pos_register": true,
+        "receipt_printing": true,
+        "long_term_summary": true,
+        "barcode_printing": false,
+        "profit_analytics": false,
+        "priority_support": false
+      },
+      "updatedAt": "2026-12-07T05:52:13.778Z",
+      "createdAt": "2026-12-07T04:35:12.179Z"
     }
   ],
   "payments": [
+    {
+      "storeId": "store_1791189310997",
+      "storeName": "ট্রায়াল টেস্ট স্টোর",
+      "ownerName": "আরিফ বিল্লাহ",
+      "ownerPhone": "01791347270",
+      "senderPhone": "0191567290",
+      "planName": "Standard",
+      "plan": "Standard",
+      "billingCycle": "monthly",
+      "transactionId": "TRX-X89QNY",
+      "amount": 300,
+      "method": "bKash",
+      "status": "approved",
+      "submittedAt": "2026-12-07T04:59:14.749Z",
+      "notes": "Payment added by Admin",
+      "_id": "pay_1796619554749_685",
+      "reviewedAt": "2026-12-07T04:59:14.750Z",
+      "reviewedBy": "Super Admin (Saad)",
+      "approvedAt": "2026-12-07T04:59:14.750Z",
+      "approvedBy": "Super Admin (Saad)"
+    },
     {
       "storeId": "store_1791189310997",
       "storeName": "ট্রায়াল টেস্ট স্টোর",
@@ -1034,10 +1839,10 @@
       "ownerEmail": "owner_01915647290@shoppos.com",
       "subject": "[POS & Billing] Pos e problem",
       "priority": "medium",
-      "status": "open",
+      "status": "resolved",
       "_id": "ticket_1791175434526_891",
       "createdAt": "2026-10-05T04:43:54.526Z",
-      "updatedAt": "2026-10-05T10:24:54.441Z",
+      "updatedAt": "2026-12-07T04:57:11.884Z",
       "messages": [
         {
           "id": "msg_1791175434526",
@@ -1066,6 +1871,13 @@
           "senderRole": "SuperAdmin",
           "text": "Apner name",
           "timestamp": "2026-10-05T04:45:02.415Z"
+        },
+        {
+          "id": "msg_1796619431884_382",
+          "sender": "Super Admin (Saad)",
+          "senderRole": "SuperAdmin",
+          "text": "ok",
+          "timestamp": "2026-12-07T04:57:11.884Z"
         }
       ]
     },
@@ -1105,13 +1917,29 @@
       ]
     }
   ],
-  "admin_notices": [],
+  "admin_notices": [
+    {
+      "_id": "ntc_1796618112250_658",
+      "targetStoreId": "store_1791189310997",
+      "targetStoreName": "ট্রায়াল টেস্ট স্টোর",
+      "title": "Standard Plan Expired — Switched to Free Plan",
+      "message": "Your Standard subscription has expired and your shop has been switched to the Free Plan (120 products, 30 customers, 360 sales/month, 60 days history). All existing data is preserved. Upgrade anytime to unlock Standard features.",
+      "priority": "warning",
+      "senderId": "system_subscription_cron",
+      "senderName": "ShopPOS Billing",
+      "createdAt": "2026-12-07T04:35:12.250Z",
+      "readByStores": {
+        "store_1791189310997": "2026-12-07T05:41:50.830Z"
+      }
+    }
+  ],
   "settings": {
     "_id": "platform_settings_default",
     "name": "Super Admin",
     "email": "admin@shoppos.com",
     "platformName": "ShopPOS SaaS Cloud",
-    "supportEmail": "support@shoppos.com",
+    "supportEmail": "zumooflex.official@gmail.com",
+    "supportPhone": "01915647290",
     "currency": "৳",
     "defaultTaxRate": 0,
     "allowSelfRegistration": true,

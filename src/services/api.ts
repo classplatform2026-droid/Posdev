@@ -181,6 +181,13 @@ async function request<T>(endpoint: string, options: RequestInit = {}, ttlMs = 0
       invalidateClientCache('/api/subscription');
     } else if (endpoint.startsWith('/api/categories')) {
       invalidateClientCache('/api/categories');
+    } else if (endpoint.startsWith('/api/notices')) {
+      invalidateClientCache('/api/notices');
+      invalidateClientCache('/api/admin/notices');
+    } else if (endpoint.startsWith('/api/support')) {
+      invalidateClientCache('/api/support');
+      invalidateClientCache('/api/admin/support');
+      invalidateClientCache('/api/admin/metrics');
     } else if (endpoint.startsWith('/api/store') || endpoint.startsWith('/api/subscription')) {
       invalidateClientCache('/api/store');
       invalidateClientCache('/api/subscription');
@@ -189,6 +196,8 @@ async function request<T>(endpoint: string, options: RequestInit = {}, ttlMs = 0
       invalidateClientCache('/api/admin');
     } else if (endpoint.startsWith('/api/admin')) {
       invalidateClientCache('/api/admin');
+      invalidateClientCache('/api/notices');
+      invalidateClientCache('/api/support');
       invalidateClientCache('/api/subscription');
       invalidateClientCache('/api/analytics/profit');
       invalidateClientCache('/api/store');
@@ -916,11 +925,40 @@ export const api = {
     );
   },
 
-  async changeStorePlan(storeId: string, plan: string) {
+  async changeStorePlan(
+    storeId: string,
+    plan: string,
+    options?: { planId?: string; durationDays?: number; billingCycle?: 'monthly' | 'yearly' }
+  ) {
     return request<any>(`/api/admin/stores/${storeId}/plan`, {
       method: 'POST',
-      body: JSON.stringify({ plan }),
+      body: JSON.stringify({ plan, ...options }),
     });
+  },
+
+  async adminUpdateSubscriptionControl(
+    storeId: string,
+    payload: {
+      plan?: string;
+      subscriptionStatus?: 'active' | 'pending' | 'expired' | 'cancelled';
+      billingCycle?: 'monthly' | 'yearly';
+      expiryDate?: string;
+      amount?: number;
+      productLimit?: number;
+      customerLimit?: number;
+      monthlySalesLimit?: number;
+      staffLimit?: number;
+      retentionDays?: number;
+      resetLimitsToPlan?: boolean;
+    }
+  ) {
+    return request<{ success: boolean; message: string; subscription: any; store: any }>(
+      `/api/admin/stores/${storeId}/subscription`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }
+    );
   },
 
   async adminExtendSubscription(storeId: string, days = 30) {
@@ -1211,6 +1249,35 @@ export const api = {
   async markAllStoreNoticesRead(): Promise<{ success: boolean; updatedCount: number }> {
     return request<any>('/api/notices/read-all', {
       method: 'POST',
+    });
+  },
+
+  // Public Landing Page APIs
+  async getPublicLandingConfig(): Promise<{
+    success: boolean;
+    supportPhone: string;
+    supportEmail: string;
+    plans: PricingPlan[];
+  }> {
+    return request<any>('/api/public/landing-config', {}, 60000);
+  },
+
+  async submitPublicDemoRequest(payload: {
+    shopName: string;
+    ownerName?: string;
+    ownerPhone: string;
+    storeType: string;
+    preferredPlan: 'free' | 'standard';
+    note?: string;
+  }): Promise<{
+    success: boolean;
+    referenceId: string;
+    whatsappUrl: string;
+    message: string;
+  }> {
+    return request<any>('/api/public/demo-request', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     });
   },
 };

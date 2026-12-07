@@ -390,7 +390,7 @@ adminRouter.post('/stores/:storeId/activate', async (req: AuthRequest, res: Resp
 adminRouter.post('/stores/:storeId/plan', async (req: AuthRequest, res: Response) => {
   try {
     const { storeId } = req.params;
-    const { plan, planId } = req.body;
+    const { plan, planId, durationDays, billingCycle } = req.body;
     if (!plan) return res.status(400).json({ error: 'Plan name is required.' });
 
     const adminUser = {
@@ -398,7 +398,10 @@ adminRouter.post('/stores/:storeId/plan', async (req: AuthRequest, res: Response
       name: req.user?.name || 'Admin Manager',
     };
 
-    const updated = await StoreRepo.changePlan(storeId, plan, planId, adminUser);
+    const updated = await StoreRepo.changePlan(storeId, plan, planId, adminUser, {
+      durationDays: durationDays !== undefined ? Number(durationDays) : undefined,
+      billingCycle: billingCycle === 'yearly' ? 'yearly' : billingCycle === 'monthly' ? 'monthly' : undefined,
+    });
     if (!updated) return res.status(404).json({ error: 'Store not found.' });
 
     cache.invalidateStores(storeId);
@@ -406,11 +409,97 @@ adminRouter.post('/stores/:storeId/plan', async (req: AuthRequest, res: Response
 
     return res.json({
       success: true,
-      message: `Plan changed to ${plan} for ${updated.name}. Limits updated and broadcasted.`,
+      message: `Plan changed to ${updated.subscription?.plan || plan} for ${updated.name}. Limits updated and broadcasted.`,
       store: updated,
     });
   } catch {
     return res.status(500).json({ error: 'Failed to update store plan.' });
+  }
+});
+
+adminRouter.put('/stores/:storeId/subscription', async (req: AuthRequest, res: Response) => {
+  try {
+    const { storeId } = req.params;
+    const adminUser = {
+      id: req.user?._id || 'admin_console',
+      name: req.user?.name || 'Admin Manager',
+    };
+
+    const updated = await StoreRepo.updateSubscriptionControl(storeId, req.body || {}, adminUser);
+    if (!updated) return res.status(404).json({ error: 'Store not found.' });
+
+    cache.invalidateStores(storeId);
+    cache.invalidatePayments();
+
+    return res.json({
+      success: true,
+      message: `Subscription settings saved for "${updated.name}".`,
+      subscription: updated.subscription,
+      store: updated,
+    });
+  } catch {
+    return res.status(500).json({ error: 'Failed to update subscription settings.' });
+  }
+});
+
+adminRouter.post('/stores/:storeId/expire-subscription', async (req: AuthRequest, res: Response) => {
+  try {
+    const { storeId } = req.params;
+    const updated = await StoreRepo.expireSubscription(storeId);
+    if (!updated) return res.status(404).json({ error: 'Store not found.' });
+
+    await AuditRepo.log({
+      storeId,
+      adminId: req.user?._id || 'admin_console',
+      userId: req.user?._id || 'admin_console',
+      userName: req.user?.name || 'Super Admin',
+      action: 'SUBSCRIPTION_EXPIRED_BY_ADMIN',
+      targetStoreId: storeId,
+      details: `Admin expired subscription and downgraded "${updated.name}" to Free plan.`,
+    });
+
+    cache.invalidateStores(storeId);
+    cache.invalidatePayments();
+
+    return res.json({
+      success: true,
+      message: `Subscription expired and "${updated.name}" switched to Free plan.`,
+      subscription: updated.subscription,
+      store: updated,
+    });
+  } catch {
+    return res.status(500).json({ error: 'Failed to expire subscription.' });
+  }
+});
+
+adminRouter.post('/stores/:storeId/approve-payment', async (req: AuthRequest, res: Response) => {
+  try {
+    const { storeId } = req.params;
+    const { paymentId, months } = req.body || {};
+    const updated = await StoreRepo.approvePayment(storeId, paymentId, Number(months) || 1);
+    if (!updated) return res.status(404).json({ error: 'Store not found.' });
+
+    await AuditRepo.log({
+      storeId,
+      adminId: req.user?._id || 'admin_console',
+      userId: req.user?._id || 'admin_console',
+      userName: req.user?.name || 'Super Admin',
+      action: 'SUBSCRIPTION_ACTIVATED_MANUAL',
+      targetStoreId: storeId,
+      details: `Admin activated Standard plan (${Number(months) || 1} month(s)) for "${updated.name}".`,
+    });
+
+    cache.invalidateStores(storeId);
+    cache.invalidatePayments();
+
+    return res.json({
+      success: true,
+      message: `Standard plan activated for "${updated.name}".`,
+      subscription: updated.subscription,
+      store: updated,
+    });
+  } catch {
+    return res.status(500).json({ error: 'Failed to activate subscription.' });
   }
 });
 
@@ -835,7 +924,7 @@ adminRouter.post('/payments', async (req: AuthRequest, res: Response) => {
     }
 
     cache.invalidatePayments();
-    cache.invalidateStores();
+    cache.invalidateStores(storeId);
 
     return res.status(201).json({ success: true, payment });
   } catch (err: any) {
@@ -857,7 +946,7 @@ adminRouter.post('/payments/:paymentId/approve', async (req: AuthRequest, res: R
     }
 
     cache.invalidatePayments();
-    cache.invalidateStores();
+    cache.invalidateStores(result.payment.storeId);
 
     return res.json({
       success: true,
@@ -886,6 +975,7 @@ adminRouter.post('/payments/:paymentId/reject', async (req: AuthRequest, res: Re
     }
 
     cache.invalidatePayments();
+    cache.invalidateStores(updated.storeId);
 
     return res.json({
       success: true,

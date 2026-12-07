@@ -20,7 +20,7 @@ import {
   type AuthRequest,
 } from '../auth.ts';
 import { cache } from '../cache.ts';
-import { emitToAdmin, emitToStore } from '../socket.ts';
+import { emitToAdmin, emitToStore, emitTicketUpdated } from '../socket.ts';
 import {
   PLAN_CATALOG,
   assertLimitAvailable,
@@ -874,7 +874,7 @@ posRouter.get(
   authenticateToken as any,
   async (req: AuthRequest, res: Response) => {
     try {
-      const storeId = req.user!.storeId;
+      const storeId = await resolveStoreId(req);
       if (!storeId) {
         return res.json({ success: true, tickets: [], prioritySupport: false });
       }
@@ -899,7 +899,7 @@ posRouter.post(
   authenticateToken as any,
   async (req: AuthRequest, res: Response) => {
     try {
-      const storeId = req.user!.storeId;
+      const storeId = await resolveStoreId(req);
       if (!storeId) {
         return res.status(400).json({ error: 'Store context is required.' });
       }
@@ -935,6 +935,7 @@ posRouter.post(
       );
 
       cache.invalidateSupport();
+      emitTicketUpdated(created._id, created);
       emitToAdmin('ticket:created', created);
 
       return res.status(201).json({
@@ -953,7 +954,7 @@ posRouter.post(
   authenticateToken as any,
   async (req: AuthRequest, res: Response) => {
     try {
-      const storeId = req.user!.storeId;
+      const storeId = await resolveStoreId(req);
       const { ticketId } = req.params;
       const { text } = req.body;
       if (!text?.trim()) {
@@ -972,7 +973,10 @@ posRouter.post(
       });
 
       cache.invalidateSupport();
-      emitToAdmin('ticket:updated', updated);
+      if (updated) {
+        emitTicketUpdated(ticketId, updated);
+        emitToAdmin('ticket:updated', updated);
+      }
 
       return res.json({ success: true, ticket: updated });
     } catch {

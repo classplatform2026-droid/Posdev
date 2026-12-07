@@ -75,6 +75,27 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
   // Plan & Billing state inside drawer
   const [availablePlans, setAvailablePlans] = useState<any[]>([]);
   const [customExtendDays, setCustomExtendDays] = useState('30');
+  const [planDurationDays, setPlanDurationDays] = useState<'30' | '90' | '180' | '365'>('30');
+  const [exactExpiryDate, setExactExpiryDate] = useState('');
+  const [showQuotaOverrides, setShowQuotaOverrides] = useState(false);
+  const [subQuotaForm, setSubQuotaForm] = useState({
+    billingCycle: 'monthly' as 'monthly' | 'yearly',
+    productLimit: '120',
+    customerLimit: '30',
+    monthlySalesLimit: '360',
+    staffLimit: '10',
+    retentionDays: '60',
+  });
+  const [quickPayOpen, setQuickPayOpen] = useState(false);
+  const [quickPayForm, setQuickPayForm] = useState({
+    amount: '399',
+    planName: 'Standard',
+    method: 'bKash' as 'bKash' | 'Nagad' | 'Rocket' | 'Upay' | 'Bank' | 'Cash',
+    transactionId: '',
+    senderPhone: '',
+    status: 'approved' as 'approved' | 'pending',
+    notes: '',
+  });
   const [billingActionLoading, setBillingActionLoading] = useState(false);
 
   // Features state inside drawer
@@ -202,6 +223,23 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
           phone: detailsRes.store.phone || '',
           address: detailsRes.store.address || '',
           storeType: detailsRes.store.storeType || 'grocery',
+        });
+
+        const sub = detailsRes.store.subscription || {};
+        const isStd = (sub.plan || '').toLowerCase() === 'standard';
+        if (sub.expiryDate) {
+          const parsed = new Date(sub.expiryDate);
+          setExactExpiryDate(!isNaN(parsed.getTime()) ? parsed.toISOString().slice(0, 10) : '');
+        } else {
+          setExactExpiryDate('');
+        }
+        setSubQuotaForm({
+          billingCycle: sub.billingCycle === 'yearly' ? 'yearly' : 'monthly',
+          productLimit: String(sub.productLimit ?? (isStd ? 500 : 120)),
+          customerLimit: String(sub.customerLimit ?? (isStd ? 300 : 30)),
+          monthlySalesLimit: String(sub.monthlySalesLimit ?? (isStd ? -1 : 360)),
+          staffLimit: String(sub.staffLimit ?? (isStd ? 15 : 10)),
+          retentionDays: String(sub.retentionDays ?? (isStd ? 150 : 60)),
         });
 
         if (featuresRes?.definitions) {
@@ -420,7 +458,11 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
     if (!selectedShopId) return;
     setBillingActionLoading(true);
     try {
-      const res = await api.changeStorePlan(selectedShopId, planName);
+      const days = Number(planDurationDays) || 30;
+      const res = await api.changeStorePlan(selectedShopId, planName, {
+        durationDays: planName.toLowerCase() === 'free' ? undefined : days,
+        billingCycle: days >= 365 ? 'yearly' : 'monthly',
+      });
       onShowToast?.(res.message || `Plan changed to ${planName}.`, 'success');
       fetchStores();
       await loadShopDetails(selectedShopId);
@@ -456,6 +498,154 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
       await loadShopDetails(selectedShopId);
     } catch (err: any) {
       onShowToast?.(err.message || 'Failed to update subscription status.', 'danger');
+    } finally {
+      setBillingActionLoading(false);
+    }
+  };
+
+  const handleSaveExactExpiry = async () => {
+    if (!selectedShopId || !exactExpiryDate) {
+      onShowToast?.('Select a valid expiry date.', 'danger');
+      return;
+    }
+    setBillingActionLoading(true);
+    try {
+      const res = await api.adminUpdateSubscriptionControl(selectedShopId, {
+        expiryDate: exactExpiryDate,
+      });
+      onShowToast?.(res.message || 'Expiry date updated.', 'success');
+      fetchStores();
+      await loadShopDetails(selectedShopId);
+    } catch (err: any) {
+      onShowToast?.(err.message || 'Failed to update expiry date.', 'danger');
+    } finally {
+      setBillingActionLoading(false);
+    }
+  };
+
+  const handleExpireNow = async () => {
+    if (!selectedShopId) return;
+    setBillingActionLoading(true);
+    try {
+      const res = await api.adminExpireSubscription(selectedShopId);
+      onShowToast?.(res.message || 'Subscription expired and downgraded to Free.', 'success');
+      fetchStores();
+      await loadShopDetails(selectedShopId);
+    } catch (err: any) {
+      onShowToast?.(err.message || 'Failed to expire subscription.', 'danger');
+    } finally {
+      setBillingActionLoading(false);
+    }
+  };
+
+  const handleSaveQuotaOverrides = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedShopId) return;
+    setBillingActionLoading(true);
+    try {
+      const res = await api.adminUpdateSubscriptionControl(selectedShopId, {
+        billingCycle: subQuotaForm.billingCycle,
+        productLimit: Number(subQuotaForm.productLimit),
+        customerLimit: Number(subQuotaForm.customerLimit),
+        monthlySalesLimit: Number(subQuotaForm.monthlySalesLimit),
+        staffLimit: Number(subQuotaForm.staffLimit),
+        retentionDays: Number(subQuotaForm.retentionDays),
+      });
+      onShowToast?.(res.message || 'Custom subscription limits saved.', 'success');
+      fetchStores();
+      await loadShopDetails(selectedShopId);
+    } catch (err: any) {
+      onShowToast?.(err.message || 'Failed to save quota overrides.', 'danger');
+    } finally {
+      setBillingActionLoading(false);
+    }
+  };
+
+  const handleResetQuotasToPlan = async () => {
+    if (!selectedShopId) return;
+    setBillingActionLoading(true);
+    try {
+      const res = await api.adminUpdateSubscriptionControl(selectedShopId, {
+        resetLimitsToPlan: true,
+      });
+      onShowToast?.(res.message || 'Limits reset to plan defaults.', 'success');
+      fetchStores();
+      await loadShopDetails(selectedShopId);
+    } catch (err: any) {
+      onShowToast?.(err.message || 'Failed to reset limits.', 'danger');
+    } finally {
+      setBillingActionLoading(false);
+    }
+  };
+
+  const handleApproveShopPayment = async (paymentId: string) => {
+    if (!selectedShopId) return;
+    setBillingActionLoading(true);
+    try {
+      const res = await api.approveAdminPayment(paymentId);
+      onShowToast?.(res.message || 'Payment approved and subscription activated.', 'success');
+      fetchStores();
+      await loadShopDetails(selectedShopId);
+    } catch (err: any) {
+      onShowToast?.(err.message || 'Failed to approve payment.', 'danger');
+    } finally {
+      setBillingActionLoading(false);
+    }
+  };
+
+  const handleRejectShopPayment = async (paymentId: string) => {
+    if (!selectedShopId) return;
+    setBillingActionLoading(true);
+    try {
+      const res = await api.rejectAdminPayment(paymentId, 'Rejected from Subscription Control.');
+      onShowToast?.(res.message || 'Payment rejected.', 'danger');
+      fetchStores();
+      await loadShopDetails(selectedShopId);
+    } catch (err: any) {
+      onShowToast?.(err.message || 'Failed to reject payment.', 'danger');
+    } finally {
+      setBillingActionLoading(false);
+    }
+  };
+
+  const handleOpenQuickPay = () => {
+    setQuickPayForm({
+      amount: '399',
+      planName: 'Standard',
+      method: 'bKash',
+      transactionId: `TRX-${Math.random().toString(36).substring(2, 8).toUpperCase()}`,
+      senderPhone: shopDetails?.store?.phone || '',
+      status: 'approved',
+      notes: '',
+    });
+    setQuickPayOpen(true);
+  };
+
+  const handleQuickRecordPayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedShopId) return;
+    if (!quickPayForm.transactionId.trim() || Number(quickPayForm.amount) <= 0) {
+      onShowToast?.('Valid amount and Transaction ID are required.', 'danger');
+      return;
+    }
+    setBillingActionLoading(true);
+    try {
+      await api.createAdminPayment({
+        storeId: selectedShopId,
+        amount: Number(quickPayForm.amount),
+        method: quickPayForm.method,
+        transactionId: quickPayForm.transactionId.trim(),
+        planName: quickPayForm.planName,
+        status: quickPayForm.status,
+        senderPhone: quickPayForm.senderPhone.trim() || undefined,
+        notes: quickPayForm.notes.trim() || undefined,
+      });
+      onShowToast?.(`Payment ৳${quickPayForm.amount} recorded (${quickPayForm.status}).`, 'success');
+      setQuickPayOpen(false);
+      fetchStores();
+      await loadShopDetails(selectedShopId);
+    } catch (err: any) {
+      onShowToast?.(err.message || 'Failed to record payment.', 'danger');
     } finally {
       setBillingActionLoading(false);
     }
@@ -848,156 +1038,526 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
           </div>
         )}
 
-        {/* TAB 2: PLAN & BILLING */}
-        {drawerTab === 'billing' && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            <div className="lg:col-span-6 bg-white border border-slate-200/80 rounded-xl p-5 space-y-5">
-              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                <div>
-                  <h2 className="text-sm font-semibold text-slate-900">Subscription Control</h2>
-                  <p className="text-[11px] text-slate-500">Switch plan, extend validity, or change status</p>
-                </div>
-                <span className="text-xs font-semibold text-blue-700 font-mono">
-                  {store.subscription?.status?.toUpperCase() || 'ACTIVE'}
-                </span>
-              </div>
+        {/* TAB 2: PLAN & BILLING (SUBSCRIPTION CONTROL) */}
+        {drawerTab === 'billing' && (() => {
+          const sub = store.subscription || {};
+          const currentPlan = sub.plan || 'Free';
+          const isStandardPlan = currentPlan.toLowerCase() === 'standard';
+          const effectiveSubStatus = sub.subscriptionStatus || sub.status || 'active';
+          const expiryMs = sub.expiryDate ? new Date(sub.expiryDate).getTime() : 0;
+          const daysRemaining = expiryMs > Date.now() ? Math.ceil((expiryMs - Date.now()) / 86400000) : 0;
 
-              <div className="grid grid-cols-2 gap-3 text-xs bg-slate-50 border border-slate-200/70 rounded-lg p-3.5">
-                <div>
-                  <span className="text-slate-500 block text-[11px]">Current Plan</span>
-                  <span className="font-bold text-slate-900 text-sm">{store.subscription?.plan || 'Free'}</span>
-                </div>
-                <div>
-                  <span className="text-slate-500 block text-[11px]">Expires On</span>
-                  <span className="font-mono font-semibold text-slate-900">
-                    {store.subscription?.expiryDate
-                      ? new Date(store.subscription.expiryDate).toLocaleDateString('en-GB')
-                      : 'N/A'}
-                  </span>
-                </div>
-              </div>
+          const prodUsed = metrics?.totalProducts ?? 0;
+          const prodLimit = sub.productLimit ?? (isStandardPlan ? 500 : 120);
+          const custUsed = metrics?.totalCustomers ?? 0;
+          const custLimit = sub.customerLimit ?? (isStandardPlan ? 300 : 30);
+          const salesUsed = metrics?.monthlySalesCount ?? 0;
+          const salesLimit = sub.monthlySalesLimit ?? (isStandardPlan ? -1 : 360);
+          const staffUsed = metrics?.staffCount ?? (staff.length + 1);
+          const staffLimit = sub.staffLimit ?? (isStandardPlan ? 15 : 10);
 
-              <div className="space-y-2">
-                <label className="text-xs font-semibold text-slate-700 block">Assign Plan</label>
-                <div className="flex flex-wrap gap-2">
-                  {planOptions.map((pl) => {
-                    const isCurrent = (store.subscription?.plan || '').toLowerCase() === pl.name.toLowerCase();
-                    return (
+          const quotaRows = [
+            { label: 'Products', used: prodUsed, limit: prodLimit },
+            { label: 'Customers', used: custUsed, limit: custLimit },
+            { label: 'Monthly Sales', used: salesUsed, limit: salesLimit },
+            { label: 'Staff Accounts', used: staffUsed, limit: staffLimit },
+          ];
+
+          return (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              {/* Left: Subscription Control */}
+              <div className="lg:col-span-7 bg-white border border-slate-200/80 rounded-xl p-5 space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                  <div>
+                    <h2 className="text-sm font-semibold text-slate-900">Subscription Control</h2>
+                    <p className="text-[11px] text-slate-500">
+                      Manage plan tier, expiry, billing status, and usage limits
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`text-xs font-semibold font-mono uppercase ${
+                        effectiveSubStatus === 'active'
+                          ? 'text-emerald-700'
+                          : effectiveSubStatus === 'pending'
+                          ? 'text-amber-600'
+                          : 'text-rose-600'
+                      }`}
+                    >
+                      {effectiveSubStatus}
+                    </span>
+                    {isStandardPlan ? (
                       <button
-                        key={pl._id || pl.name}
                         type="button"
-                        disabled={billingActionLoading || isCurrent}
-                        onClick={() => handleChangePlan(pl.name)}
-                        className={`px-3 py-2 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
-                          isCurrent
-                            ? 'bg-blue-600 text-white border-blue-600'
-                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                        }`}
+                        disabled={billingActionLoading}
+                        onClick={handleExpireNow}
+                        className="px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
                       >
-                        {pl.name} (৳{pl.price})
+                        Downgrade to Free
                       </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={billingActionLoading}
+                        onClick={() => handleExtendDays(30)}
+                        className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                      >
+                        Activate Standard (30d)
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Live Summary Strip */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs bg-slate-50 border border-slate-200/70 rounded-lg p-3.5">
+                  <div>
+                    <span className="text-slate-500 block text-[11px]">Current Plan</span>
+                    <span className="font-bold text-slate-900 text-sm">{currentPlan}</span>
+                    <span className="block text-[10px] font-mono text-slate-500 mt-0.5">
+                      ৳{sub.amount ?? (isStandardPlan ? 399 : 0)} / {sub.billingCycle || 'monthly'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block text-[11px]">Expires On</span>
+                    <span className="font-mono font-semibold text-slate-900">
+                      {sub.expiryDate ? new Date(sub.expiryDate).toLocaleDateString('en-GB') : 'N/A'}
+                    </span>
+                    <span className="block text-[10px] font-mono text-slate-500 mt-0.5">
+                      {isStandardPlan ? (daysRemaining > 0 ? `${daysRemaining}d remaining` : 'Expired') : 'No expiry'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block text-[11px]">Payment Status</span>
+                    <span className="font-semibold capitalize text-slate-900">
+                      {sub.paymentStatus || (isStandardPlan ? 'approved' : 'free')}
+                    </span>
+                    {sub.transactionReference && (
+                      <span className="block text-[10px] font-mono text-slate-500 truncate mt-0.5">
+                        {sub.transactionReference}
+                      </span>
+                    )}
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block text-[11px]">History Retention</span>
+                    <span className="font-mono font-semibold text-slate-900">
+                      {sub.retentionDays ?? (isStandardPlan ? 150 : 60)} days
+                    </span>
+                    {sub.customLimits && (
+                      <span className="block text-[10px] font-semibold text-blue-600 mt-0.5">Custom limits</span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Live Usage vs Limits */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  {quotaRows.map((row) => {
+                    const unlimited = row.limit === -1;
+                    const pct = unlimited || row.limit <= 0 ? 0 : Math.min(100, Math.round((row.used / row.limit) * 100));
+                    const isNear = !unlimited && pct >= 85;
+                    return (
+                      <div key={row.label} className="border border-slate-200/80 rounded-lg p-2.5 space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="text-slate-500 font-medium">{row.label}</span>
+                          <span className={`font-mono font-semibold tabular-nums ${isNear ? 'text-rose-600' : 'text-slate-900'}`}>
+                            {row.used}/{unlimited ? '∞' : row.limit}
+                          </span>
+                        </div>
+                        <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                          <div
+                            className={`h-full transition-all ${
+                              unlimited ? 'bg-emerald-500 w-1/4' : isNear ? 'bg-rose-500' : 'bg-blue-600'
+                            }`}
+                            style={unlimited ? undefined : { width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
                     );
                   })}
                 </div>
-              </div>
 
-              <div className="space-y-2 pt-2 border-t border-slate-100">
-                <label className="text-xs font-semibold text-slate-700 block">Extend Subscription Days</label>
-                <div className="flex flex-wrap items-center gap-2">
-                  {[7, 15, 30, 90].map((d) => (
-                    <button
-                      key={d}
-                      type="button"
-                      disabled={billingActionLoading}
-                      onClick={() => handleExtendDays(d)}
-                      className="px-3 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-700 font-mono cursor-pointer"
+                {/* Assign Plan + Duration */}
+                <div className="space-y-2.5 pt-2 border-t border-slate-100">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-semibold text-slate-700">Assign Plan & Validity</label>
+                    <select
+                      value={planDurationDays}
+                      onChange={(e) => setPlanDurationDays(e.target.value as '30' | '90' | '180' | '365')}
+                      className="px-2.5 py-1 bg-slate-50 border border-slate-200 rounded-lg text-[11px] font-medium text-slate-700 focus:outline-none"
                     >
-                      +{d}d
-                    </button>
-                  ))}
-                  <div className="flex items-center gap-1.5 ml-auto">
+                      <option value="30">1 Month (30 days)</option>
+                      <option value="90">3 Months (90 days)</option>
+                      <option value="180">6 Months (180 days)</option>
+                      <option value="365">1 Year (365 days)</option>
+                    </select>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {planOptions.map((pl) => {
+                      const isCurrent = currentPlan.toLowerCase() === pl.name.toLowerCase();
+                      return (
+                        <button
+                          key={pl._id || pl.name}
+                          type="button"
+                          disabled={billingActionLoading}
+                          onClick={() => handleChangePlan(pl.name)}
+                          className={`px-3 py-2 rounded-lg text-xs font-semibold border transition-colors cursor-pointer disabled:opacity-50 ${
+                            isCurrent
+                              ? 'bg-blue-600 text-white border-blue-600 hover:bg-blue-700'
+                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                          }`}
+                        >
+                          {pl.name} (৳{pl.price}){isCurrent ? ' · Apply Duration' : ''}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Extend Days & Exact Expiry Date */}
+                <div className="space-y-3 pt-2 border-t border-slate-100">
+                  <label className="text-xs font-semibold text-slate-700 block">Extend Validity or Set Exact Expiry Date</label>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {[7, 15, 30, 90, 365].map((d) => (
+                      <button
+                        key={d}
+                        type="button"
+                        disabled={billingActionLoading}
+                        onClick={() => handleExtendDays(d)}
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-700 font-mono cursor-pointer disabled:opacity-50"
+                      >
+                        +{d}d
+                      </button>
+                    ))}
+                    <div className="flex items-center gap-1.5 ml-auto">
+                      <input
+                        type="number"
+                        min={1}
+                        max={3650}
+                        value={customExtendDays}
+                        onChange={(e) => setCustomExtendDays(e.target.value)}
+                        className="w-16 px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono text-center"
+                      />
+                      <button
+                        type="button"
+                        disabled={billingActionLoading}
+                        onClick={() => handleExtendDays(Number(customExtendDays) || 30)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-50"
+                      >
+                        <CalendarPlus className="w-3.5 h-3.5" />
+                        <span>Extend</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] font-medium text-slate-500">Exact Expiry Date:</span>
                     <input
-                      type="number"
-                      min={1}
-                      max={3650}
-                      value={customExtendDays}
-                      onChange={(e) => setCustomExtendDays(e.target.value)}
-                      className="w-16 px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono text-center"
+                      type="date"
+                      value={exactExpiryDate}
+                      onChange={(e) => setExactExpiryDate(e.target.value)}
+                      className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono text-slate-800 focus:bg-white focus:outline-none focus:border-blue-500"
                     />
                     <button
                       type="button"
-                      disabled={billingActionLoading}
-                      onClick={() => handleExtendDays(Number(customExtendDays) || 30)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold cursor-pointer"
+                      disabled={billingActionLoading || !exactExpiryDate}
+                      onClick={handleSaveExactExpiry}
+                      className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-50"
                     >
-                      <CalendarPlus className="w-3.5 h-3.5" />
-                      <span>Extend</span>
+                      Set Expiry Date
                     </button>
                   </div>
                 </div>
-              </div>
 
-              <div className="space-y-2 pt-2 border-t border-slate-100">
-                <label className="text-xs font-semibold text-slate-700 block">Subscription Status</label>
-                <div className="flex flex-wrap gap-2">
-                  {(['active', 'pending', 'expired', 'cancelled'] as const).map((st) => (
-                    <button
-                      key={st}
-                      type="button"
-                      disabled={billingActionLoading || store.subscription?.status === st}
-                      onClick={() => handleUpdateSubStatus(st)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold capitalize border cursor-pointer ${
-                        store.subscription?.status === st
-                          ? 'bg-slate-900 text-white border-slate-900'
-                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                      }`}
-                    >
-                      {st}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            <div className="lg:col-span-6 bg-white border border-slate-200/80 rounded-xl overflow-hidden">
-              <div className="px-5 py-4 border-b border-slate-100">
-                <h2 className="text-sm font-semibold text-slate-900">Payment History</h2>
-                <p className="text-[11px] text-slate-500">Recent subscription transactions for this shop</p>
-              </div>
-              {payments.length === 0 ? (
-                <div className="py-10 text-center text-xs text-slate-400">
-                  No payment records found for this shop.
-                </div>
-              ) : (
-                <div className="divide-y divide-slate-100 text-xs">
-                  {payments.map((p: any) => (
-                    <div key={p._id} className="px-5 py-3 flex items-center justify-between gap-3">
-                      <div>
-                        <p className="font-mono font-semibold text-slate-900">
-                          ৳{p.amount} · {p.method}
-                        </p>
-                        <p className="text-[11px] text-slate-500 font-mono">
-                          {p.transactionId} · {p.planName || 'Plan'}
-                        </p>
-                      </div>
-                      <span
-                        className={`text-[11px] font-semibold capitalize ${
-                          p.status === 'approved'
-                            ? 'text-emerald-700'
-                            : p.status === 'rejected'
-                            ? 'text-rose-600'
-                            : 'text-amber-600'
+                {/* Subscription Status */}
+                <div className="space-y-2 pt-2 border-t border-slate-100">
+                  <label className="text-xs font-semibold text-slate-700 block">Subscription Status</label>
+                  <div className="flex flex-wrap gap-2">
+                    {(['active', 'pending', 'expired', 'cancelled'] as const).map((st) => (
+                      <button
+                        key={st}
+                        type="button"
+                        disabled={billingActionLoading || effectiveSubStatus === st}
+                        onClick={() => handleUpdateSubStatus(st)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold capitalize border cursor-pointer disabled:cursor-default ${
+                          effectiveSubStatus === st
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
                         }`}
                       >
-                        {p.status}
-                      </span>
-                    </div>
-                  ))}
+                        {st}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              )}
+
+                {/* Custom Quotas & Retention Overrides */}
+                <div className="pt-2 border-t border-slate-100 space-y-3">
+                  <button
+                    type="button"
+                    onClick={() => setShowQuotaOverrides((prev) => !prev)}
+                    className="w-full flex items-center justify-between text-xs font-semibold text-slate-700 hover:text-slate-900 cursor-pointer"
+                  >
+                    <span>Custom Quotas & Retention Overrides</span>
+                    {showQuotaOverrides ? <ChevronUp className="w-4 h-4 text-slate-400" /> : <ChevronDown className="w-4 h-4 text-slate-400" />}
+                  </button>
+
+                  {showQuotaOverrides && (
+                    <form onSubmit={handleSaveQuotaOverrides} className="bg-slate-50 border border-slate-200/80 rounded-xl p-3.5 space-y-3 text-xs">
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                        <div>
+                          <label className="text-[11px] font-semibold text-slate-600 block mb-1">Product Limit</label>
+                          <input
+                            type="number"
+                            min={-1}
+                            value={subQuotaForm.productLimit}
+                            onChange={(e) => setSubQuotaForm({ ...subQuotaForm, productLimit: e.target.value })}
+                            className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[11px] font-semibold text-slate-600 block mb-1">Customer Limit</label>
+                          <input
+                            type="number"
+                            min={-1}
+                            value={subQuotaForm.customerLimit}
+                            onChange={(e) => setSubQuotaForm({ ...subQuotaForm, customerLimit: e.target.value })}
+                            className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[11px] font-semibold text-slate-600 block mb-1">Monthly Sales (-1 = ∞)</label>
+                          <input
+                            type="number"
+                            min={-1}
+                            value={subQuotaForm.monthlySalesLimit}
+                            onChange={(e) => setSubQuotaForm({ ...subQuotaForm, monthlySalesLimit: e.target.value })}
+                            className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[11px] font-semibold text-slate-600 block mb-1">Staff Limit</label>
+                          <input
+                            type="number"
+                            min={-1}
+                            value={subQuotaForm.staffLimit}
+                            onChange={(e) => setSubQuotaForm({ ...subQuotaForm, staffLimit: e.target.value })}
+                            className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[11px] font-semibold text-slate-600 block mb-1">Retention (Days)</label>
+                          <input
+                            type="number"
+                            min={1}
+                            value={subQuotaForm.retentionDays}
+                            onChange={(e) => setSubQuotaForm({ ...subQuotaForm, retentionDays: e.target.value })}
+                            className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[11px] font-semibold text-slate-600 block mb-1">Billing Cycle</label>
+                          <select
+                            value={subQuotaForm.billingCycle}
+                            onChange={(e) =>
+                              setSubQuotaForm({
+                                ...subQuotaForm,
+                                billingCycle: e.target.value as 'monthly' | 'yearly',
+                              })
+                            }
+                            className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg font-medium"
+                          >
+                            <option value="monthly">Monthly</option>
+                            <option value="yearly">Yearly</option>
+                          </select>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                        <button
+                          type="button"
+                          disabled={billingActionLoading}
+                          onClick={handleResetQuotasToPlan}
+                          className="px-3 py-1.5 border border-slate-200 bg-white hover:bg-slate-100 rounded-lg font-semibold text-slate-600 cursor-pointer disabled:opacity-50"
+                        >
+                          Reset to Plan Defaults
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={billingActionLoading}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-semibold cursor-pointer disabled:opacity-50"
+                        >
+                          <Save className="w-3.5 h-3.5" />
+                          <span>Save Quotas</span>
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </div>
+              </div>
+
+              {/* Right: Payment History + Direct Approval & Record Payment */}
+              <div className="lg:col-span-5 bg-white border border-slate-200/80 rounded-xl overflow-hidden flex flex-col">
+                <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-semibold text-slate-900">Payment History</h2>
+                    <p className="text-[11px] text-slate-500">Verify or record transactions for this shop</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleOpenQuickPay}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold cursor-pointer shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Record</span>
+                  </button>
+                </div>
+
+                {quickPayOpen && (
+                  <form onSubmit={handleQuickRecordPayment} className="p-4 bg-slate-50 border-b border-slate-200/80 space-y-2.5 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-slate-800">Record Shop Payment</span>
+                      <button
+                        type="button"
+                        onClick={() => setQuickPayOpen(false)}
+                        className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="text-[11px] text-slate-600 font-medium block mb-0.5">Amount (৳)</label>
+                        <input
+                          type="number"
+                          min={1}
+                          required
+                          value={quickPayForm.amount}
+                          onChange={(e) => setQuickPayForm({ ...quickPayForm, amount: e.target.value })}
+                          className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[11px] text-slate-600 font-medium block mb-0.5">Method</label>
+                        <select
+                          value={quickPayForm.method}
+                          onChange={(e) => setQuickPayForm({ ...quickPayForm, method: e.target.value as any })}
+                          className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg"
+                        >
+                          <option value="bKash">bKash</option>
+                          <option value="Nagad">Nagad</option>
+                          <option value="Rocket">Rocket</option>
+                          <option value="Upay">Upay</option>
+                          <option value="Bank">Bank</option>
+                          <option value="Cash">Cash</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="text-[11px] text-slate-600 font-medium block mb-0.5">Transaction ID</label>
+                        <input
+                          type="text"
+                          required
+                          value={quickPayForm.transactionId}
+                          onChange={(e) => setQuickPayForm({ ...quickPayForm, transactionId: e.target.value })}
+                          className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[11px] text-slate-600 font-medium block mb-0.5">Status</label>
+                        <select
+                          value={quickPayForm.status}
+                          onChange={(e) => setQuickPayForm({ ...quickPayForm, status: e.target.value as 'approved' | 'pending' })}
+                          className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg"
+                        >
+                          <option value="approved">Approved (Activate)</option>
+                          <option value="pending">Pending</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div className="flex justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setQuickPayOpen(false)}
+                        className="px-2.5 py-1.5 border border-slate-200 bg-white rounded-lg text-slate-600 font-semibold cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={billingActionLoading}
+                        className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-semibold cursor-pointer disabled:opacity-50"
+                      >
+                        Save Payment
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {payments.length === 0 ? (
+                  <div className="py-12 text-center text-xs text-slate-400">
+                    No payment records found for this shop.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100 text-xs overflow-y-auto max-h-[540px]">
+                    {payments.map((p: any) => (
+                      <div key={p._id} className="px-5 py-3.5 space-y-2">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="font-mono font-semibold text-slate-900">
+                              ৳{p.amount} · {p.method}
+                            </p>
+                            <p className="text-[11px] text-slate-500 font-mono truncate">
+                              {p.transactionId} · {p.planName || 'Standard'}
+                            </p>
+                            {p.submittedAt && (
+                              <p className="text-[10px] text-slate-400 mt-0.5">
+                                {new Date(p.submittedAt).toLocaleDateString('en-GB', {
+                                  day: '2-digit',
+                                  month: 'short',
+                                  year: 'numeric',
+                                })}
+                              </p>
+                            )}
+                          </div>
+                          <span
+                            className={`text-[11px] font-semibold capitalize shrink-0 ${
+                              p.status === 'approved'
+                                ? 'text-emerald-700'
+                                : p.status === 'rejected'
+                                ? 'text-rose-600'
+                                : 'text-amber-600'
+                            }`}
+                          >
+                            {p.status}
+                          </span>
+                        </div>
+                        {p.status === 'pending' && (
+                          <div className="flex items-center gap-2 pt-1">
+                            <button
+                              type="button"
+                              disabled={billingActionLoading}
+                              onClick={() => handleApproveShopPayment(p._id)}
+                              className="flex-1 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                            >
+                              Approve & Activate
+                            </button>
+                            <button
+                              type="button"
+                              disabled={billingActionLoading}
+                              onClick={() => handleRejectShopPayment(p._id)}
+                              className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-lg text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* TAB 3: PER-STORE FEATURES */}
         {drawerTab === 'features' && (
@@ -1823,7 +2383,20 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
                       <div className="flex items-center justify-end gap-1.5">
                         <button
                           type="button"
-                          onClick={() => setSelectedShopId(s._id)}
+                          onClick={() => {
+                            setDrawerTab('billing');
+                            setSelectedShopId(s._id);
+                          }}
+                          className="px-2.5 py-1 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+                        >
+                          Subscription
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDrawerTab('overview');
+                            setSelectedShopId(s._id);
+                          }}
                           className="px-2.5 py-1 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg cursor-pointer"
                         >
                           Manage

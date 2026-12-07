@@ -99,6 +99,34 @@ export function connectSocket(token: string) {
     notifyListeners('TICKET_UPDATED', data);
   });
 
+  socket.on('ticket:created', (data: any) => {
+    notifyListeners('ticket:created', data);
+  });
+
+  socket.on('ticket:updated', (data: any) => {
+    notifyListeners('ticket:updated', data);
+  });
+
+  socket.on('PAYMENT_SUBMITTED', (data: any) => {
+    notifyListeners('PAYMENT_SUBMITTED', data);
+  });
+
+  socket.on('PAYMENT_STATUS_CHANGED', (data: any) => {
+    notifyListeners('PAYMENT_STATUS_CHANGED', data);
+  });
+
+  socket.on('STORE_STATUS_CHANGED', (data: any) => {
+    notifyListeners('STORE_STATUS_CHANGED', data);
+  });
+
+  socket.on('STORE_UPDATED', (data: any) => {
+    notifyListeners('STORE_UPDATED', data);
+  });
+
+  socket.on('FEATURES_UPDATED', (data: any) => {
+    notifyListeners('FEATURES_UPDATED', data);
+  });
+
   socket.on('ADMIN_NOTICE', (data: { storeId?: string; notice?: any }) => {
     notifyListeners('ADMIN_NOTICE', data);
   });

@@ -245,11 +245,11 @@ export async function resolveAndSyncStoreSubscription(
       subscriptionStatus: 'expired',
       billingCycle: 'monthly',
       amount: 0,
-      staffLimit: PLAN_CATALOG.plan_free.limits.staff,
-      productLimit: PLAN_CATALOG.plan_free.limits.products,
-      customerLimit: PLAN_CATALOG.plan_free.limits.customers,
-      monthlySalesLimit: PLAN_CATALOG.plan_free.limits.monthlySales,
-      retentionDays: PLAN_CATALOG.plan_free.limits.retentionDays,
+      staffLimit: sub?.customLimits && sub?.staffLimit !== undefined ? sub.staffLimit : PLAN_CATALOG.plan_free.limits.staff,
+      productLimit: sub?.customLimits && sub?.productLimit !== undefined ? sub.productLimit : PLAN_CATALOG.plan_free.limits.products,
+      customerLimit: sub?.customLimits && sub?.customerLimit !== undefined ? sub.customerLimit : PLAN_CATALOG.plan_free.limits.customers,
+      monthlySalesLimit: sub?.customLimits && sub?.monthlySalesLimit !== undefined ? sub.monthlySalesLimit : PLAN_CATALOG.plan_free.limits.monthlySales,
+      retentionDays: sub?.customLimits && sub?.retentionDays !== undefined ? sub.retentionDays : PLAN_CATALOG.plan_free.limits.retentionDays,
       paymentStatus: 'free',
       downgradedAt: nowIso,
       downgradedFrom: 'Standard',
@@ -335,12 +335,13 @@ export async function resolveAndSyncStoreSubscription(
 
   // Legacy/Trial/Starter/Free -> normalized Free
   const needsNormalization =
-    rawPlan !== 'free' ||
-    rawPlanId !== 'plan_free' ||
-    sub?.productLimit !== PLAN_CATALOG.plan_free.limits.products ||
-    sub?.customerLimit !== PLAN_CATALOG.plan_free.limits.customers ||
-    sub?.monthlySalesLimit !== PLAN_CATALOG.plan_free.limits.monthlySales ||
-    sub?.retentionDays !== PLAN_CATALOG.plan_free.limits.retentionDays;
+    !sub?.customLimits &&
+    (rawPlan !== 'free' ||
+      rawPlanId !== 'plan_free' ||
+      sub?.productLimit !== PLAN_CATALOG.plan_free.limits.products ||
+      sub?.customerLimit !== PLAN_CATALOG.plan_free.limits.customers ||
+      sub?.monthlySalesLimit !== PLAN_CATALOG.plan_free.limits.monthlySales ||
+      sub?.retentionDays !== PLAN_CATALOG.plan_free.limits.retentionDays);
 
   if (needsNormalization && options.persistDowngrade !== false) {
     const normalizedFreeSub: StoreSubscription = {
@@ -474,14 +475,29 @@ export async function getSubscriptionSnapshot(storeId: string): Promise<Subscrip
     updatedAt: sub?.updatedAt || store.updatedAt || new Date().toISOString(),
     timezone: tz,
     currentMonthKey: monthlySalesResult.monthKey,
-    retentionDays: planDef.limits.retentionDays,
+    retentionDays:
+      sub?.customLimits && sub?.retentionDays !== undefined
+        ? sub.retentionDays
+        : planDef.limits.retentionDays,
     downgradedAt: sub?.downgradedAt,
     downgradedFrom: sub?.downgradedFrom,
     features: { ...planDef.features },
     usage: {
-      products: buildUsageMetric(activeProductsCount, planDef.limits.products, 'active_non_archived'),
-      customers: buildUsageMetric(activeCustomersCount, planDef.limits.customers, 'active_non_archived'),
-      monthlySales: buildUsageMetric(monthlySalesCount, planDef.limits.monthlySales, 'completed_sales_in_store_month'),
+      products: buildUsageMetric(
+        activeProductsCount,
+        sub?.customLimits && sub?.productLimit !== undefined ? sub.productLimit : planDef.limits.products,
+        'active_non_archived'
+      ),
+      customers: buildUsageMetric(
+        activeCustomersCount,
+        sub?.customLimits && sub?.customerLimit !== undefined ? sub.customerLimit : planDef.limits.customers,
+        'active_non_archived'
+      ),
+      monthlySales: buildUsageMetric(
+        monthlySalesCount,
+        sub?.customLimits && sub?.monthlySalesLimit !== undefined ? sub.monthlySalesLimit : planDef.limits.monthlySales,
+        'completed_sales_in_store_month'
+      ),
     },
     plans: [PLAN_CATALOG.plan_free, PLAN_CATALOG.plan_standard],
   };

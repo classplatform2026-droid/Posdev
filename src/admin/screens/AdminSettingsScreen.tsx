@@ -28,8 +28,8 @@ export const AdminSettingsScreen: React.FC<AdminSettingsScreenProps> = ({
 
   const [platformSettings, setPlatformSettings] = useState({
     platformName: 'ShopPOS SaaS Platform',
-    supportEmail: 'support@shoppos.com',
-    supportPhone: '+880 1700-000000',
+    supportEmail: 'zumooflex.official@gmail.com',
+    supportPhone: '01915647290',
     currencySymbol: '৳',
     maintenanceMode: false,
   });

@@ -305,7 +305,6 @@ export async function getProfitAnalytics(storeId: string, options: ProfitAnalyti
       };
     });
 
-  // Detailed product, category, and discount/refund breakdown from active detailed sales
   const productMap = new Map(products.map((p) => [p._id, p]));
   const productCostMap = new Map(products.map((p) => [p._id, Number(p.costPrice) || 0]));
 
@@ -329,11 +328,16 @@ export async function getProfitAnalytics(storeId: string, options: ProfitAnalyti
   let refundedProfitReversed = 0;
   let refundedDiscountReversed = 0;
 
+  let costDeltaTotal = 0;
+  const costDeltaByDay = new Map<string, number>();
+  const costDeltaByMonth = new Map<string, number>();
+
   interface ProdAcc {
     productId: string;
     name: string;
     sku: string;
     category: string;
+    currentCostPrice: number;
     unitsSold: number;
     grossRevenue: number;
     discountAllocated: number;
@@ -356,10 +360,26 @@ export async function getProfitAnalytics(storeId: string, options: ProfitAnalyti
     netProfit: number;
   }
 
+  interface OrderAcc {
+    id: string;
+    invoiceNo: string;
+    createdAt: string;
+    customerName: string;
+    paymentMethod: string;
+    status: 'completed' | 'refunded';
+    itemsCount: number;
+    revenue: number;
+    cost: number;
+    discount: number;
+    netProfit: number;
+    marginPct: number;
+  }
+
   const prodAccMap = new Map<string, ProdAcc>();
   const catAccMap = new Map<string, CatAcc>();
+  const orderBreakdownAll: OrderAcc[] = [];
 
-  for (const { sale } of completedSalesInRange) {
+  for (const { sale, dayKey } of completedSalesInRange) {
     const saleDiscount = Number(sale.discountAmount) || 0;
     if (saleDiscount > 0) discountedOrdersCount++;
     detailedDiscount += saleDiscount;
@@ -371,22 +391,35 @@ export async function getProfitAnalytics(storeId: string, options: ProfitAnalyti
     }, 0);
     const denominator = itemGrossTotal > 0 ? itemGrossTotal : Number(sale.subtotal) || 0;
 
+    let orderCost = 0;
+    let orderGrossProfit = 0;
+    let orderItemsCount = 0;
+    let orderCostDelta = 0;
+
     for (const item of sale.items || []) {
       const qty = Number(item.quantity) || 0;
       if (qty <= 0) continue;
 
       const prodMeta = productMap.get(item.productId);
+      const liveProductCost = prodMeta ? Number(prodMeta.costPrice) || 0 : 0;
       const unitPrice = Number(item.unitPrice) || 0;
       const lineGrossRevenue = Number(item.totalPrice) || unitPrice * qty;
-      const hasExplicitCost = typeof item.costPrice === 'number' && item.costPrice >= 0;
-      const unitCost = hasExplicitCost ? Number(item.costPrice) : (prodMeta ? Number(prodMeta.costPrice) || 0 : 0);
+      const recordedUnitCost =
+        typeof item.costPrice === 'number' && item.costPrice >= 0 ? Number(item.costPrice) : 0;
+      const hasExplicitCost = typeof item.costPrice === 'number' && item.costPrice > 0;
+      const unitCost = hasExplicitCost ? Number(item.costPrice) : liveProductCost;
       const lineCost = unitCost * qty;
+      const lineCostDelta = (unitCost - recordedUnitCost) * qty;
       const lineGrossProfit = lineGrossRevenue - lineCost;
       const allocatedDiscount = denominator > 0 ? saleDiscount * (lineGrossRevenue / denominator) : 0;
       const lineNetRevenue = lineGrossRevenue - allocatedDiscount;
       const lineNetProfit = lineGrossProfit - allocatedDiscount;
 
       detailedGrossProfitBeforeDiscount += lineGrossProfit;
+      orderCost += lineCost;
+      orderGrossProfit += lineGrossProfit;
+      orderItemsCount += qty;
+      orderCostDelta += lineCostDelta;
 
       const prodId = item.productId || item.productName;
       const categoryName = prodMeta?.category || 'General';
@@ -398,6 +431,7 @@ export async function getProfitAnalytics(storeId: string, options: ProfitAnalyti
         name: item.productName || prodMeta?.name || 'Unknown Product',
         sku,
         category: categoryName,
+        currentCostPrice: liveProductCost > 0 ? liveProductCost : unitCost,
         unitsSold: 0,
         grossRevenue: 0,
         discountAllocated: 0,
@@ -438,6 +472,32 @@ export async function getProfitAnalytics(storeId: string, options: ProfitAnalyti
       existingCat.netProfit += lineNetProfit;
       catAccMap.set(categoryName, existingCat);
     }
+
+    if (orderCostDelta !== 0) {
+      costDeltaTotal += orderCostDelta;
+      costDeltaByDay.set(dayKey, (costDeltaByDay.get(dayKey) || 0) + orderCostDelta);
+      const monthKey = dayKey.slice(0, 7);
+      costDeltaByMonth.set(monthKey, (costDeltaByMonth.get(monthKey) || 0) + orderCostDelta);
+    }
+
+    const orderRevenue = roundMoney(sale.total);
+    const orderTax = roundMoney(sale.taxAmount || 0);
+    const orderNetRev = Math.max(0, orderRevenue - orderTax);
+    const orderNetProfit = roundMoney(orderGrossProfit - saleDiscount);
+    orderBreakdownAll.push({
+      id: sale._id,
+      invoiceNo: sale.invoiceNo,
+      createdAt: sale.createdAt,
+      customerName: sale.customerName || 'Walk-in',
+      paymentMethod: sale.paymentMethod || 'Cash',
+      status: 'completed',
+      itemsCount: orderItemsCount,
+      revenue: orderRevenue,
+      cost: roundMoney(orderCost),
+      discount: roundMoney(saleDiscount),
+      netProfit: orderNetProfit,
+      marginPct: orderNetRev > 0 ? roundMoney((orderNetProfit / orderNetRev) * 100) : 0,
+    });
   }
 
   for (const { sale } of refundedSalesInRange) {
@@ -446,6 +506,52 @@ export async function getProfitAnalytics(storeId: string, options: ProfitAnalyti
     refundedCost += metrics.cost;
     refundedProfitReversed += metrics.profit;
     refundedDiscountReversed += metrics.discount;
+
+    const orderNetRev = Math.max(0, metrics.revenue - metrics.tax);
+    orderBreakdownAll.push({
+      id: sale._id,
+      invoiceNo: sale.invoiceNo,
+      createdAt: sale.createdAt,
+      customerName: sale.customerName || 'Walk-in',
+      paymentMethod: sale.paymentMethod || 'Cash',
+      status: 'refunded',
+      itemsCount: metrics.itemsSold,
+      revenue: metrics.revenue,
+      cost: metrics.cost,
+      discount: metrics.discount,
+      netProfit: roundMoney(-metrics.profit),
+      marginPct: orderNetRev > 0 ? roundMoney((-metrics.profit / orderNetRev) * 100) : 0,
+    });
+  }
+
+  orderBreakdownAll.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  const orderBreakdown = orderBreakdownAll.slice(0, 250);
+
+  if (costDeltaTotal !== 0) {
+    currentAgg.cost = roundMoney(currentAgg.cost + costDeltaTotal);
+    currentAgg.profit = roundMoney(currentAgg.profit - costDeltaTotal);
+    currentAgg.marginPct =
+      currentAgg.netRevenue > 0 ? roundMoney((currentAgg.profit / currentAgg.netRevenue) * 100) : 0;
+
+    for (const pt of dailySeries) {
+      const delta = costDeltaByDay.get(pt.periodKey) || 0;
+      if (delta !== 0) {
+        pt.cost = roundMoney(pt.cost + delta);
+        pt.profit = roundMoney(pt.profit - delta);
+        const netRev = Math.max(0, pt.revenue - pt.tax);
+        pt.marginPct = netRev > 0 ? roundMoney((pt.profit / netRev) * 100) : 0;
+      }
+    }
+
+    for (const pt of monthlySeries) {
+      const delta = costDeltaByMonth.get(pt.periodKey) || 0;
+      if (delta !== 0) {
+        pt.cost = roundMoney(pt.cost + delta);
+        pt.profit = roundMoney(pt.profit - delta);
+        const netRev = Math.max(0, pt.revenue - pt.tax);
+        pt.marginPct = netRev > 0 ? roundMoney((pt.profit / netRev) * 100) : 0;
+      }
+    }
   }
 
   const productBreakdown = Array.from(prodAccMap.values())
@@ -457,6 +563,7 @@ export async function getProfitAnalytics(storeId: string, options: ProfitAnalyti
         name: p.name,
         sku: p.sku,
         category: p.category,
+        currentCostPrice: roundMoney(p.currentCostPrice),
         unitsSold: p.unitsSold,
         grossRevenue: roundMoney(p.grossRevenue),
         discountAllocated: roundMoney(p.discountAllocated),
@@ -575,6 +682,7 @@ export async function getProfitAnalytics(storeId: string, options: ProfitAnalyti
     ).sort(),
     categoryBreakdown,
     productBreakdown,
+    orderBreakdown,
     missingCostProductsCount,
   };
 }

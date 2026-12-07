@@ -8,11 +8,16 @@ import {
   EyeOff,
   RefreshCw,
   WifiOff,
+  ArrowLeft,
 } from 'lucide-react';
 import { usePos } from '../context/PosContext';
 import { ShopMasterLogo } from '../components/ShopMasterLogo';
 
-export const LoginScreen: React.FC = () => {
+interface LoginScreenProps {
+  onBackToLanding?: () => void;
+}
+
+export const LoginScreen: React.FC<LoginScreenProps> = ({ onBackToLanding }) => {
   const { loginWithCredentials, suspendedAlertMessage, sessionNoticeMessage, setSessionNoticeMessage } = usePos();
   const [number, setNumber] = useState('');
   const [password, setPassword] = useState('');
@@ -48,6 +53,18 @@ export const LoginScreen: React.FC = () => {
   return (
     <div className="min-h-screen bg-slate-100 flex flex-col justify-center items-center p-4 selection:bg-blue-100 selection:text-blue-900 font-sans">
       <div className="w-full max-w-md bg-white rounded-3xl border border-slate-200 shadow-xl p-6 sm:p-8 space-y-6 animate-in fade-in zoom-in-95 duration-200">
+        {onBackToLanding && (
+          <div className="flex items-center justify-start -mt-1">
+            <button
+              type="button"
+              onClick={onBackToLanding}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-[#0052FF] transition-colors cursor-pointer py-1"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>হোম পেজে ফিরুন</span>
+            </button>
+          </div>
+        )}
         {/* Brand logo & title */}
         <div className="text-center space-y-2">
           <div className="w-16 h-16 rounded-2xl bg-white border border-slate-200/80 flex items-center justify-center mx-auto shadow-md shadow-blue-500/10 p-2">

@@ -36,7 +36,7 @@ export function computeSaleMetrics(sale: SaleDoc, productCostMap?: Map<string, n
     const qty = Number(item.quantity) || 0;
     const unitPrice = Number(item.unitPrice) || 0;
     const fallbackCost = productCostMap?.get(item.productId) ?? 0;
-    const itemCost = typeof item.costPrice === 'number' && item.costPrice >= 0 ? item.costPrice : fallbackCost;
+    const itemCost = typeof item.costPrice === 'number' && item.costPrice > 0 ? item.costPrice : fallbackCost;
     cost += itemCost * qty;
     grossItemProfit += (unitPrice - itemCost) * qty;
     itemsSold += qty;

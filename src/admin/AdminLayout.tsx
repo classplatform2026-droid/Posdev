@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { usePos } from '../context/PosContext';
-import { api } from '../services/api';
+import { api, invalidateClientCache } from '../services/api';
+import { subscribeToRealtimeEvent } from '../services/socket';
 import { AdminSidebar } from './AdminSidebar';
 import { AdminTopHeader, AdminNotification } from './AdminTopHeader';
 import { AdminMobileBottomNav } from './AdminMobileBottomNav';
@@ -22,6 +23,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
   const [selectedShopIdForDetails, setSelectedShopIdForDetails] = useState<string | null>(null);
   const [billingSubTab, setBillingSubTab] = useState<'payments' | 'plans'>('payments');
   const [selectedPaymentForReview, setSelectedPaymentForReview] = useState<any | null>(null);
+  const [selectedTicketIdForSupport, setSelectedTicketIdForSupport] = useState<string | null>(null);
   const [openPaymentAddModal, setOpenPaymentAddModal] = useState(false);
   const [openSupportNoticeModal, setOpenSupportNoticeModal] = useState(false);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'danger' } | null>(null);
@@ -29,62 +31,107 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
   const [pendingPaymentsCount, setPendingPaymentsCount] = useState(0);
   const [openTicketsCount, setOpenTicketsCount] = useState(0);
 
-  const handleNavigateToSupport = (openNoticeModal = false) => {
+  const handleNavigateToSupport = useCallback((openNoticeModal = false, ticketId?: string) => {
     if (openNoticeModal) setOpenSupportNoticeModal(true);
+    if (ticketId) setSelectedTicketIdForSupport(ticketId);
     setCurrentTab('support');
-  };
+  }, []);
 
-  const handleNavigateToShops = (shopId?: string) => {
+  const handleNavigateToShops = useCallback((shopId?: string) => {
     if (shopId) {
       setSelectedShopIdForDetails(shopId);
     }
     setCurrentTab('shops');
-  };
+  }, []);
 
-  const handleNavigateToBilling = (subTab: 'payments' | 'plans' = 'payments', payment?: any, openAdd?: boolean) => {
+  const handleNavigateToBilling = useCallback((subTab: 'payments' | 'plans' = 'payments', payment?: any, openAdd?: boolean) => {
     setBillingSubTab(subTab);
     if (payment) setSelectedPaymentForReview(payment);
     if (openAdd) setOpenPaymentAddModal(true);
     setCurrentTab('billing');
-  };
+  }, []);
+
+  const refreshAdminAlerts = useCallback(async () => {
+    try {
+      const [metricsRes, supportRes] = await Promise.all([
+        api.getAdminMetrics().catch(() => null),
+        api.getAdminSupport().catch(() => null),
+      ]);
+      if (!metricsRes && !supportRes) return;
+
+      const notifs: AdminNotification[] = [];
+      const pendingList = metricsRes?.pendingPayments || [];
+      setPendingPaymentsCount(metricsRes?.stats?.pendingPayments ?? pendingList.length);
+
+      const allTickets: any[] = supportRes?.tickets || [];
+      const activeTickets = allTickets.filter((t) => t.status === 'open' || t.status === 'in_progress');
+      setOpenTicketsCount(supportRes ? activeTickets.length : (metricsRes?.stats?.openTickets ?? 0));
+
+      pendingList.forEach((p: any) => {
+        notifs.push({
+          id: `pay-${p._id || p.id}`,
+          title: `Payment Review: ${p.shop || p.storeName || 'Shop'}`,
+          message: `${p.method || 'bKash'} ${p.amount || ''} (TrxID: ${p.transactionId || 'N/A'}) awaits verification.`,
+          type: 'payment',
+          time: p.date || 'Pending',
+          actionLabel: 'Review Payment',
+          onAction: () => handleNavigateToBilling('payments', p),
+        });
+      });
+
+      activeTickets.forEach((t: any) => {
+        const ticketId = t._id || t.id || '';
+        const shortId = ticketId.slice(-6).toUpperCase();
+        const messages = Array.isArray(t.messages) ? t.messages : [];
+        const latestMsg = messages.length > 0 ? messages[messages.length - 1] : null;
+        const versionKey = t.updatedAt || t.createdAt || messages.length;
+        notifs.push({
+          id: `ticket-${ticketId}-${t.status}-${versionKey}`,
+          title: `Ticket #${shortId}: ${t.storeName || 'Shop'}`,
+          message: latestMsg?.text ? `${t.subject} — ${latestMsg.text}` : t.subject || 'Open support request',
+          type: 'support',
+          time: t.priority === 'high' ? 'Priority' : t.status === 'in_progress' ? 'In Progress' : 'Open',
+          actionLabel: 'Open Ticket',
+          onAction: () => handleNavigateToSupport(false, ticketId),
+        });
+      });
+
+      setAdminNotifications(notifs);
+    } catch {
+      // Non-blocking fallback
+    }
+  }, [handleNavigateToBilling, handleNavigateToSupport]);
 
   useEffect(() => {
-    api.getAdminMetrics()
-      .then((res) => {
-        if (!res) return;
-        const notifs: AdminNotification[] = [];
-        const pendingList = res.pendingPayments || [];
-        setPendingPaymentsCount(res.stats?.pendingPayments ?? pendingList.length);
-        setOpenTicketsCount(res.stats?.openTickets ?? 0);
+    refreshAdminAlerts();
 
-        if (pendingList.length > 0) {
-          pendingList.forEach((p: any) => {
-            notifs.push({
-              id: `pay-${p._id || p.id}`,
-              title: `Payment Review: ${p.shop || p.storeName || 'Shop'}`,
-              message: `${p.method || 'bKash'} ${p.amount || ''} (TrxID: ${p.transactionId || 'N/A'}) awaits verification.`,
-              type: 'payment',
-              time: 'Pending',
-              actionLabel: 'Review Payment',
-              onAction: () => handleNavigateToBilling('payments', p),
-            });
-          });
-        }
-        if (res.stats?.openTickets && res.stats.openTickets > 0) {
-          notifs.push({
-            id: 'support-open-tickets',
-            title: `${res.stats.openTickets} Open Support Tickets`,
-            message: `Shop owners have ${res.stats.openTickets} open support request(s).`,
-            type: 'support',
-            time: 'Support',
-            actionLabel: 'Open Support Inbox',
-            onAction: () => handleNavigateToSupport(false),
-          });
-        }
-        setAdminNotifications(notifs);
-      })
-      .catch(() => {});
-  }, []);
+    const handleRealtimeRefresh = () => {
+      invalidateClientCache('/api/admin');
+      refreshAdminAlerts();
+    };
+
+    const unsubPaySub = subscribeToRealtimeEvent('PAYMENT_SUBMITTED', handleRealtimeRefresh);
+    const unsubPayStatus = subscribeToRealtimeEvent('PAYMENT_STATUS_CHANGED', handleRealtimeRefresh);
+    const unsubTicketUpdated = subscribeToRealtimeEvent('TICKET_UPDATED', handleRealtimeRefresh);
+    const unsubTicketCreated = subscribeToRealtimeEvent('ticket:created', handleRealtimeRefresh);
+    const unsubTicketLegacy = subscribeToRealtimeEvent('ticket:updated', handleRealtimeRefresh);
+    const unsubStoreStatus = subscribeToRealtimeEvent('STORE_STATUS_CHANGED', handleRealtimeRefresh);
+
+    const handleFocus = () => {
+      refreshAdminAlerts();
+    };
+    window.addEventListener('focus', handleFocus);
+
+    return () => {
+      window.removeEventListener('focus', handleFocus);
+      unsubPaySub();
+      unsubPayStatus();
+      unsubTicketUpdated();
+      unsubTicketCreated();
+      unsubTicketLegacy();
+      unsubStoreStatus();
+    };
+  }, [refreshAdminAlerts]);
 
   const showToast = (message: string, type: 'success' | 'danger' = 'success') => {
     setToast({ message, type });
@@ -103,6 +150,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
     }
     if (tab !== 'support') {
       setOpenSupportNoticeModal(false);
+      setSelectedTicketIdForSupport(null);
     }
   };
 
@@ -126,6 +174,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
           searchPlaceholder={`Search ${currentTab}...`}
           adminName={currentUser?.name || 'Admin Manager'}
           adminRole={currentUser?.role === 'SuperAdmin' ? 'Super Admin' : 'Platform Admin'}
+          adminScopeId={currentUser?.id || 'admin'}
           notifications={adminNotifications}
           onLogout={logoutUser}
         />
@@ -162,6 +211,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
               onClearAddModal={() => setOpenPaymentAddModal(false)}
               onClearReviewPayment={() => setSelectedPaymentForReview(null)}
               onShowToast={showToast}
+              onAlertsChanged={refreshAdminAlerts}
             />
           )}
 
@@ -169,8 +219,11 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
             <AdminSupportScreen
               searchQuery={headerSearch}
               initialOpenNoticeModal={openSupportNoticeModal}
+              initialSelectedTicketId={selectedTicketIdForSupport}
               onClearNoticeModal={() => setOpenSupportNoticeModal(false)}
+              onClearSelectedTicket={() => setSelectedTicketIdForSupport(null)}
               onShowToast={showToast}
+              onAlertsChanged={refreshAdminAlerts}
             />
           )}
 

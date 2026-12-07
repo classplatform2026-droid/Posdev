@@ -197,6 +197,7 @@ class CacheService {
 
   invalidateSupport(): void {
     this.invalidatePattern('admin:support');
+    this.del('admin:metrics');
   }
 
   invalidateSettings(): void {

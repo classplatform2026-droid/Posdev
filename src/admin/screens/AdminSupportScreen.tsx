@@ -11,21 +11,28 @@ import {
   Megaphone,
   X,
 } from 'lucide-react';
-import { api } from '../../services/api';
+import { api, invalidateClientCache } from '../../services/api';
+import { subscribeToRealtimeEvent } from '../../services/socket';
 import { AdminNoticeItem, AdminTicketItem } from '../types';
 
 interface AdminSupportScreenProps {
   searchQuery?: string;
   initialOpenNoticeModal?: boolean;
+  initialSelectedTicketId?: string | null;
   onClearNoticeModal?: () => void;
+  onClearSelectedTicket?: () => void;
   onShowToast?: (msg: string, type?: 'success' | 'danger') => void;
+  onAlertsChanged?: () => void;
 }
 
 export const AdminSupportScreen: React.FC<AdminSupportScreenProps> = ({
   searchQuery = '',
   initialOpenNoticeModal = false,
+  initialSelectedTicketId = null,
   onClearNoticeModal,
+  onClearSelectedTicket,
   onShowToast,
+  onAlertsChanged,
 }) => {
   const [activeView, setActiveView] = useState<'tickets' | 'notices'>('tickets');
   const [tickets, setTickets] = useState<AdminTicketItem[]>([]);
@@ -89,7 +96,32 @@ export const AdminSupportScreen: React.FC<AdminSupportScreenProps> = ({
 
   useEffect(() => {
     fetchNoticesAndStores();
+
+    const handleRealtimeTicket = () => {
+      invalidateClientCache('/api/admin/support');
+      fetchTickets();
+    };
+    const unsubTicketUpdated = subscribeToRealtimeEvent('TICKET_UPDATED', handleRealtimeTicket);
+    const unsubTicketCreated = subscribeToRealtimeEvent('ticket:created', handleRealtimeTicket);
+    const unsubTicketLegacy = subscribeToRealtimeEvent('ticket:updated', handleRealtimeTicket);
+
+    return () => {
+      unsubTicketUpdated();
+      unsubTicketCreated();
+      unsubTicketLegacy();
+    };
   }, []);
+
+  useEffect(() => {
+    if (initialSelectedTicketId && tickets.length > 0) {
+      const match = tickets.find((t) => t._id === initialSelectedTicketId);
+      if (match) {
+        setActiveView('tickets');
+        setSelectedTicket(match);
+        onClearSelectedTicket?.();
+      }
+    }
+  }, [initialSelectedTicketId, tickets]);
 
   useEffect(() => {
     if (initialOpenNoticeModal) {
@@ -108,6 +140,7 @@ export const AdminSupportScreen: React.FC<AdminSupportScreenProps> = ({
       setReplyText('');
       onShowToast?.('Reply sent.', 'success');
       fetchTickets();
+      onAlertsChanged?.();
     } catch (err) {
       onShowToast?.((err as Error).message || 'Failed to send reply.', 'danger');
     } finally {
@@ -123,6 +156,7 @@ export const AdminSupportScreen: React.FC<AdminSupportScreenProps> = ({
       if (res?.ticket) setSelectedTicket(res.ticket);
       onShowToast?.(`Ticket marked as ${newStatus.replace('_', ' ')}.`, 'success');
       fetchTickets();
+      onAlertsChanged?.();
     } catch (err) {
       onShowToast?.((err as Error).message || 'Failed to update status.', 'danger');
     } finally {

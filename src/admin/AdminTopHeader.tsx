@@ -29,6 +29,7 @@ interface AdminTopHeaderProps {
   searchPlaceholder?: string;
   adminName?: string;
   adminRole?: string;
+  adminScopeId?: string;
   notifications?: AdminNotification[];
   onLogout?: () => void;
 }
@@ -39,19 +40,30 @@ export const AdminTopHeader: React.FC<AdminTopHeaderProps> = ({
   searchPlaceholder = 'Search shops, payments, or tickets...',
   adminName = 'Admin Manager',
   adminRole = 'Super Admin',
+  adminScopeId = 'admin',
   notifications = [],
   onLogout,
 }) => {
+  const readStorageKey = `shoppos_admin_read_notifs_${adminScopeId}`;
   const [notifOpen, setNotifOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [readIds, setReadIds] = useState<Set<string>>(() => {
     try {
-      const saved = localStorage.getItem('shoppos_admin_read_notifs');
+      const saved = localStorage.getItem(readStorageKey);
       return saved ? new Set(JSON.parse(saved)) : new Set();
     } catch {
       return new Set();
     }
   });
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(readStorageKey);
+      setReadIds(saved ? new Set(JSON.parse(saved)) : new Set());
+    } catch {
+      setReadIds(new Set());
+    }
+  }, [readStorageKey]);
 
   const notifRef = useRef<HTMLDivElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
@@ -71,22 +83,25 @@ export const AdminTopHeader: React.FC<AdminTopHeaderProps> = ({
 
   const unreadCount = notifications.filter((n) => !readIds.has(n.id)).length;
 
+  const persistReadIds = (next: Set<string>) => {
+    const trimmed = Array.from(next).slice(-200);
+    try {
+      localStorage.setItem(readStorageKey, JSON.stringify(trimmed));
+    } catch {}
+  };
+
   const markAllRead = () => {
     const next = new Set(readIds);
     notifications.forEach((n) => next.add(n.id));
     setReadIds(next);
-    try {
-      localStorage.setItem('shoppos_admin_read_notifs', JSON.stringify(Array.from(next)));
-    } catch {}
+    persistReadIds(next);
   };
 
   const markSingleRead = (id: string) => {
     const next = new Set(readIds);
     next.add(id);
     setReadIds(next);
-    try {
-      localStorage.setItem('shoppos_admin_read_notifs', JSON.stringify(Array.from(next)));
-    } catch {}
+    persistReadIds(next);
   };
 
   const initials = adminName
@@ -144,7 +159,7 @@ export const AdminTopHeader: React.FC<AdminTopHeaderProps> = ({
           </button>
 
           {notifOpen && (
-            <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white rounded-xl shadow-lg border border-slate-200/90 z-50 overflow-hidden">
+            <div className="absolute right-0 mt-2 w-[calc(100vw-1.5rem)] max-w-96 sm:w-96 bg-white rounded-xl shadow-lg border border-slate-200/90 z-50 overflow-hidden">
               <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <h4 className="text-xs font-semibold text-slate-900">Action Queue</h4>
@@ -161,7 +176,7 @@ export const AdminTopHeader: React.FC<AdminTopHeaderProps> = ({
                     className="text-[11px] font-medium text-blue-600 hover:underline flex items-center gap-1 cursor-pointer"
                   >
                     <CheckCheck className="w-3.5 h-3.5" />
-                    <span>Mark read</span>
+                    <span>Mark all read</span>
                   </button>
                 )}
               </div>
@@ -177,9 +192,8 @@ export const AdminTopHeader: React.FC<AdminTopHeaderProps> = ({
                   notifications.map((n) => {
                     const isRead = readIds.has(n.id);
                     return (
-                      <button
+                      <div
                         key={n.id}
-                        type="button"
                         onClick={() => {
                           markSingleRead(n.id);
                           if (n.onAction) n.onAction();
@@ -189,13 +203,16 @@ export const AdminTopHeader: React.FC<AdminTopHeaderProps> = ({
                           isRead ? 'bg-white hover:bg-slate-50 opacity-75' : 'bg-blue-50/35 hover:bg-blue-50/70'
                         }`}
                       >
-                        <div className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
+                        <div className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 relative ${
                           n.type === 'payment' ? 'bg-amber-50 text-amber-600' : 'bg-blue-50 text-blue-600'
                         }`}>
                           {n.type === 'payment' ? (
                             <CreditCard className="w-3.5 h-3.5" />
                           ) : (
                             <Headphones className="w-3.5 h-3.5" />
+                          )}
+                          {!isRead && (
+                            <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-blue-600 ring-2 ring-white" />
                           )}
                         </div>
                         <div className="flex-1 min-w-0">
@@ -204,14 +221,30 @@ export const AdminTopHeader: React.FC<AdminTopHeaderProps> = ({
                             <span className="text-[10px] text-slate-400 shrink-0">{n.time}</span>
                           </div>
                           <p className="text-[11px] text-slate-600 mt-0.5 line-clamp-2">{n.message}</p>
-                          {n.actionLabel && (
-                            <span className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-medium text-blue-600">
-                              <span>{n.actionLabel}</span>
-                              <ArrowRight className="w-3 h-3" />
-                            </span>
-                          )}
+                          <div className="mt-1.5 flex items-center justify-between gap-2">
+                            {n.actionLabel ? (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600">
+                                <span>{n.actionLabel}</span>
+                                <ArrowRight className="w-3 h-3" />
+                              </span>
+                            ) : (
+                              <span />
+                            )}
+                            {!isRead && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  markSingleRead(n.id);
+                                }}
+                                className="text-[10px] font-semibold text-blue-600 hover:underline cursor-pointer"
+                              >
+                                Mark read
+                              </button>
+                            )}
+                          </div>
                         </div>
-                      </button>
+                      </div>
                     );
                   })
                 )}
