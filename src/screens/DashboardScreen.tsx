@@ -10,6 +10,9 @@ import {
   ExternalLink,
   Receipt,
   CheckCircle2,
+  Lock,
+  Crown,
+  Archive,
 } from 'lucide-react';
 import { usePos } from '../context/PosContext';
 import { ProductThumb } from '../components/ProductThumb';
@@ -21,6 +24,7 @@ type DateFilterOption =
   | 'Last 7 Days'
   | 'Last 30 Days'
   | 'This Month'
+  | 'This Year'
   | 'All Time';
 
 interface ChartPoint {
@@ -142,11 +146,15 @@ export const DashboardScreen: React.FC = () => {
     products,
     customers,
     storeInfo,
+    analyticsSummary,
+    canUseFeature,
     currentUser,
     setActiveScreen,
     setSelectedSaleForReceipt,
     refreshAllData,
   } = usePos();
+
+  const profitAnalyticsAllowed = canUseFeature('profit_analytics');
 
   const [dateFilter, setDateFilter] = useState<DateFilterOption>('Today');
   const [dateDropdownOpen, setDateDropdownOpen] = useState(false);
@@ -223,7 +231,8 @@ export const DashboardScreen: React.FC = () => {
     'Last 7 Days': { label: 'গত ৭ দিন', comparison: 'পূর্বের ৭ দিনের তুলনায়' },
     'Last 30 Days': { label: 'গত ৩০ দিন', comparison: 'পূর্বের ৩০ দিনের তুলনায়' },
     'This Month': { label: 'চলতি মাস', comparison: 'গত মাসের তুলনায়' },
-    'All Time': { label: 'সর্বমোট', comparison: 'সর্বকালীন হিসাব' },
+    'This Year': { label: 'চলতি বছর', comparison: 'বার্ষিক স্থায়ী সামারি' },
+    'All Time': { label: 'সর্বমোট', comparison: 'সর্বকালীন স্থায়ী সামারি' },
   };
 
   const { filteredSales, previousPeriodSales } = useMemo(() => {
@@ -257,6 +266,11 @@ export const DashboardScreen: React.FC = () => {
         prevStart = new Date(now.getFullYear(), now.getMonth() - 1, 1, 0, 0, 0, 0);
         prevEnd = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59, 999);
         break;
+      case 'This Year':
+        start = new Date(now.getFullYear(), 0, 1, 0, 0, 0, 0);
+        prevStart = new Date(now.getFullYear() - 1, 0, 1, 0, 0, 0, 0);
+        prevEnd = new Date(now.getFullYear() - 1, 11, 31, 23, 59, 59, 999);
+        break;
       case 'All Time':
         start = new Date(0);
         end = new Date(8640000000000000);
@@ -284,15 +298,44 @@ export const DashboardScreen: React.FC = () => {
     return { filteredSales: currentList, previousPeriodSales: prevList };
   }, [allCompletedSales, dateFilter]);
 
-  const salesTotal = useMemo(
+  // Permanent Summary Resolution (preserves All-Time, Yearly, Monthly, and Daily totals even after detailed records expire)
+  const summaryBucketForFilter = useMemo(() => {
+    if (!analyticsSummary) return null;
+    if (dateFilter === 'Today') return analyticsSummary.today;
+    if (dateFilter === 'Yesterday') return analyticsSummary.yesterday;
+    if (dateFilter === 'This Month') return analyticsSummary.thisMonth;
+    if (dateFilter === 'This Year') return analyticsSummary.thisYear;
+    if (dateFilter === 'All Time') return analyticsSummary.allTime;
+    return null;
+  }, [analyticsSummary, dateFilter]);
+
+  const usesArchivedSummary = useMemo(() => {
+    if (!summaryBucketForFilter) return false;
+    if (dateFilter === 'This Year' || dateFilter === 'All Time') {
+      return Boolean(analyticsSummary?.historyMeta?.hasArchivedSummaries);
+    }
+    return false;
+  }, [summaryBucketForFilter, dateFilter, analyticsSummary?.historyMeta?.hasArchivedSummaries]);
+
+  const detailedSalesTotal = useMemo(
     () => filteredSales.reduce((acc, s) => acc + (s.total || 0), 0),
     [filteredSales]
   );
 
-  const prevSalesTotal = useMemo(
-    () => previousPeriodSales.reduce((acc, s) => acc + (s.total || 0), 0),
-    [previousPeriodSales]
-  );
+  const salesTotal = useMemo(() => {
+    if (summaryBucketForFilter && (summaryBucketForFilter.totalRevenue > 0 || detailedSalesTotal === 0)) {
+      return Math.max(summaryBucketForFilter.totalRevenue, detailedSalesTotal);
+    }
+    return detailedSalesTotal;
+  }, [summaryBucketForFilter, detailedSalesTotal]);
+
+  const prevSalesTotal = useMemo(() => {
+    if (analyticsSummary) {
+      if (dateFilter === 'Today') return analyticsSummary.yesterday?.totalRevenue || 0;
+      if (dateFilter === 'This Month') return analyticsSummary.lastMonth?.totalRevenue || 0;
+    }
+    return previousPeriodSales.reduce((acc, s) => acc + (s.total || 0), 0);
+  }, [analyticsSummary, dateFilter, previousPeriodSales]);
 
   const salesGrowthPercent = useMemo(() => {
     if (prevSalesTotal <= 0) return salesTotal > 0 ? 100 : 0;
@@ -300,6 +343,15 @@ export const DashboardScreen: React.FC = () => {
   }, [salesTotal, prevSalesTotal]);
 
   const { profitTotal, costTotal } = useMemo(() => {
+    if (!profitAnalyticsAllowed) {
+      return { profitTotal: 0, costTotal: 0 };
+    }
+    if (summaryBucketForFilter && typeof summaryBucketForFilter.totalProfit === 'number' && (dateFilter === 'This Year' || dateFilter === 'All Time' || summaryBucketForFilter.totalTransactions >= filteredSales.length)) {
+      return {
+        profitTotal: Math.round(summaryBucketForFilter.totalProfit),
+        costTotal: Math.round(summaryBucketForFilter.totalCost || 0),
+      };
+    }
     let totalProfit = 0;
     let totalCost = 0;
     filteredSales.forEach((s) => {
@@ -317,24 +369,31 @@ export const DashboardScreen: React.FC = () => {
       totalCost += saleCost;
     });
     return { profitTotal: Math.round(totalProfit), costTotal: Math.round(totalCost) };
-  }, [filteredSales, productCostMap]);
+  }, [profitAnalyticsAllowed, summaryBucketForFilter, dateFilter, filteredSales, productCostMap]);
 
-  const netSalesRevenue = useMemo(
-    () => filteredSales.reduce((acc, s) => acc + Math.max(0, (s.total || 0) - (s.taxAmount || 0)), 0),
-    [filteredSales]
-  );
+  const netSalesRevenue = useMemo(() => {
+    if (summaryBucketForFilter && summaryBucketForFilter.totalTransactions >= filteredSales.length) {
+      return Math.max(0, summaryBucketForFilter.totalRevenue - (summaryBucketForFilter.totalTax || 0));
+    }
+    return filteredSales.reduce((acc, s) => acc + Math.max(0, (s.total || 0) - (s.taxAmount || 0)), 0);
+  }, [summaryBucketForFilter, filteredSales]);
 
   const profitMarginPercent = useMemo(() => {
-    if (netSalesRevenue <= 0) return 0;
+    if (!profitAnalyticsAllowed || netSalesRevenue <= 0) return 0;
     return Math.round((profitTotal / netSalesRevenue) * 100);
-  }, [profitTotal, netSalesRevenue]);
+  }, [profitAnalyticsAllowed, profitTotal, netSalesRevenue]);
 
   const missingCostCount = useMemo(
     () => products.filter((p) => typeof p.costPrice !== 'number' || p.costPrice <= 0).length,
     [products]
   );
 
-  const ordersCount = filteredSales.length;
+  const ordersCount = useMemo(() => {
+    if (summaryBucketForFilter && summaryBucketForFilter.totalTransactions >= filteredSales.length) {
+      return summaryBucketForFilter.totalTransactions;
+    }
+    return filteredSales.length;
+  }, [summaryBucketForFilter, filteredSales.length]);
   const averageOrderValue = useMemo(
     () => (ordersCount > 0 ? Math.round(salesTotal / ordersCount) : 0),
     [salesTotal, ordersCount]
@@ -447,19 +506,64 @@ export const DashboardScreen: React.FC = () => {
           )
         );
       }
+    } else if (dateFilter === 'This Year') {
+      const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      const curYear = now.getFullYear();
+      const monthlyMap = new Map((analyticsSummary?.monthlySeries || []).map((m) => [m.periodKey, m]));
+      for (let mon = 0; mon < 12; mon++) {
+        const key = `${curYear}-${String(mon + 1).padStart(2, '0')}`;
+        const sumEntry = monthlyMap.get(key);
+        if (sumEntry) {
+          points.push({
+            id: `y-${key}`,
+            dayLabel: monthNames[mon],
+            dateShort: `${curYear}`,
+            sales: sumEntry.totalRevenue,
+            profit: typeof sumEntry.totalProfit === 'number' ? Math.round(sumEntry.totalProfit) : 0,
+            orders: sumEntry.totalTransactions,
+            isHighlight: mon === now.getMonth(),
+          });
+        } else {
+          const startMs = new Date(curYear, mon, 1, 0, 0, 0, 0).getTime();
+          const endMs = new Date(curYear, mon + 1, 0, 23, 59, 59, 999).getTime();
+          const matching = allCompletedSales.filter((s) => {
+            const t = new Date(s.createdAt).getTime();
+            return t >= startMs && t <= endMs;
+          });
+          points.push(buildBucket(`y-${key}`, monthNames[mon], `${curYear}`, matching, mon === now.getMonth()));
+        }
+      }
     } else if (dateFilter === 'All Time') {
       const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-      for (let m = 5; m >= 0; m--) {
-        const d = new Date(now.getFullYear(), now.getMonth() - m, 1);
-        const y = d.getFullYear();
-        const mon = d.getMonth();
-        const startMs = new Date(y, mon, 1, 0, 0, 0, 0).getTime();
-        const endMs = new Date(y, mon + 1, 0, 23, 59, 59, 999).getTime();
-        const matching = allCompletedSales.filter((s) => {
-          const t = new Date(s.createdAt).getTime();
-          return t >= startMs && t <= endMs;
+      const monthlySeries = analyticsSummary?.monthlySeries || [];
+      if (monthlySeries.length > 0) {
+        const recentMonths = [...monthlySeries].sort((a, b) => a.periodKey.localeCompare(b.periodKey)).slice(-6);
+        points = recentMonths.map((m, idx) => {
+          const [yStr, mStr] = m.periodKey.split('-');
+          const mIdx = Math.max(0, Math.min(11, Number(mStr) - 1));
+          return {
+            id: `ms-${m.periodKey}`,
+            dayLabel: monthNames[mIdx] || m.periodKey,
+            dateShort: yStr || '',
+            sales: m.totalRevenue,
+            profit: typeof m.totalProfit === 'number' ? Math.round(m.totalProfit) : 0,
+            orders: m.totalTransactions,
+            isHighlight: idx === recentMonths.length - 1,
+          };
         });
-        points.push(buildBucket(`m-${y}-${mon}`, monthNames[mon], `${y}`, matching, m === 0));
+      } else {
+        for (let m = 5; m >= 0; m--) {
+          const d = new Date(now.getFullYear(), now.getMonth() - m, 1);
+          const y = d.getFullYear();
+          const mon = d.getMonth();
+          const startMs = new Date(y, mon, 1, 0, 0, 0, 0).getTime();
+          const endMs = new Date(y, mon + 1, 0, 23, 59, 59, 999).getTime();
+          const matching = allCompletedSales.filter((s) => {
+            const t = new Date(s.createdAt).getTime();
+            return t >= startMs && t <= endMs;
+          });
+          points.push(buildBucket(`m-${y}-${mon}`, monthNames[mon], `${y}`, matching, m === 0));
+        }
       }
     } else {
       const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -492,7 +596,7 @@ export const DashboardScreen: React.FC = () => {
       bestPointLabel: best?.dayLabel || '',
       bestPointSales: best?.sales || 0,
     };
-  }, [dateFilter, filteredSales, allCompletedSales, productCostMap]);
+  }, [dateFilter, filteredSales, allCompletedSales, productCostMap, analyticsSummary]);
 
   // Smooth Area Chart geometry
   const AREA_WIDTH = 640;
@@ -520,14 +624,25 @@ export const DashboardScreen: React.FC = () => {
       Card: { total: 0, count: 0, color: '#0EA5E9', dotClass: 'bg-sky-500' },
     };
 
-    filteredSales.forEach((s) => {
-      const m = s.paymentMethod || 'Cash';
-      if (!stats[m]) {
-        stats[m] = { total: 0, count: 0, color: '#64748B', dotClass: 'bg-slate-500' };
-      }
-      stats[m].total += s.total || 0;
-      stats[m].count += 1;
-    });
+    if (summaryBucketForFilter && summaryBucketForFilter.totalRevenue >= filteredSales.reduce((a, s) => a + (s.total || 0), 0)) {
+      Object.entries(summaryBucketForFilter.paymentBreakdown || {}).forEach(([method, total]) => {
+        const m = method || 'Cash';
+        if (!stats[m]) {
+          stats[m] = { total: 0, count: 0, color: '#64748B', dotClass: 'bg-slate-500' };
+        }
+        stats[m].total += Number(total) || 0;
+        if (Number(total) > 0) stats[m].count += 1;
+      });
+    } else {
+      filteredSales.forEach((s) => {
+        const m = s.paymentMethod || 'Cash';
+        if (!stats[m]) {
+          stats[m] = { total: 0, count: 0, color: '#64748B', dotClass: 'bg-slate-500' };
+        }
+        stats[m].total += s.total || 0;
+        stats[m].count += 1;
+      });
+    }
 
     // Keep core methods (Cash, bKash, Nagad, Due) + Card only if used
     return Object.entries(stats)
@@ -540,7 +655,7 @@ export const DashboardScreen: React.FC = () => {
         dotClass: data.dotClass,
         percent: salesTotal > 0 ? Math.round((data.total / salesTotal) * 100) : 0,
       }));
-  }, [filteredSales, salesTotal]);
+  }, [filteredSales, salesTotal, summaryBucketForFilter]);
 
   const CIRCLE_RADIUS = 44;
   const CIRCLE_CIRCUMFERENCE = 2 * Math.PI * CIRCLE_RADIUS;
@@ -701,6 +816,37 @@ export const DashboardScreen: React.FC = () => {
         </div>
       </div>
 
+      {/* Detailed vs Archived Summary Scope Indicator */}
+      {analyticsSummary?.historyMeta && (
+        <div className="bg-white rounded-2xl border border-slate-200/80 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 text-slate-600 flex-wrap">
+            <Archive className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+            <span>
+              <strong>Detailed History Window:</strong> Last {analyticsSummary.historyMeta.retentionDays} days (since{' '}
+              <span className="font-mono">{analyticsSummary.historyMeta.cutoffDateKey}</span>)
+            </span>
+            <span aria-hidden="true" className="text-slate-300">·</span>
+            {analyticsSummary.historyMeta.hasArchivedSummaries || usesArchivedSummary ? (
+              <span className="text-emerald-700 font-semibold">
+                Archived Historical Summary Active ({analyticsSummary.historyMeta.archivedSummaryTransactions.toLocaleString()} past orders · {storeInfo.currency}{' '}
+                {analyticsSummary.historyMeta.archivedSummaryRevenue.toLocaleString()} preserved)
+              </span>
+            ) : (
+              <span className="text-slate-500">
+                Permanent Long-Term Summary Active (totals preserved after {analyticsSummary.historyMeta.retentionDays}-day detail retention)
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveScreen('pricing')}
+            className="text-blue-600 hover:underline font-semibold cursor-pointer shrink-0"
+          >
+            {analyticsSummary.planName} Plan ({analyticsSummary.historyMeta.retentionDays}d history) →
+          </button>
+        </div>
+      )}
+
       {/* 4 Minimal Bento KPI Cards with Sparklines */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
         {/* Card 1: Total Sales */}
@@ -740,43 +886,93 @@ export const DashboardScreen: React.FC = () => {
           </div>
         </div>
 
-        {/* Card 2: Net Profit */}
-        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 flex flex-col justify-between gap-3">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <span className="text-xs font-medium text-slate-500">নিট লাভ</span>
-              <h3
-                className={`text-xl sm:text-2xl font-bold tracking-tight font-mono tabular-nums mt-1 ${
-                  profitTotal >= 0 ? 'text-emerald-700' : 'text-rose-600'
-                }`}
-              >
-                {profitTotal >= 0 ? '+' : ''}
-                {storeInfo.currency} {profitTotal.toLocaleString()}
-              </h3>
+        {/* Card 2: Net Profit (Gated on Free Plan) */}
+        {profitAnalyticsAllowed ? (
+          <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 flex flex-col justify-between gap-3">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-medium text-slate-500">নিট লাভ</span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveScreen('profit')}
+                    className="text-[11px] font-bold text-blue-600 hover:underline cursor-pointer"
+                  >
+                    বিস্তারিত →
+                  </button>
+                </div>
+                <h3
+                  className={`text-xl sm:text-2xl font-bold tracking-tight font-mono tabular-nums mt-1 ${
+                    profitTotal >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                  }`}
+                >
+                  {profitTotal >= 0 ? '+' : ''}
+                  {storeInfo.currency} {profitTotal.toLocaleString()}
+                </h3>
+              </div>
+              <MiniSparkline
+                values={dynamicChartData.points.map((p) => Math.max(0, p.profit))}
+                strokeColor="#16A34A"
+                gradientId="spark-profit"
+              />
             </div>
-            <MiniSparkline
-              values={dynamicChartData.points.map((p) => Math.max(0, p.profit))}
-              strokeColor="#16A34A"
-              gradientId="spark-profit"
-            />
+            <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+              <span className="font-mono tabular-nums truncate">
+                {profitMarginPercent}% মার্জিন · খরচ {storeInfo.currency}
+                {costTotal.toLocaleString()}
+              </span>
+              {missingCostCount > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setActiveScreen('products')}
+                  className="text-blue-600 hover:underline font-semibold shrink-0 cursor-pointer"
+                  title={`${missingCostCount}টি পণ্যে ক্রয় মূল্য নেই`}
+                >
+                  {missingCostCount}টির ক্রয়মূল্য দিন →
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setActiveScreen('profit')}
+                  className="text-blue-600 hover:underline font-semibold shrink-0 cursor-pointer"
+                >
+                  রিপোর্ট দেখুন →
+                </button>
+              )}
+            </div>
           </div>
-          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
-            <span className="font-mono tabular-nums">
-              {profitMarginPercent}% মার্জিন · খরচ {storeInfo.currency}
-              {costTotal.toLocaleString()}
-            </span>
-            {missingCostCount > 0 && (
-              <button
-                type="button"
-                onClick={() => setActiveScreen('products')}
-                className="text-blue-600 hover:underline font-semibold shrink-0 cursor-pointer"
-                title={`${missingCostCount}টি পণ্যে ক্রয় মূল্য নেই`}
-              >
-                {missingCostCount}টির ক্রয়মূল্য দিন →
-              </button>
-            )}
+        ) : (
+          <div className="bg-slate-50 rounded-2xl p-4 sm:p-5 border border-dashed border-slate-300 flex flex-col justify-between gap-3">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-600 flex items-center gap-1.5">
+                    <Lock className="w-3.5 h-3.5 text-amber-600" />
+                    <span>Profit Analytics</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveScreen('profit')}
+                    className="text-[11px] font-semibold text-blue-600 hover:underline cursor-pointer shrink-0"
+                  >
+                    প্রিভিউ →
+                  </button>
+                </div>
+                <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
+                  Net profit, margin %, and cost insights are unlocked on the Standard plan (৳399/mo).
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveScreen('pricing')}
+              className="w-full py-1.5 px-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Crown className="w-3 h-3" />
+              <span>Upgrade to Standard</span>
+            </button>
           </div>
-        </div>
+        )}
 
         {/* Card 3: Orders & Avg Order */}
         <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 flex flex-col justify-between gap-3">

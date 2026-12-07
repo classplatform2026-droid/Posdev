@@ -55,7 +55,8 @@
     visibility: hidden;
   }
 
-  #printable-receipt, #printable-receipt * {
+  #printable-receipt, #printable-receipt *,
+  #printable-profit-report, #printable-profit-report * {
     visibility: visible;
   }
 
@@ -66,6 +67,23 @@
     margin: 0;
     background: white !important;
     color: black !important;
+    box-shadow: none !important;
+    border: none !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  #printable-profit-report {
+    display: block !important;
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100% !important;
+    max-width: 210mm !important;
+    margin: 0 auto !important;
+    padding: 8mm 10mm !important;
+    background: white !important;
+    color: #0f172a !important;
     box-shadow: none !important;
     border: none !important;
     -webkit-print-color-adjust: exact;

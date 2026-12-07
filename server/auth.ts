@@ -119,7 +119,7 @@ export function requireAdmin(
   next();
 }
 
-export function requireActiveSubscription(
+export async function requireActiveSubscription(
   req: AuthRequest,
   res: Response,
   next: NextFunction
@@ -133,27 +133,19 @@ export function requireActiveSubscription(
     return res.status(401).json({ error: 'Store context required.', code: 'STORE_REQUIRED' });
   }
 
-  const sub = req.store.subscription;
-  if (!sub) {
-    return next();
+  if (req.store.status === 'suspended' || req.store.subscription?.status === 'suspended') {
+    return res.status(403).json({
+      error: 'Your store account has been suspended. Please contact support.',
+      code: 'ACCOUNT_SUSPENDED',
+    });
   }
 
-  const isExpired =
-    sub.status === 'expired' ||
-    sub.status === 'cancelled' ||
-    sub.status === 'pending' ||
-    (sub.expiryDate && new Date(sub.expiryDate).getTime() < Date.now());
-
-  if (isExpired) {
-    const statusText = sub.status === 'cancelled' ? 'cancelled' : sub.status === 'pending' ? 'pending approval' : 'expired';
-    return res.status(403).json({
-      error: `Your subscription is ${statusText}. Please renew or activate your plan to continue.`,
-      code: 'SUBSCRIPTION_EXPIRED',
-      subscription: {
-        ...sub,
-        status: sub.status === 'cancelled' ? 'cancelled' : sub.status === 'pending' ? 'pending' : 'expired',
-      },
-    });
+  try {
+    const { resolveAndSyncStoreSubscription } = await import('./services/subscriptionService.ts');
+    const resolved = await resolveAndSyncStoreSubscription(req.store, { persistDowngrade: true });
+    req.store = resolved.store;
+  } catch (err) {
+    console.warn('[Auth] Failed to resolve subscription status:', err);
   }
 
   next();

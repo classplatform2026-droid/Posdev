@@ -137,7 +137,7 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
     ownerEmail: '',
     ownerPassword: '123456',
     pin: '1234',
-    plan: 'Trial',
+    plan: 'Free',
     billingCycle: 'monthly' as 'monthly' | 'yearly',
     seedProducts: true,
   };
@@ -359,7 +359,7 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
         branch: newShop.branch?.trim() || 'Main Branch',
         address: newShop.address?.trim() || 'Dhaka, Bangladesh',
         currency: '৳',
-        plan: newShop.plan || 'Trial',
+        plan: newShop.plan || 'Free',
       };
       const res = await api.createAdminStore(payload);
       onShowToast?.(`Shop "${newShop.name}" created.`, 'success');
@@ -374,7 +374,7 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
           loginPhone: cleanPhone,
           loginPassword: newShop.ownerPassword || '123456',
           pin: newShop.pin || '1234',
-          plan: newShop.plan || 'Trial',
+          plan: newShop.plan || 'Free',
         }
       );
       setCredentialsModalOpen(true);
@@ -596,8 +596,8 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
   const planOptions = useMemo(() => {
     if (availablePlans.length > 0) return availablePlans;
     return [
-      { _id: 'plan_trial', name: 'Trial', price: 0, billingPeriod: '14 days' },
-      { _id: 'plan_standard', name: 'Standard', price: 999, billingPeriod: 'month' },
+      { _id: 'plan_free', name: 'Free', price: 0, billingPeriod: 'month' },
+      { _id: 'plan_standard', name: 'Standard', price: 399, billingPeriod: 'month' },
     ];
   }, [availablePlans]);
 
@@ -660,7 +660,7 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
               </div>
               <p className="text-xs text-slate-500 mt-0.5">
                 {store.branch || 'Main Branch'} · {store.storeType} · Plan:{' '}
-                <span className="font-semibold text-slate-700">{store.subscription?.plan || 'Trial'}</span>
+                <span className="font-semibold text-slate-700">{store.subscription?.plan || 'Free'}</span>
               </p>
             </div>
           </div>
@@ -865,7 +865,7 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
               <div className="grid grid-cols-2 gap-3 text-xs bg-slate-50 border border-slate-200/70 rounded-lg p-3.5">
                 <div>
                   <span className="text-slate-500 block text-[11px]">Current Plan</span>
-                  <span className="font-bold text-slate-900 text-sm">{store.subscription?.plan || 'Trial'}</span>
+                  <span className="font-bold text-slate-900 text-sm">{store.subscription?.plan || 'Free'}</span>
                 </div>
                 <div>
                   <span className="text-slate-500 block text-[11px]">Expires On</span>
@@ -1719,7 +1719,7 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
             className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-700 focus:outline-none"
           >
             <option value="all">All Plans</option>
-            <option value="trial">Trial</option>
+            <option value="free">Free</option>
             <option value="standard">Standard</option>
           </select>
         </div>
@@ -1808,7 +1808,7 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
                     </td>
                     <td className="py-3.5 px-4 capitalize text-slate-600">{s.storeType || 'grocery'}</td>
                     <td className="py-3.5 px-4 font-semibold text-slate-800">
-                      {s.subscription?.plan || 'Trial'}
+                      {s.subscription?.plan || 'Free'}
                     </td>
                     <td className="py-3.5 px-4">
                       <span
@@ -1942,8 +1942,8 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
                 <label className="font-semibold text-slate-700 block mb-1">Initial Plan</label>
                 <div className="grid grid-cols-2 gap-2.5">
                   {[
-                    { id: 'Trial', name: 'Trial (14 Days)', price: '৳0' },
-                    { id: 'Standard', name: 'Standard', price: '৳999/mo' },
+                    { id: 'Free', name: 'Free Plan', price: '৳0/mo' },
+                    { id: 'Standard', name: 'Standard (Popular)', price: '৳399/mo' },
                   ].map((p) => (
                     <button
                       key={p.id}

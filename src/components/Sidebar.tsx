@@ -6,6 +6,9 @@ import {
   Receipt,
   Settings,
   BookOpen,
+  Crown,
+  TrendingUp,
+  Lock,
 } from 'lucide-react';
 import { usePos, ScreenType } from '../context/PosContext';
 import { ShopMasterLogo } from './ShopMasterLogo';
@@ -15,25 +18,36 @@ export const Sidebar: React.FC = () => {
     activeScreen,
     setActiveScreen,
     storeInfo,
+    subscriptionSnapshot,
     cartItemCount,
     customers,
     isPageEnabled,
     isSidebarCollapsed,
+    canUseFeature,
   } = usePos();
 
+  const currentPlanLabel =
+    subscriptionSnapshot?.planName ||
+    ((storeInfo.subscription?.plan || '').toLowerCase() === 'standard' ? 'Standard' : 'Free');
+
   const dueCount = customers.filter((c) => (c.totalDue || 0) > 0).length;
+
+  const profitLocked = !canUseFeature('profit_analytics');
 
   const navItems: {
     id: ScreenType;
     label: string;
     icon: React.ComponentType<{ className?: string }>;
     badge?: number;
+    locked?: boolean;
   }[] = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'pos', label: 'POS', icon: ShoppingBag, badge: cartItemCount },
     { id: 'due', label: 'বাকি খাতা', icon: BookOpen, badge: dueCount > 0 ? dueCount : undefined },
     { id: 'products', label: 'Products', icon: Package },
     { id: 'sales', label: 'Sales', icon: Receipt },
+    { id: 'profit', label: 'Profit Analytics', icon: TrendingUp, locked: profitLocked },
+    { id: 'pricing', label: 'Pricing & Plan', icon: Crown },
     { id: 'settings', label: 'Settings', icon: Settings },
   ];
 
@@ -134,6 +148,13 @@ export const Sidebar: React.FC = () => {
                   {item.badge}
                 </span>
               )}
+              {!isSidebarCollapsed && item.locked && (
+                <Lock
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    isActive ? 'text-white/80' : 'text-amber-600'
+                  }`}
+                />
+              )}
             </button>
           );
         })}
@@ -168,7 +189,18 @@ export const Sidebar: React.FC = () => {
             )}
           </div>
           {!isSidebarCollapsed && (
-            <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" title="Active Shop" />
+            <button
+              type="button"
+              onClick={() => setActiveScreen('pricing')}
+              title="View Pricing & Usage"
+              className={`px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 cursor-pointer ${
+                currentPlanLabel === 'Standard'
+                  ? 'bg-blue-600 text-white'
+                  : 'bg-slate-200/80 text-slate-700 hover:bg-slate-300/80'
+              }`}
+            >
+              {currentPlanLabel}
+            </button>
           )}
         </div>
       </div>

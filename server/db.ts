@@ -115,8 +115,9 @@ export function normalizeDoc<T>(doc: any): T {
 
 export interface StoreSubscription {
   status: 'active' | 'trial' | 'expired' | 'suspended' | 'pending' | 'cancelled';
-  plan: 'Starter' | 'Professional' | 'Enterprise' | string;
+  plan: 'Free' | 'Standard' | string;
   planId?: string;
+  subscriptionStatus?: 'active' | 'expired' | 'suspended' | 'pending' | 'cancelled';
   startDate: string;
   expiryDate: string;
   endDate?: string;
@@ -124,9 +125,18 @@ export interface StoreSubscription {
   amount: number;
   staffLimit?: number;
   productLimit?: number;
+  customerLimit?: number;
+  monthlySalesLimit?: number;
+  retentionDays?: number;
   features?: string[];
   lastPaymentId?: string;
-  paymentStatus?: 'pending' | 'approved' | 'rejected';
+  paymentStatus?: 'pending' | 'approved' | 'rejected' | 'free';
+  transactionReference?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  downgradedAt?: string;
+  downgradedFrom?: string;
+  expiryWarningSentFor?: string;
 }
 
 export interface StoreDoc {
@@ -139,6 +149,7 @@ export interface StoreDoc {
   phone: string;
   address: string;
   currency: string;
+  timezone?: string;
   taxRate: number;
   receiptFooter: string;
   printerSize: '80mm' | '58mm' | 'A4';
@@ -198,6 +209,7 @@ export interface ProductDoc {
   unit: string;
   iconType: string;
   color: string;
+  isArchived?: boolean;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -228,7 +240,7 @@ export interface SaleDoc {
   cashierName: string;
   customerName?: string;
   customerPhone?: string;
-  status: 'completed' | 'refunded';
+  status: 'completed' | 'refunded' | 'cancelled';
 }
 
 export interface CustomerTransactionDoc {
@@ -253,6 +265,7 @@ export interface CustomerDoc {
   address?: string;
   totalDue: number;
   totalPaid: number;
+  isArchived?: boolean;
   createdAt: string;
   updatedAt?: string;
   lastTransactionDate?: string;
@@ -282,7 +295,12 @@ export interface PlanDoc {
   status: 'active' | 'inactive';
   staffLimit: number;
   productLimit: number;
+  customerLimit?: number;
+  monthlySalesLimit?: number;
+  retentionDays?: number;
+  popular?: boolean;
   features: string[];
+  featureFlags?: Record<string, boolean>;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -294,12 +312,19 @@ export interface PaymentDoc {
   ownerName: string;
   ownerPhone?: string;
   senderPhone?: string;
+  planId?: string;
   planName?: string;
   plan?: string;
   billingCycle?: string;
   transactionId: string;
+  transactionReference?: string;
+  gatewayProvider?: string;
+  gatewaySessionId?: string;
+  verificationStatus?: 'unverified' | 'pending_review' | 'verified' | 'failed';
+  verifiedAt?: string;
+  durationMonths?: number;
   amount: number;
-  method: 'bKash' | 'Nagad' | 'Rocket' | 'Upay' | 'Bank' | 'Card' | string;
+  method: 'bKash' | 'Nagad' | 'Rocket' | 'Upay' | 'Bank' | 'Card' | 'Gateway' | string;
   status: 'pending' | 'approved' | 'rejected';
   submittedAt: string;
   reviewedAt?: string;
@@ -307,6 +332,62 @@ export interface PaymentDoc {
   approvedAt?: string;
   approvedBy?: string;
   notes?: string;
+}
+
+export interface SalesSummaryDoc {
+  _id: string;
+  storeId: string;
+  periodType: 'daily' | 'monthly' | 'yearly';
+  periodKey: string;
+  totalRevenue: number;
+  totalProfit: number;
+  totalCost: number;
+  totalTax: number;
+  totalDiscount: number;
+  totalTransactions: number;
+  totalItemsSold: number;
+  paymentBreakdown: Record<string, number>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SummaryAppliedEventDoc {
+  _id: string;
+  storeId: string;
+  saleId: string;
+  eventType: 'completed' | 'refunded';
+  periodKeys: {
+    daily: string;
+    monthly: string;
+    yearly: string;
+  };
+  amount: number;
+  profit: number;
+  cost: number;
+  tax: number;
+  discount: number;
+  itemsSold: number;
+  paymentMethod: string;
+  appliedAt: string;
+}
+
+export interface RetentionLogDoc {
+  _id: string;
+  storeId: string;
+  executedAt: string;
+  planId: string;
+  retentionDays: number;
+  cutoffDate: string;
+  verifiedCount: number;
+  deletedCount: number;
+  status: 'completed' | 'aborted' | 'skipped';
+  error?: string;
+  auditSummary?: {
+    expiringRevenue: number;
+    expiringProfit: number;
+    expiringTransactions: number;
+    periodKeysVerified: string[];
+  };
 }
 
 export interface SupportMessage {
@@ -530,6 +611,9 @@ interface LocalDatabaseState {
   categories: CategoryDoc[];
   products: ProductDoc[];
   sales: SaleDoc[];
+  sales_summaries: SalesSummaryDoc[];
+  summary_applied_events: SummaryAppliedEventDoc[];
+  retention_logs: RetentionLogDoc[];
   customers: CustomerDoc[];
   audit_logs: AuditLogDoc[];
   plans: PlanDoc[];
@@ -545,6 +629,9 @@ let localDb: LocalDatabaseState = {
   categories: [],
   products: [],
   sales: [],
+  sales_summaries: [],
+  summary_applied_events: [],
+  retention_logs: [],
   customers: [],
   audit_logs: [],
   plans: [],
@@ -565,6 +652,36 @@ let localDb: LocalDatabaseState = {
     updatedAt: new Date().toISOString(),
   },
 };
+
+export function getDbContext() {
+  return {
+    nativeDb,
+    isUsingRemoteMongo,
+    localDb,
+    saveLocalDb,
+  };
+}
+
+export async function closeDatabase() {
+  if (mongoClient) {
+    await mongoClient.close().catch(() => {});
+    mongoClient = null;
+    nativeDb = null;
+    dbConnected = false;
+  }
+}
+
+export interface SaleLifecycleHooks {
+  onSaleCompleted?: (sale: SaleDoc) => Promise<void>;
+  onSaleRefunded?: (sale: SaleDoc) => Promise<void>;
+}
+
+export const saleLifecycleHooks: SaleLifecycleHooks = {};
+
+export function registerSaleLifecycleHooks(hooks: SaleLifecycleHooks) {
+  saleLifecycleHooks.onSaleCompleted = hooks.onSaleCompleted;
+  saleLifecycleHooks.onSaleRefunded = hooks.onSaleRefunded;
+}
 
 export async function seedInitialData() {
   const salt = await bcrypt.genSalt(10);
@@ -636,39 +753,68 @@ export async function seedInitialData() {
   const initialSupportTickets: SupportTicketDoc[] = [];
   const initialPlans: PlanDoc[] = [
     {
-      _id: 'plan_trial',
-      name: 'Trial',
+      _id: 'plan_free',
+      name: 'Free',
       price: 0,
-      billingPeriod: '14 days',
+      billingPeriod: 'month',
       status: 'active',
       staffLimit: 10,
-      productLimit: 500,
+      productLimit: 120,
+      customerLimit: 30,
+      monthlySalesLimit: 360,
+      retentionDays: 60,
+      popular: false,
       features: [
-        '14 Days Full Access (টাকা লাগবে না)',
         'Full POS Register',
-        'Maximum 500 Products & Inventory',
-        'Sales & Profit Analytics',
-        'Customer Due & Khata',
-        'Barcode & Receipt Printing',
+        'Maximum 120 Products & Inventory',
+        'Maximum 360 Sales Transactions per month',
+        '60 Days Detailed Sales History',
+        'Long-term Sales Summary',
+        'Maximum 30 Customers (Due & Khata)',
+        'Receipt Printing',
       ],
+      featureFlags: {
+        pos_register: true,
+        receipt_printing: true,
+        long_term_summary: true,
+        barcode_printing: false,
+        profit_analytics: false,
+        priority_support: false,
+      },
       createdAt: '2026-06-01T00:00:00.000Z',
     },
     {
       _id: 'plan_standard',
       name: 'Standard',
-      price: 999,
+      price: 399,
       billingPeriod: 'month',
       status: 'active',
-      staffLimit: 10,
+      staffLimit: 15,
       productLimit: 500,
+      customerLimit: 300,
+      monthlySalesLimit: -1,
+      retentionDays: 150,
+      popular: true,
       features: [
-        'Continuous Full Access',
         'Full POS Register',
         'Maximum 500 Products & Inventory',
-        'Sales & Profit Analytics',
-        'Customer Due & Khata',
-        'Barcode & Receipt Printing',
+        'Unlimited Sales Transactions',
+        '150 Days Detailed Sales History',
+        'Long-term Sales Summary',
+        'Maximum 300 Customers (Due & Khata)',
+        'Receipt Printing',
+        'Barcode Printing',
+        'Profit Analytics',
+        'Priority Support',
       ],
+      featureFlags: {
+        pos_register: true,
+        receipt_printing: true,
+        long_term_summary: true,
+        barcode_printing: true,
+        profit_analytics: true,
+        priority_support: true,
+      },
       createdAt: '2026-06-01T00:00:00.000Z',
     },
   ];
@@ -723,6 +869,9 @@ async function loadLocalDb(initialData: Awaited<ReturnType<typeof seedInitialDat
         categories: Array.isArray(parsed.categories) ? parsed.categories : initialData.initialCategories,
         products: Array.isArray(parsed.products) ? parsed.products : initialData.initialProducts,
         sales: Array.isArray(parsed.sales) ? parsed.sales : initialData.initialSales,
+        sales_summaries: Array.isArray(parsed.sales_summaries) ? parsed.sales_summaries : [],
+        summary_applied_events: Array.isArray(parsed.summary_applied_events) ? parsed.summary_applied_events : [],
+        retention_logs: Array.isArray(parsed.retention_logs) ? parsed.retention_logs : [],
         customers: Array.isArray(parsed.customers) ? parsed.customers : [],
         audit_logs: Array.isArray(parsed.audit_logs) ? parsed.audit_logs : initialData.initialAuditLogs,
         plans: Array.isArray(parsed.plans) && parsed.plans.length > 0 ? parsed.plans : initialData.initialPlans,
@@ -743,6 +892,9 @@ async function loadLocalDb(initialData: Awaited<ReturnType<typeof seedInitialDat
     categories: initialData.initialCategories,
     products: initialData.initialProducts,
     sales: initialData.initialSales,
+    sales_summaries: [],
+    summary_applied_events: [],
+    retention_logs: [],
     customers: [],
     audit_logs: initialData.initialAuditLogs,
     plans: initialData.initialPlans,
@@ -762,6 +914,9 @@ export async function resetDatabaseToCleanSeed() {
     categories: initialData.initialCategories,
     products: initialData.initialProducts,
     sales: initialData.initialSales,
+    sales_summaries: [],
+    summary_applied_events: [],
+    retention_logs: [],
     customers: [],
     audit_logs: initialData.initialAuditLogs,
     plans: initialData.initialPlans,
@@ -800,6 +955,10 @@ export async function initDatabase() {
         await nativeDb.collection('stores').createIndex({ ownerId: 1 });
         await nativeDb.collection('products').createIndex({ storeId: 1, barcode: 1 });
         await nativeDb.collection('sales').createIndex({ storeId: 1, createdAt: -1 });
+        await nativeDb.collection('customers').createIndex({ storeId: 1, phone: 1 });
+        await nativeDb.collection('sales_summaries').createIndex({ storeId: 1, periodType: 1, periodKey: 1 }, { unique: true });
+        await nativeDb.collection('summary_applied_events').createIndex({ storeId: 1, saleId: 1, eventType: 1 });
+        await nativeDb.collection('retention_logs').createIndex({ storeId: 1, executedAt: -1 });
       } catch {
         // Ignore index creation error
       }
@@ -820,8 +979,7 @@ export async function initDatabase() {
         console.warn('[MongoDB] Auto-seed check failed:', seedErr);
       }
 
-      // Run initial 2-day purge
-      await AuditRepo.purgeOlderThanDays(2).catch(() => {});
+      await AuditRepo.purgeOlderThanDays(90).catch(() => {});
       return;
     } catch (err) {
       console.warn(`[MongoDB] Remote connection failed: ${(err as Error).message}. Falling back to multi-tenant storage.`);
@@ -833,8 +991,7 @@ export async function initDatabase() {
   dbConnected = true;
   console.log(`[MongoDB] Running on multi-tenant MongoDB document storage (data/mongodb.json).`);
 
-  // Run initial 2-day purge for embedded database
-  await AuditRepo.purgeOlderThanDays(2).catch(() => {});
+  await AuditRepo.purgeOlderThanDays(90).catch(() => {});
 }
 
 export function getDbStatus(storeId?: string) {
@@ -929,16 +1086,21 @@ export const StoreRepo = {
 
     const currentSub = store.subscription || {
       status: 'active' as const,
-      plan: 'Professional',
+      plan: 'Free',
+      planId: 'plan_free',
       startDate: new Date().toISOString(),
-      expiryDate: new Date(Date.now() + 30 * 86400000).toISOString(),
+      expiryDate: new Date(Date.now() + 3650 * 86400000).toISOString(),
       billingCycle: 'monthly' as const,
-      amount: 999,
+      amount: 0,
+      productLimit: 120,
+      customerLimit: 30,
+      monthlySalesLimit: 360,
+      retentionDays: 60,
     };
 
     const updated = await StoreRepo.updateStore(storeId, {
       status: 'suspended',
-      subscription: { ...currentSub, status: 'suspended' },
+      subscription: { ...currentSub, status: 'suspended', subscriptionStatus: 'suspended' },
     });
 
     await AuditRepo.log({
@@ -964,16 +1126,21 @@ export const StoreRepo = {
 
     const currentSub = store.subscription || {
       status: 'active' as const,
-      plan: 'Professional',
+      plan: 'Free',
+      planId: 'plan_free',
       startDate: new Date().toISOString(),
-      expiryDate: new Date(Date.now() + 30 * 86400000).toISOString(),
+      expiryDate: new Date(Date.now() + 3650 * 86400000).toISOString(),
       billingCycle: 'monthly' as const,
-      amount: 999,
+      amount: 0,
+      productLimit: 120,
+      customerLimit: 30,
+      monthlySalesLimit: 360,
+      retentionDays: 60,
     };
 
     const updated = await StoreRepo.updateStore(storeId, {
       status: 'active',
-      subscription: { ...currentSub, status: 'active' },
+      subscription: { ...currentSub, status: 'active', subscriptionStatus: 'active' },
     });
 
     await AuditRepo.log({
@@ -1002,15 +1169,34 @@ export const StoreRepo = {
     if (!store) return null;
 
     const currentSub = store.subscription || {
-      plan: 'Professional',
+      plan: 'Free',
+      planId: 'plan_free',
       startDate: new Date().toISOString(),
-      expiryDate: new Date(Date.now() + 30 * 86400000).toISOString(),
+      expiryDate: new Date(Date.now() + 3650 * 86400000).toISOString(),
       billingCycle: 'monthly' as const,
-      amount: 999,
+      amount: 0,
       status: 'active',
     };
 
-    const updatedSub: StoreSubscription = { ...currentSub, status };
+    let updatedSub: StoreSubscription = { ...currentSub, status, subscriptionStatus: status };
+    if (status === 'expired' || status === 'cancelled') {
+      const nowIso = new Date().toISOString();
+      updatedSub = {
+        ...updatedSub,
+        plan: 'Free',
+        planId: 'plan_free',
+        amount: 0,
+        productLimit: 120,
+        customerLimit: 30,
+        monthlySalesLimit: 360,
+        retentionDays: 60,
+        staffLimit: 10,
+        downgradedAt: nowIso,
+        downgradedFrom: currentSub.plan || 'Standard',
+        updatedAt: nowIso,
+      };
+    }
+
     const storeUpdates: Partial<StoreDoc> = { subscription: updatedSub };
     if (status === 'active' && store.status === 'suspended') {
       storeUpdates.status = 'active';
@@ -1025,9 +1211,9 @@ export const StoreRepo = {
       userName: adminUser?.name || 'Super Admin',
       action: 'SUBSCRIPTION_STATUS_CHANGED',
       targetStoreId: storeId,
-      previousValue: { status: currentSub.status },
-      newValue: { status },
-      details: `Admin changed subscription status for "${store.name}" to "${status}"`,
+      previousValue: { status: currentSub.status, plan: currentSub.plan },
+      newValue: { status, plan: updatedSub.plan },
+      details: `Admin changed subscription status for "${store.name}" to "${status}" (plan: ${updatedSub.plan})`,
     });
 
     cache.invalidateStores(storeId);
@@ -1040,26 +1226,38 @@ export const StoreRepo = {
     return updated;
   },
 
-  async approvePayment(storeId: string, paymentId?: string, months = 1): Promise<StoreDoc | null> {
+  async approvePayment(storeId: string, paymentId?: string, months = 1, transactionReference?: string): Promise<StoreDoc | null> {
     const store = await StoreRepo.getStore(storeId);
     if (!store) return null;
 
+    const now = new Date();
+    const nowIso = now.toISOString();
     const payId = paymentId || `pay_${Date.now()}`;
-    const newExpiry = new Date(Date.now() + months * 30 * 86400000).toISOString();
-    const isUpgradingFromTrial = (store.subscription?.plan || '').toLowerCase().includes('trial');
-    const targetPlan = isUpgradingFromTrial ? 'Standard' : (store.subscription?.plan || 'Standard');
+    const existingEnd = store.subscription?.expiryDate ? new Date(store.subscription.expiryDate).getTime() : 0;
+    const isCurrentlyStandard = (store.subscription?.plan || '').toLowerCase() === 'standard' && existingEnd > now.getTime();
+    const baseMs = isCurrentlyStandard ? existingEnd : now.getTime();
+    const newExpiry = new Date(baseMs + Math.max(1, months) * 30 * 86400000).toISOString();
+
     const newSub: StoreSubscription = {
-      plan: targetPlan,
+      plan: 'Standard',
+      planId: 'plan_standard',
       status: 'active',
-      startDate: new Date().toISOString(),
+      subscriptionStatus: 'active',
+      startDate: isCurrentlyStandard && store.subscription?.startDate ? store.subscription.startDate : nowIso,
       endDate: newExpiry,
       expiryDate: newExpiry,
       billingCycle: months >= 12 ? 'yearly' : 'monthly',
-      amount: 999,
-      staffLimit: 10,
+      amount: 399 * Math.max(1, months),
+      staffLimit: 15,
       productLimit: 500,
+      customerLimit: 300,
+      monthlySalesLimit: -1,
+      retentionDays: 150,
       lastPaymentId: payId,
+      transactionReference: transactionReference || payId,
       paymentStatus: 'approved',
+      createdAt: store.subscription?.createdAt || store.createdAt || nowIso,
+      updatedAt: nowIso,
     };
 
     const updated = await StoreRepo.updateStore(storeId, { status: 'active', subscription: newSub });
@@ -1072,17 +1270,30 @@ export const StoreRepo = {
     const store = await StoreRepo.getStore(storeId);
     if (!store) return null;
 
+    const nowIso = new Date().toISOString();
     const expiredSub: StoreSubscription = {
       ...(store.subscription || {
-        plan: 'Professional',
-        startDate: new Date().toISOString(),
+        plan: 'Free',
+        startDate: nowIso,
         billingCycle: 'monthly',
-        amount: 999,
+        amount: 0,
       }),
-      status: 'expired',
+      plan: 'Free',
+      planId: 'plan_free',
+      status: 'active',
+      subscriptionStatus: 'expired',
+      amount: 0,
+      staffLimit: 10,
+      productLimit: 120,
+      customerLimit: 30,
+      monthlySalesLimit: 360,
+      retentionDays: 60,
       expiryDate: new Date(Date.now() - 86400000).toISOString(),
       endDate: new Date(Date.now() - 86400000).toISOString(),
-      paymentStatus: 'pending',
+      paymentStatus: 'free',
+      downgradedAt: nowIso,
+      downgradedFrom: store.subscription?.plan || 'Standard',
+      updatedAt: nowIso,
     };
 
     const updated = await StoreRepo.updateStore(storeId, { subscription: expiredSub });
@@ -1095,21 +1306,33 @@ export const StoreRepo = {
     const store = await StoreRepo.getStore(storeId);
     if (!store) return null;
 
+    const nowIso = new Date().toISOString();
     const currentExpiry = store.subscription?.expiryDate ? new Date(store.subscription.expiryDate).getTime() : 0;
     const baseTime = currentExpiry > Date.now() ? currentExpiry : Date.now();
     const newExpiry = new Date(baseTime + days * 86400000).toISOString();
 
     const updatedSub: StoreSubscription = {
       ...(store.subscription || {
-        plan: 'Professional',
-        startDate: new Date().toISOString(),
+        plan: 'Standard',
+        planId: 'plan_standard',
+        startDate: nowIso,
         billingCycle: 'monthly',
-        amount: 999,
+        amount: 399,
       }),
+      plan: 'Standard',
+      planId: 'plan_standard',
       status: 'active',
+      subscriptionStatus: 'active',
+      amount: 399,
+      staffLimit: 15,
+      productLimit: 500,
+      customerLimit: 300,
+      monthlySalesLimit: -1,
+      retentionDays: 150,
       endDate: newExpiry,
       expiryDate: newExpiry,
       paymentStatus: 'approved',
+      updatedAt: nowIso,
     };
 
     const updated = await StoreRepo.updateStore(storeId, { status: 'active', subscription: updatedSub });
@@ -1121,8 +1344,8 @@ export const StoreRepo = {
       userName: adminUser?.name || 'Super Admin',
       action: 'SUBSCRIPTION_EXTENDED',
       targetStoreId: storeId,
-      newValue: { expiryDate: newExpiry, days },
-      details: `Admin extended subscription by ${days} days for store "${store.name}"`,
+      newValue: { expiryDate: newExpiry, days, plan: 'Standard' },
+      details: `Admin extended Standard subscription by ${days} days for store "${store.name}"`,
     });
 
     cache.invalidateStores(storeId);
@@ -1147,6 +1370,10 @@ export const StoreRepo = {
       await nativeDb.collection<any>('products').deleteMany(buildStoreQuery(storeId));
       await nativeDb.collection<any>('categories').deleteMany(buildStoreQuery(storeId));
       await nativeDb.collection<any>('sales').deleteMany(buildStoreQuery(storeId));
+      await nativeDb.collection<any>('customers').deleteMany(buildStoreQuery(storeId));
+      await nativeDb.collection<any>('sales_summaries').deleteMany(buildStoreQuery(storeId));
+      await nativeDb.collection<any>('summary_applied_events').deleteMany(buildStoreQuery(storeId));
+      await nativeDb.collection<any>('retention_logs').deleteMany(buildStoreQuery(storeId));
       await nativeDb.collection<any>('payments').deleteMany(buildStoreQuery(storeId));
       await nativeDb.collection<any>('support_tickets').deleteMany(buildStoreQuery(storeId));
       return true;
@@ -1158,6 +1385,10 @@ export const StoreRepo = {
     localDb.products = (localDb.products || []).filter((p) => p.storeId !== storeId);
     localDb.categories = (localDb.categories || []).filter((c) => c.storeId !== storeId);
     localDb.sales = (localDb.sales || []).filter((s) => s.storeId !== storeId);
+    localDb.customers = (localDb.customers || []).filter((c) => c.storeId !== storeId);
+    localDb.sales_summaries = (localDb.sales_summaries || []).filter((ss) => ss.storeId !== storeId);
+    localDb.summary_applied_events = (localDb.summary_applied_events || []).filter((se) => se.storeId !== storeId);
+    localDb.retention_logs = (localDb.retention_logs || []).filter((rl) => rl.storeId !== storeId);
     localDb.payments = (localDb.payments || []).filter((pay) => pay.storeId !== storeId);
     localDb.support_tickets = (localDb.support_tickets || []).filter((st) => st.storeId !== storeId);
     saveLocalDb();
@@ -1186,8 +1417,9 @@ export const StoreRepo = {
       const recentActivity = await AuditRepo.getRecent(storeId, 20);
       const sales = await SalesRepo.getAll(storeId);
       const products = await ProductsRepo.getAll(storeId);
+      const customers = await CustomersRepo.getAll(storeId);
 
-      const totalSales = sales.reduce((sum, s) => sum + (s.status !== 'refunded' ? s.total : 0), 0);
+      const totalSales = sales.reduce((sum, s) => sum + (s.status !== 'refunded' && s.status !== 'cancelled' ? s.total : 0), 0);
 
       return {
         store,
@@ -1198,8 +1430,8 @@ export const StoreRepo = {
         metrics: {
           totalSales30Days: totalSales,
           totalOrders: sales.length,
-          totalCustomers: 0,
-          totalProducts: products.length,
+          totalCustomers: customers.filter((c) => !c.isArchived).length,
+          totalProducts: products.filter((p) => !p.isArchived).length,
         },
       };
     }, 45000);
@@ -1209,23 +1441,43 @@ export const StoreRepo = {
     const store = await StoreRepo.getStore(storeId);
     if (!store) return null;
 
-    const isTrial = planName.toLowerCase().includes('trial');
-    const amount = isTrial ? 0 : 999;
+    const normalizedName = (planName || 'Free').toLowerCase();
+    const isStandard = normalizedName.includes('standard') || normalizedName.includes('pro') || planId === 'plan_standard';
+    const targetPlanName = isStandard ? 'Standard' : 'Free';
+    const targetPlanId = isStandard ? 'plan_standard' : 'plan_free';
+    const amount = isStandard ? 399 : 0;
+    const nowIso = new Date().toISOString();
 
     const currentSub = store.subscription || {
       status: 'active' as const,
-      startDate: new Date().toISOString(),
-      expiryDate: new Date(Date.now() + 30 * 86400000).toISOString(),
+      startDate: nowIso,
+      expiryDate: new Date(Date.now() + (isStandard ? 30 : 3650) * 86400000).toISOString(),
       billingCycle: 'monthly' as const,
-      amount: 999,
+      amount,
     };
+
+    const nextExpiry = isStandard
+      ? (currentSub.expiryDate && new Date(currentSub.expiryDate).getTime() > Date.now()
+          ? currentSub.expiryDate
+          : new Date(Date.now() + 30 * 86400000).toISOString())
+      : new Date(Date.now() + 3650 * 86400000).toISOString();
 
     const updatedSub: StoreSubscription = {
       ...currentSub,
-      plan: planName,
-      planId: planId || currentSub.planId,
+      plan: targetPlanName,
+      planId: targetPlanId,
       amount,
       status: 'active',
+      subscriptionStatus: 'active',
+      staffLimit: isStandard ? 15 : 10,
+      productLimit: isStandard ? 500 : 120,
+      customerLimit: isStandard ? 300 : 30,
+      monthlySalesLimit: isStandard ? -1 : 360,
+      retentionDays: isStandard ? 150 : 60,
+      expiryDate: nextExpiry,
+      endDate: nextExpiry,
+      paymentStatus: isStandard ? 'approved' : 'free',
+      updatedAt: nowIso,
     };
 
     const updated = await StoreRepo.updateStore(storeId, { subscription: updatedSub });
@@ -1237,7 +1489,9 @@ export const StoreRepo = {
       userName: adminUser?.name || 'Super Admin',
       action: 'PLAN_CHANGED',
       targetStoreId: storeId,
-      details: `Admin changed subscription plan for "${store.name}" to "${planName}"`,
+      previousValue: { plan: currentSub.plan },
+      newValue: { plan: targetPlanName },
+      details: `Admin changed subscription plan for "${store.name}" to "${targetPlanName}"`,
     });
 
     cache.invalidateStores(storeId);
@@ -1253,6 +1507,7 @@ export const StoreRepo = {
     address?: string;
     tagline?: string;
     currency?: string;
+    timezone?: string;
     taxRate?: number;
     receiptFooter?: string;
     printerSize?: '80mm' | '58mm';
@@ -1273,14 +1528,16 @@ export const StoreRepo = {
     const passwordHash = await bcrypt.hash(rawPass, salt);
     const pinHash = await bcrypt.hash(rawPin, salt);
 
-    const rawPlan = payload.plan || 'Trial';
-    const isTrial = rawPlan.toLowerCase().includes('trial');
-    const planName = isTrial ? 'Trial' : (rawPlan || 'Standard');
-    const billingCycle = isTrial ? '14_days' : (payload.billingCycle || 'monthly');
+    const rawPlan = (payload.plan || 'Free').toLowerCase();
+    const isStandard = rawPlan.includes('standard') || rawPlan.includes('pro');
+    const planName = isStandard ? 'Standard' : 'Free';
+    const planId = isStandard ? 'plan_standard' : 'plan_free';
+    const billingCycle = payload.billingCycle || 'monthly';
     const stType = payload.storeType || 'grocery';
-    let defaultAmount = isTrial ? 0 : 999;
-    if (billingCycle === 'yearly' && !isTrial) defaultAmount = defaultAmount * 10;
-    const durationDays = isTrial ? 14 : (billingCycle === 'yearly' ? 365 : 30);
+    let defaultAmount = isStandard ? 399 : 0;
+    if (billingCycle === 'yearly' && isStandard) defaultAmount = defaultAmount * 12;
+    const durationDays = isStandard ? (billingCycle === 'yearly' ? 365 : 30) : 3650;
+    const nowIso = new Date().toISOString();
 
     const newStore: StoreDoc = {
       _id: storeId,
@@ -1291,6 +1548,7 @@ export const StoreRepo = {
       phone: payload.phone.trim(),
       address: (payload.address || 'Dhaka, Bangladesh').trim(),
       currency: payload.currency || '৳',
+      timezone: payload.timezone || 'Asia/Dhaka',
       taxRate: payload.taxRate !== undefined ? payload.taxRate : (stType === 'grocery' ? 0 : 5),
       receiptFooter: payload.receiptFooter || `Thank you for shopping with ${payload.name.trim()}! Please visit again.`,
       printerSize: payload.printerSize || '80mm',
@@ -1298,17 +1556,24 @@ export const StoreRepo = {
       status: 'active',
       subscription: {
         status: 'active',
+        subscriptionStatus: 'active',
         plan: planName,
-        startDate: new Date().toISOString(),
+        planId,
+        startDate: nowIso,
         expiryDate: new Date(Date.now() + durationDays * 86400000).toISOString(),
         billingCycle,
         amount: defaultAmount,
-        paymentStatus: 'approved',
-        staffLimit: 10,
-        productLimit: 500,
+        paymentStatus: isStandard ? 'approved' : 'free',
+        staffLimit: isStandard ? 15 : 10,
+        productLimit: isStandard ? 500 : 120,
+        customerLimit: isStandard ? 300 : 30,
+        monthlySalesLimit: isStandard ? -1 : 360,
+        retentionDays: isStandard ? 150 : 60,
+        createdAt: nowIso,
+        updatedAt: nowIso,
       },
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
     };
 
     const ownerPhoneNum = (payload.ownerPhone || payload.phone).trim();
@@ -1739,47 +2004,71 @@ export const UsersRepo = {
 
 export async function enforcePlanLimits(
   storeId: string,
-  type: 'products' | 'staff'
-): Promise<{ allowed: boolean; limit: number; current: number; message?: string }> {
+  type: 'products' | 'staff' | 'customers'
+): Promise<{ allowed: boolean; limit: number; current: number; remaining: number; plan: string; message?: string }> {
   const store = await StoreRepo.getStore(storeId);
   if (!store) {
-    return { allowed: false, limit: 0, current: 0, message: 'Store context not found.' };
+    return { allowed: false, limit: 0, current: 0, remaining: 0, plan: 'Free', message: 'Store context not found.' };
   }
 
   const sub = store.subscription;
+  const isStandard = (sub?.plan || '').toLowerCase() === 'standard' && sub?.status !== 'expired' && sub?.status !== 'cancelled';
+  const planName = isStandard ? 'Standard' : 'Free';
+
   if (type === 'products') {
-    const limit = sub?.productLimit !== undefined ? sub.productLimit : 500;
-    if (limit === -1) return { allowed: true, limit, current: 0 };
-
+    const limit = sub?.productLimit !== undefined ? sub.productLimit : (isStandard ? 500 : 120);
     const currentProducts = await ProductsRepo.getAll(storeId);
-    const count = currentProducts.length;
+    const count = currentProducts.filter((p) => !p.isArchived).length;
+    if (limit === -1) return { allowed: true, limit, current: count, remaining: -1, plan: planName };
 
     if (count >= limit) {
       return {
         allowed: false,
         limit,
         current: count,
-        message: `Plan product limit reached (${count}/${limit} products). Maximum ${limit} products allowed.`,
+        remaining: 0,
+        plan: planName,
+        message: `${planName} plan product limit reached (${count}/${limit} active products). Upgrade to Standard for up to 500 products.`,
       };
     }
-    return { allowed: true, limit, current: count };
-  } else {
-    const limit = sub?.staffLimit !== undefined ? sub.staffLimit : 10;
-    if (limit === -1) return { allowed: true, limit, current: 0 };
-
-    const currentUsers = await UsersRepo.getAll(storeId);
-    const count = currentUsers.length;
-
-    if (count >= limit) {
-      return {
-        allowed: false,
-        limit,
-        current: count,
-        message: `Plan staff limit reached (${count}/${limit} staff). Upgrade your plan to add more.`,
-      };
-    }
-    return { allowed: true, limit, current: count };
+    return { allowed: true, limit, current: count, remaining: Math.max(0, limit - count), plan: planName };
   }
+
+  if (type === 'customers') {
+    const limit = sub?.customerLimit !== undefined ? sub.customerLimit : (isStandard ? 300 : 30);
+    const currentCustomers = await CustomersRepo.getAll(storeId);
+    const count = currentCustomers.filter((c) => !c.isArchived).length;
+    if (limit === -1) return { allowed: true, limit, current: count, remaining: -1, plan: planName };
+
+    if (count >= limit) {
+      return {
+        allowed: false,
+        limit,
+        current: count,
+        remaining: 0,
+        plan: planName,
+        message: `${planName} plan customer limit reached (${count}/${limit} customers). Upgrade to Standard for up to 300 customers.`,
+      };
+    }
+    return { allowed: true, limit, current: count, remaining: Math.max(0, limit - count), plan: planName };
+  }
+
+  const limit = sub?.staffLimit !== undefined ? sub.staffLimit : (isStandard ? 15 : 10);
+  const currentUsers = await UsersRepo.getAll(storeId);
+  const count = currentUsers.length;
+  if (limit === -1) return { allowed: true, limit, current: count, remaining: -1, plan: planName };
+
+  if (count >= limit) {
+    return {
+      allowed: false,
+      limit,
+      current: count,
+      remaining: 0,
+      plan: planName,
+      message: `Plan staff limit reached (${count}/${limit} staff). Upgrade your plan to add more.`,
+    };
+  }
+  return { allowed: true, limit, current: count, remaining: Math.max(0, limit - count), plan: planName };
 }
 
 export const CategoriesRepo = {
@@ -2035,11 +2324,12 @@ export const SalesRepo = {
       throw new Error('storeId is required to complete sale.');
     }
 
+    const isCancelled = sale.status === 'cancelled';
     const enrichedItems = [];
     for (const item of sale.items) {
       const prod = await ProductsRepo.findById(sale.storeId, item.productId);
       if (!prod) throw new Error(`Product "${item.productName}" does not belong to store ${sale.storeId}.`);
-      if (prod.stock < item.quantity) {
+      if (!isCancelled && prod.stock < item.quantity) {
         throw new Error(`Insufficient stock for "${prod.name}". Available: ${prod.stock}, Requested: ${item.quantity}`);
       }
       enrichedItems.push({
@@ -2048,8 +2338,10 @@ export const SalesRepo = {
       });
     }
 
-    for (const item of enrichedItems) {
-      await ProductsRepo.decrementStock(sale.storeId, item.productId, item.quantity);
+    if (!isCancelled) {
+      for (const item of enrichedItems) {
+        await ProductsRepo.decrementStock(sale.storeId, item.productId, item.quantity);
+      }
     }
 
     const newDoc: SaleDoc = {
@@ -2068,10 +2360,23 @@ export const SalesRepo = {
     cache.invalidateSales(sale.storeId);
     cache.invalidateProducts(sale.storeId);
 
+    const normalizedSale = normalizeDoc<SaleDoc>(newDoc);
+
+    // Record into permanent sales summary if completed
+    if (normalizedSale.status === 'completed' && saleLifecycleHooks.onSaleCompleted) {
+      try {
+        await saleLifecycleHooks.onSaleCompleted(normalizedSale);
+      } catch (err) {
+        console.warn('[SalesSummary] Failed to record completed sale summary:', err);
+      }
+    }
+
     // Auto-record in Due Book / Customer Ledger if paymentMethod is 'Due' or partial cash payment
     const isDigital = sale.paymentMethod === 'bKash' || sale.paymentMethod === 'Nagad';
     const dueAmount =
-      sale.paymentMethod === 'Due'
+      isCancelled
+        ? 0
+        : sale.paymentMethod === 'Due'
         ? sale.total
         : isDigital
         ? 0
@@ -2094,19 +2399,19 @@ export const SalesRepo = {
       }
     }
 
-    return normalizeDoc<SaleDoc>(newDoc);
+    return normalizedSale;
   },
 
   async refund(storeId: string, id: string): Promise<SaleDoc | null> {
     let sale = await SalesRepo.findById(storeId, id);
-    if (!sale || sale.status === 'refunded') return null;
+    if (!sale || sale.status === 'refunded' || sale.status === 'cancelled') return null;
 
     if (isUsingRemoteMongo && nativeDb) {
       await nativeDb.collection<any>('sales').updateOne({ ...buildIdQuery(id), ...buildStoreQuery(storeId) }, { $set: { status: 'refunded' } });
       sale.status = 'refunded';
     } else {
       const found = localDb.sales.find((s) => (s._id === id || (s as any).id === id) && s.storeId === storeId);
-      if (!found || found.status === 'refunded') return null;
+      if (!found || found.status === 'refunded' || found.status === 'cancelled') return null;
       found.status = 'refunded';
       saveLocalDb();
       sale = found;
@@ -2144,7 +2449,75 @@ export const SalesRepo = {
     cache.invalidateSales(storeId);
     cache.invalidateProducts(storeId);
     cache.invalidateCustomers(storeId);
-    return normalizeDoc<SaleDoc>(sale);
+    const normalizedSale = normalizeDoc<SaleDoc>(sale);
+    if (saleLifecycleHooks.onSaleRefunded) {
+      try {
+        await saleLifecycleHooks.onSaleRefunded(normalizedSale);
+      } catch (err) {
+        console.warn('[SalesSummary] Failed to record refund summary:', err);
+      }
+    }
+    return normalizedSale;
+  },
+
+  async cancel(storeId: string, id: string): Promise<SaleDoc | null> {
+    let sale = await SalesRepo.findById(storeId, id);
+    if (!sale || sale.status === 'cancelled') return null;
+
+    const wasCompleted = sale.status === 'completed';
+
+    if (isUsingRemoteMongo && nativeDb) {
+      await nativeDb.collection<any>('sales').updateOne({ ...buildIdQuery(id), ...buildStoreQuery(storeId) }, { $set: { status: 'cancelled' } });
+      sale.status = 'cancelled';
+    } else {
+      const found = localDb.sales.find((s) => (s._id === id || (s as any).id === id) && s.storeId === storeId);
+      if (!found || found.status === 'cancelled') return null;
+      found.status = 'cancelled';
+      saveLocalDb();
+      sale = found;
+    }
+
+    if (wasCompleted) {
+      for (const item of sale.items) {
+        await ProductsRepo.incrementStock(storeId, item.productId, item.quantity);
+      }
+      const wasDigital = sale.paymentMethod === 'bKash' || sale.paymentMethod === 'Nagad';
+      const dueAmountToReverse =
+        sale.paymentMethod === 'Due'
+          ? sale.total
+          : wasDigital
+          ? 0
+          : typeof sale.amountReceived === 'number' && sale.amountReceived < sale.total
+          ? sale.total - sale.amountReceived
+          : 0;
+
+      if (dueAmountToReverse > 0 && (sale.customerPhone || sale.customerName)) {
+        try {
+          await CustomersRepo.reverseDueTransaction(storeId, {
+            customerPhone: sale.customerPhone,
+            customerName: sale.customerName,
+            amount: dueAmountToReverse,
+            invoiceNo: sale.invoiceNo,
+            note: `বাতিল সমন্বয় - বকেয়া কর্তন (Invoice #${sale.invoiceNo})`,
+          });
+        } catch (err) {
+          console.warn('[CustomersRepo] Failed to reverse due for cancel:', err);
+        }
+      }
+    }
+
+    cache.invalidateSales(storeId);
+    cache.invalidateProducts(storeId);
+    cache.invalidateCustomers(storeId);
+    const normalizedSale = normalizeDoc<SaleDoc>(sale);
+    if (wasCompleted && saleLifecycleHooks.onSaleRefunded) {
+      try {
+        await saleLifecycleHooks.onSaleRefunded(normalizedSale);
+      } catch (err) {
+        console.warn('[SalesSummary] Failed to reverse cancelled sale summary:', err);
+      }
+    }
+    return normalizedSale;
   },
 };
 
@@ -2582,14 +2955,7 @@ export const AuditRepo = {
   },
 
   async getRecent(storeId: string, limit = 30): Promise<AuditLogDoc[]> {
-    // Purge expired 2-day logs before serving
-    try {
-      await AuditRepo.purgeOlderThanDays(2);
-    } catch {
-      // Non-blocking
-    }
-
-    const cutoffIso = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString();
+    const cutoffIso = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString();
     return cache.getOrSet(`audit:${storeId}:${limit}`, async () => {
       if (isUsingRemoteMongo && nativeDb) {
         const docs = await nativeDb
@@ -2601,20 +2967,13 @@ export const AuditRepo = {
         return docs.map((d: any) => normalizeDoc<AuditLogDoc>(d));
       }
       return localDb.audit_logs
-        .filter((l) => l.storeId === storeId && new Date(l.timestamp).getTime() >= Date.now() - 2 * 24 * 60 * 60 * 1000)
+        .filter((l) => l.storeId === storeId && new Date(l.timestamp).getTime() >= Date.now() - 90 * 24 * 60 * 60 * 1000)
         .slice(0, limit);
     }, 15000);
   },
 
   async getAll(limit = 100): Promise<AuditLogDoc[]> {
-    // Purge expired 2-day logs before serving
-    try {
-      await AuditRepo.purgeOlderThanDays(2);
-    } catch {
-      // Non-blocking
-    }
-
-    const cutoffIso = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString();
+    const cutoffIso = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString();
     return cache.getOrSet(`audit:all:${limit}`, async () => {
       if (isUsingRemoteMongo && nativeDb) {
         const docs = await nativeDb
@@ -2626,7 +2985,7 @@ export const AuditRepo = {
         return docs.map((d: any) => normalizeDoc<AuditLogDoc>(d));
       }
       return [...localDb.audit_logs]
-        .filter((l) => new Date(l.timestamp).getTime() >= Date.now() - 2 * 24 * 60 * 60 * 1000)
+        .filter((l) => new Date(l.timestamp).getTime() >= Date.now() - 90 * 24 * 60 * 60 * 1000)
         .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
         .slice(0, limit);
     }, 15000);
@@ -2792,7 +3151,13 @@ export const PaymentsRepo = {
 
     let updatedStore: StoreDoc | null = null;
     if (payment.storeId) {
-      updatedStore = await StoreRepo.approvePayment(payment.storeId, payment.transactionId, 1);
+      const durationMonths = Number(payment.durationMonths) || (payment.billingCycle === 'yearly' ? 12 : 1);
+      updatedStore = await StoreRepo.approvePayment(
+        payment.storeId,
+        payment.transactionId,
+        durationMonths,
+        payment.transactionReference || payment.transactionId
+      );
     }
 
     await AuditRepo.log({

@@ -47,7 +47,7 @@ export const AdminBillingScreen: React.FC<AdminBillingScreenProps> = ({
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [stores, setStores] = useState<any[]>([]);
   const [selectedStoreId, setSelectedStoreId] = useState('');
-  const [amount, setAmount] = useState('999');
+  const [amount, setAmount] = useState('399');
   const [method, setMethod] = useState<'bKash' | 'Nagad' | 'Rocket' | 'Upay' | 'Bank' | 'Cash'>('bKash');
   const [transactionId, setTransactionId] = useState('');
   const [planName, setPlanName] = useState('Standard');
@@ -66,12 +66,12 @@ export const AdminBillingScreen: React.FC<AdminBillingScreenProps> = ({
   const [deletePlanLoading, setDeletePlanLoading] = useState(false);
   const [planForm, setPlanForm] = useState({
     name: '',
-    price: 999,
+    price: 399,
     billingPeriod: 'month',
     status: 'active' as 'active' | 'inactive',
     staffLimit: 10,
     productLimit: 500,
-    featuresText: 'Full POS Register\nInventory & Stock\nDue & Khata',
+    featuresText: 'Full POS Register\nMaximum 500 Products & Inventory\nUnlimited Sales Transactions',
   });
 
   useEffect(() => {
@@ -149,7 +149,7 @@ export const AdminBillingScreen: React.FC<AdminBillingScreenProps> = ({
           storeName: initialPaymentToReview.shop || initialPaymentToReview.storeName || 'Shop',
           planName: 'Standard',
           transactionId: initialPaymentToReview.transactionId || `TXN-${Date.now().toString().slice(-6)}`,
-          amount: initialPaymentToReview.rawAmount || 999,
+          amount: initialPaymentToReview.rawAmount || 399,
           method: initialPaymentToReview.method || 'bKash',
           status: 'pending',
           submittedAt: new Date().toISOString(),
@@ -232,12 +232,12 @@ export const AdminBillingScreen: React.FC<AdminBillingScreenProps> = ({
     setEditingPlan(null);
     setPlanForm({
       name: '',
-      price: 999,
+      price: 399,
       billingPeriod: 'month',
       status: 'active',
       staffLimit: 10,
       productLimit: 500,
-      featuresText: 'Full POS Register\nInventory & Stock\nDue & Khata',
+      featuresText: 'Full POS Register\nMaximum 500 Products & Inventory\nUnlimited Sales Transactions',
     });
     setPlanModalOpen(true);
   };
@@ -715,10 +715,8 @@ export const AdminBillingScreen: React.FC<AdminBillingScreenProps> = ({
                     onChange={(e) => setPlanName(e.target.value)}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg font-medium"
                   >
-                    <option value="Trial">Trial</option>
-                    <option value="Standard">Standard</option>
-                    <option value="Professional">Professional</option>
-                    <option value="Enterprise">Enterprise</option>
+                    <option value="Free">Free (৳0/mo)</option>
+                    <option value="Standard">Standard (৳399/mo)</option>
                   </select>
                 </div>
               </div>

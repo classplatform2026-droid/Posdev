@@ -278,6 +278,11 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   });
 
   const openSettingsTab = (tab: 'profile' | 'store' | 'subscription' | 'support') => {
+    if (tab === 'subscription') {
+      setActiveScreen('pricing');
+      setNotificationsOpen(false);
+      return;
+    }
     if (typeof window !== 'undefined') {
       window.location.hash = `#${tab}`;
       window.dispatchEvent(new CustomEvent('shoppos:open_settings_tab', { detail: tab }));

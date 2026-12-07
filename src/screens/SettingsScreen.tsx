@@ -9,14 +9,9 @@ import {
   Phone,
   Lock,
   Plus,
-  KeyRound,
-  Clock,
-  CreditCard,
   AlertCircle,
   CheckCircle2,
   RefreshCw,
-  Copy,
-  Wallet,
   Headphones,
   Mail,
   MessageCircle,
@@ -29,6 +24,9 @@ import {
   EyeOff,
   Bell,
   CheckCheck,
+  Sparkles,
+  Crown,
+  Globe,
 } from 'lucide-react';
 import { usePos } from '../context/PosContext';
 import { api } from '../services/api';
@@ -67,23 +65,16 @@ export const SettingsScreen: React.FC = () => {
     updateProfile,
     storeInfo,
     updateStoreInfo,
-    refreshStoreInfo,
-    subscriptionExpired,
-    isFeatureEnabled,
+    canUseFeature,
+    setActiveScreen,
   } = usePos();
 
-  const [activeTab, setActiveTab] = useState<'profile' | 'store' | 'subscription' | 'support'>(() => {
+  const [activeTab, setActiveTab] = useState<'profile' | 'store' | 'support'>(() => {
     if (
       typeof window !== 'undefined' &&
       (window.location.hash === '#store' || window.location.search.includes('tab=store'))
     ) {
       return 'store';
-    }
-    if (
-      typeof window !== 'undefined' &&
-      (window.location.hash === '#subscription' || window.location.search.includes('tab=subscription'))
-    ) {
-      return 'subscription';
     }
     if (
       typeof window !== 'undefined' &&
@@ -130,6 +121,7 @@ export const SettingsScreen: React.FC = () => {
   const [taxRate, setTaxRate] = useState(storeInfo.taxRate.toString());
   const [receiptFooter, setReceiptFooter] = useState(storeInfo.receiptFooter);
   const [printerSize, setPrinterSize] = useState(storeInfo.printerSize);
+  const [timezone, setTimezone] = useState(storeInfo.timezone || 'Asia/Dhaka');
   const [savingStore, setSavingStore] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
 
@@ -142,23 +134,9 @@ export const SettingsScreen: React.FC = () => {
       setTaxRate((storeInfo.taxRate ?? 0).toString());
       setReceiptFooter(storeInfo.receiptFooter || '');
       setPrinterSize(storeInfo.printerSize || '80mm');
+      setTimezone(storeInfo.timezone || 'Asia/Dhaka');
     }
   }, [storeInfo]);
-
-  // Subscription & Payments State
-  const [payments, setPayments] = useState<any[]>([]);
-  const [availablePlans, setAvailablePlans] = useState<any[]>([]);
-  const [paymentsLoading, setPaymentsLoading] = useState(false);
-  const [selectedDurationMonths, setSelectedDurationMonths] = useState<number>(1);
-  const [selectedMethod, setSelectedMethod] = useState<'bKash' | 'Nagad' | 'Rocket' | 'Bank'>('bKash');
-  const [senderPhone, setSenderPhone] = useState('');
-  const [transactionId, setTransactionId] = useState('');
-  const [paymentNotes, setPaymentNotes] = useState('');
-  const [paymentSubmitting, setPaymentSubmitting] = useState(false);
-  const [paymentFeedback, setPaymentFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const [refreshingSubscription, setRefreshingSubscription] = useState(false);
-  const [paymentModalOpen, setPaymentModalOpen] = useState(false);
 
   // Support & Tickets State
   const [supportTickets, setSupportTickets] = useState<SupportTicket[]>([]);
@@ -177,83 +155,6 @@ export const SettingsScreen: React.FC = () => {
   const [adminNotices, setAdminNotices] = useState<any[]>([]);
   const [noticesLoading, setNoticesLoading] = useState(false);
   const [selectedAdminNotice, setSelectedAdminNotice] = useState<any | null>(null);
-
-  const subMetrics = useMemo(() => {
-    const sub = storeInfo.subscription;
-    const now = new Date();
-    const planName = sub?.plan || 'Trial';
-    const isTrial = planName.toLowerCase().includes('trial');
-    const startDate = sub?.startDate
-      ? new Date(sub.startDate)
-      : (storeInfo as any).createdAt
-      ? new Date((storeInfo as any).createdAt)
-      : new Date(now.getTime() - (isTrial ? 0 : 14) * 86400000);
-    const expiryDate = sub?.expiryDate
-      ? new Date(sub.expiryDate)
-      : new Date(startDate.getTime() + (isTrial ? 14 : 30) * 86400000);
-
-    const activeMs = Math.max(0, now.getTime() - startDate.getTime());
-    const daysActive = Math.floor(activeMs / (1000 * 60 * 60 * 24));
-    const remainingMs = expiryDate.getTime() - now.getTime();
-    const daysRemaining = Math.ceil(remainingMs / (1000 * 60 * 60 * 24));
-    const totalCycleDays = Math.max(
-      1,
-      Math.round((expiryDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24))
-    );
-    const percentElapsed = Math.min(100, Math.max(0, Math.round((daysActive / totalCycleDays) * 100)));
-
-    const isExpired = sub?.status === 'expired' || subscriptionExpired || daysRemaining <= 0;
-    const isExpiringSoon = !isExpired && daysRemaining <= 7;
-
-    return {
-      sub,
-      planName,
-      isTrial,
-      startDate,
-      expiryDate,
-      daysActive,
-      daysRemaining: Math.max(0, daysRemaining),
-      percentElapsed,
-      isExpired,
-      isExpiringSoon,
-    };
-  }, [storeInfo.subscription, (storeInfo as any).createdAt, subscriptionExpired]);
-
-  const fetchPayments = async () => {
-    setPaymentsLoading(true);
-    try {
-      const res = await api.getStorePayments();
-      if (res && res.payments) {
-        setPayments(res.payments);
-      }
-    } catch (err: any) {
-      console.warn('Failed to load store payments:', err.message);
-    } finally {
-      setPaymentsLoading(false);
-    }
-  };
-
-  const fetchPlans = async () => {
-    try {
-      const res = await api.getStorePlans();
-      if (res && res.plans && res.plans.length > 0) {
-        setAvailablePlans(res.plans);
-      }
-    } catch {
-      // safe fallback
-    }
-  };
-
-  const handleRefreshSubscription = async () => {
-    setRefreshingSubscription(true);
-    try {
-      if (refreshStoreInfo) await refreshStoreInfo();
-      await fetchPayments();
-      await fetchPlans();
-    } finally {
-      setRefreshingSubscription(false);
-    }
-  };
 
   const fetchSupportTickets = async () => {
     setSupportLoading(true);
@@ -322,10 +223,6 @@ export const SettingsScreen: React.FC = () => {
   };
 
   useEffect(() => {
-    if (activeTab === 'subscription') {
-      fetchPayments();
-      fetchPlans();
-    }
     if (activeTab === 'support') {
       fetchSupportTickets();
       fetchAdminNotices();
@@ -341,13 +238,12 @@ export const SettingsScreen: React.FC = () => {
     const syncTabFromLocation = () => {
       const hash = window.location.hash;
       if (hash === '#support') setActiveTab('support');
-      else if (hash === '#subscription') setActiveTab('subscription');
       else if (hash === '#store') setActiveTab('store');
       else if (hash === '#profile') setActiveTab('profile');
     };
     const handleCustomTabEvent = (e: Event) => {
       const detail = (e as CustomEvent).detail;
-      if (detail === 'profile' || detail === 'store' || detail === 'subscription' || detail === 'support') {
+      if (detail === 'profile' || detail === 'store' || detail === 'support') {
         setActiveTab(detail);
       }
     };
@@ -414,29 +310,7 @@ export const SettingsScreen: React.FC = () => {
     };
   }, [storeInfo?.id, currentUser?.storeId]);
 
-  const copyToClipboard = (text: string, key: string) => {
-    try {
-      navigator.clipboard.writeText(text);
-      setCopiedKey(key);
-      setTimeout(() => setCopiedKey(null), 2000);
-    } catch {
-      // fallback
-    }
-  };
 
-  const standardMonthlyPrice = useMemo(() => {
-    const found = availablePlans.find((p) => p.name?.toLowerCase() === 'standard');
-    if (found && typeof found.price === 'number' && found.price > 0) return found.price;
-    return 999;
-  }, [availablePlans]);
-
-  const calculateTotalAmount = (baseMonthlyPrice: number, months: number) => {
-    const rawTotal = baseMonthlyPrice * months;
-    if (months === 3) return Math.round(rawTotal * 0.95);
-    if (months === 6) return Math.round(rawTotal * 0.9);
-    if (months >= 12) return Math.round(rawTotal * 0.8);
-    return rawTotal;
-  };
 
   const formatDate = (dateInput?: string | Date) => {
     if (!dateInput) return 'N/A';
@@ -552,6 +426,7 @@ export const SettingsScreen: React.FC = () => {
         taxRate: parseFloat(taxRate) || 0,
         receiptFooter: receiptFooter.trim(),
         printerSize,
+        timezone,
       });
       setSavedSuccess(true);
       setTimeout(() => setSavedSuccess(false), 2500);
@@ -560,66 +435,7 @@ export const SettingsScreen: React.FC = () => {
     }
   };
 
-  const handlePaymentSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!transactionId.trim()) {
-      setPaymentFeedback({
-        type: 'error',
-        message: 'পেমেন্ট ট্রানজেকশন আইডি (TrxID) অবশ্যই দিতে হবে।',
-      });
-      return;
-    }
-    if (!senderPhone.trim()) {
-      setPaymentFeedback({
-        type: 'error',
-        message: 'যে নম্বর থেকে টাকা পাঠিয়েছেন তা লিখুন।',
-      });
-      return;
-    }
 
-    const amount = calculateTotalAmount(standardMonthlyPrice, selectedDurationMonths);
-
-    setPaymentSubmitting(true);
-    setPaymentFeedback(null);
-    try {
-      const res = await api.submitStorePayment({
-        method: selectedMethod,
-        transactionId: transactionId.trim().toUpperCase(),
-        amount,
-        senderPhone: senderPhone.trim(),
-        durationMonths: selectedDurationMonths,
-        plan: 'Standard',
-        notes:
-          paymentNotes.trim() ||
-          `${subMetrics.isTrial ? 'Trial upgrade to Standard' : 'Standard subscription renewal'} for ${selectedDurationMonths} month(s)`,
-      });
-
-      if (res && res.success) {
-        setPaymentFeedback({
-          type: 'success',
-          message: `পেমেন্ট রিকোয়েস্ট জমা হয়েছে (TrxID: ${transactionId.trim().toUpperCase()})। অ্যাডমিন যাচাই করে সক্রিয় করবেন।`,
-        });
-        setPaymentModalOpen(false);
-        setTransactionId('');
-        setSenderPhone('');
-        setPaymentNotes('');
-        await fetchPayments();
-        if (refreshStoreInfo) await refreshStoreInfo();
-      } else {
-        setPaymentFeedback({
-          type: 'error',
-          message: 'পেমেন্ট জমা দেওয়া যায়নি। আবার চেষ্টা করুন।',
-        });
-      }
-    } catch (err: any) {
-      setPaymentFeedback({
-        type: 'error',
-        message: err.message || 'পেমেন্ট জমা দিতে সমস্যা হয়েছে।',
-      });
-    } finally {
-      setPaymentSubmitting(false);
-    }
-  };
 
   const handleCreateTicket = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -680,17 +496,6 @@ export const SettingsScreen: React.FC = () => {
     { id: 'profile' as const, label: 'প্রোফাইল', icon: User },
     { id: 'store' as const, label: 'দোকান ও প্রিন্টার', icon: Store },
     {
-      id: 'subscription' as const,
-      label: 'সাবস্ক্রিপশন',
-      icon: CreditCard,
-      hint: subMetrics.isExpired
-        ? 'মেয়াদ শেষ'
-        : subMetrics.isExpiringSoon
-        ? `${subMetrics.daysRemaining} দিন`
-        : null,
-      hintTone: subMetrics.isExpired ? 'text-rose-600' : 'text-amber-600',
-    },
-    {
       id: 'support' as const,
       label: 'সাপোর্ট',
       icon: Headphones,
@@ -701,8 +506,8 @@ export const SettingsScreen: React.FC = () => {
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-6xl mx-auto space-y-5">
-      {/* 4 Clean Segmented Tabs */}
-      <div className="flex items-center justify-start">
+      {/* 3 Clean Segmented Tabs + Pricing & Subscription Plans Button */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div
           role="tablist"
           aria-label="সেটিংস বিভাগ"
@@ -735,6 +540,15 @@ export const SettingsScreen: React.FC = () => {
             );
           })}
         </div>
+
+        <button
+          type="button"
+          onClick={() => setActiveScreen('pricing')}
+          className="inline-flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-xs"
+        >
+          <Crown className="w-3.5 h-3.5" />
+          <span>Pricing & Subscription Plans</span>
+        </button>
       </div>
 
       {/* TAB 1: প্রোফাইল (Owner Profile + Extra Info + Immutable Login Phone + Logout) */}
@@ -1193,6 +1007,29 @@ export const SettingsScreen: React.FC = () => {
                 </div>
               </div>
             </div>
+
+            <div>
+              <label className="text-xs font-semibold text-slate-700 mb-1.5 flex items-center gap-1.5">
+                <Globe className="w-3.5 h-3.5 text-slate-400" />
+                <span>দোকানের টাইমজোন (মাসিক বিক্রয় ও রিপোর্ট গণনার জন্য)</span>
+              </label>
+              <div className="relative sm:max-w-sm">
+                <select
+                  value={timezone}
+                  onChange={(e) => setTimezone(e.target.value)}
+                  className="w-full pl-3 pr-8 py-2 bg-slate-50/80 border border-slate-200/80 rounded-xl text-xs sm:text-sm font-medium text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/15 focus:border-blue-500 cursor-pointer appearance-none"
+                >
+                  <option value="Asia/Dhaka">Asia/Dhaka (UTC+6 — বাংলাদেশ)</option>
+                  <option value="Asia/Kolkata">Asia/Kolkata (UTC+5:30 — ভারত)</option>
+                  <option value="Asia/Dubai">Asia/Dubai (UTC+4 — সংযুক্ত আরব আমিরাত)</option>
+                  <option value="Asia/Singapore">Asia/Singapore (UTC+8 — সিঙ্গাপুর)</option>
+                  <option value="Europe/London">Europe/London (UTC+0/+1 — লন্ডন)</option>
+                  <option value="America/New_York">America/New_York (UTC-5/-4 — নিউ ইয়র্ক)</option>
+                  <option value="UTC">UTC (Coordinated Universal Time)</option>
+                </select>
+                <ChevronDown className="w-4 h-4 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              </div>
+            </div>
           </div>
 
           {/* Section 3: রসিদ প্রিন্টার */}
@@ -1272,255 +1109,39 @@ export const SettingsScreen: React.FC = () => {
         </form>
       )}
 
-      {/* TAB 2: সাবস্ক্রিপশন (Compact Summary Card + Clean Payment History) */}
-      {activeTab === 'subscription' && (
+      {/* TAB 3: সাপোর্ট (Quick Contact Card + Ticket List with Modals) */}
+      {activeTab === 'support' && (
         <div className="space-y-4">
-          {paymentFeedback && (
-            <div
-              className={`px-4 py-3 rounded-2xl border text-xs font-medium flex items-center justify-between gap-3 ${
-                paymentFeedback.type === 'success'
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                  : 'bg-rose-50 border-rose-200 text-rose-900'
-              }`}
-            >
-              <div className="flex items-center gap-2">
-                {paymentFeedback.type === 'success' ? (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                ) : (
-                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-                )}
-                <span>{paymentFeedback.message}</span>
+          {/* Priority Support Status Banner */}
+          {canUseFeature('priority_support') ? (
+            <div className="px-4 py-3 rounded-2xl bg-blue-50 border border-blue-200 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 text-xs text-blue-900">
+                <Headphones className="w-4 h-4 text-blue-600 shrink-0" />
+                <div>
+                  <span className="font-bold">Priority Support সক্রিয় (Standard Plan)</span>
+                  <span className="text-blue-700 ml-1.5">— আপনার সাপোর্ট টিকেট অগ্রাধিকার ভিত্তিতে সমাধান করা হবে।</span>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="px-4 py-3 rounded-2xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2.5 text-xs text-amber-900">
+                <Lock className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>
+                  <strong>Priority Support</strong> কেবল Standard প্ল্যানে উপলব্ধ। ফ্রি প্ল্যানে সাধারণ সাপোর্ট চালু রয়েছে।
+                </span>
               </div>
               <button
                 type="button"
-                onClick={() => setPaymentFeedback(null)}
-                aria-label="বার্তা বন্ধ করুন"
-                className="text-slate-400 hover:text-slate-700 cursor-pointer shrink-0"
+                onClick={() => setActiveScreen('pricing')}
+                className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0 self-start sm:self-auto"
               >
-                <X className="w-4 h-4" />
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Upgrade to Standard</span>
               </button>
             </div>
           )}
 
-          {/* Compact Subscription Summary Card */}
-          <div className="bg-white rounded-2xl border border-slate-200/80 p-5 sm:p-6 space-y-5">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2 text-xs">
-                  <span
-                    className={`font-semibold inline-flex items-center gap-1 ${
-                      subMetrics.isExpired
-                        ? 'text-rose-600'
-                        : subMetrics.isExpiringSoon
-                        ? 'text-amber-600'
-                        : 'text-emerald-700'
-                    }`}
-                  >
-                    {subMetrics.isExpired ? (
-                      <AlertCircle className="w-3.5 h-3.5" />
-                    ) : subMetrics.isExpiringSoon ? (
-                      <Clock className="w-3.5 h-3.5" />
-                    ) : (
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                    )}
-                    <span>
-                      {subMetrics.isExpired
-                        ? 'মেয়াদোত্তীর্ণ'
-                        : subMetrics.isExpiringSoon
-                        ? `মেয়াদ শীঘ্রই শেষ (${subMetrics.daysRemaining} দিন বাকি)`
-                        : 'সক্রিয়'}
-                    </span>
-                  </span>
-                  <span aria-hidden="true" className="text-slate-300">·</span>
-                  <span className="text-slate-500 font-mono tabular-nums">
-                    শেষ তারিখ: {formatDate(subMetrics.expiryDate)}
-                  </span>
-                </div>
-                <h2 className="text-lg sm:text-xl font-bold text-slate-900">
-                  {subMetrics.isTrial ? 'ফ্রি ট্রায়াল প্ল্যান (১৪ দিন)' : 'স্ট্যান্ডার্ড প্ল্যান'}
-                </h2>
-              </div>
-
-              <div className="flex items-center gap-2 self-start sm:self-auto">
-                <button
-                  type="button"
-                  onClick={handleRefreshSubscription}
-                  disabled={refreshingSubscription}
-                  title="তথ্য রিফ্রেশ করুন"
-                  className="p-2 bg-white hover:bg-slate-50 border border-slate-200/80 text-slate-600 rounded-xl transition-colors cursor-pointer"
-                >
-                  <RefreshCw
-                    className={`w-4 h-4 ${refreshingSubscription ? 'animate-spin text-blue-600' : ''}`}
-                  />
-                </button>
-                {isFeatureEnabled('feat_online_payment') ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPaymentFeedback(null);
-                      setPaymentModalOpen(true);
-                    }}
-                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>{subMetrics.isTrial ? 'প্ল্যান আপগ্রেড করুন' : 'নতুন পেমেন্ট যোগ করুন'}</span>
-                  </button>
-                ) : (
-                  <span className="text-xs text-slate-500 inline-flex items-center gap-1.5">
-                    <Lock className="w-3.5 h-3.5" />
-                    <span>অনলাইন পেমেন্ট বন্ধ</span>
-                  </span>
-                )}
-              </div>
-            </div>
-
-            {/* Unboxed 3-Metric Hairline Strip */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-100">
-              <div className="pb-3 sm:pb-0 sm:pr-5">
-                <span className="text-xs text-slate-500">চলতি প্ল্যান সক্রিয়</span>
-                <p className="text-xl font-bold text-slate-900 font-mono tabular-nums mt-1">
-                  {subMetrics.daysActive} দিন
-                </p>
-                <span className="text-[11px] text-slate-400">
-                  শুরু: {formatDate(subMetrics.startDate)}
-                </span>
-              </div>
-
-              <div className="py-3 sm:py-0 sm:px-5">
-                <span className="text-xs text-slate-500">মেয়াদ বাকি</span>
-                <p
-                  className={`text-xl font-bold font-mono tabular-nums mt-1 ${
-                    subMetrics.isExpired
-                      ? 'text-rose-600'
-                      : subMetrics.isExpiringSoon
-                      ? 'text-amber-600'
-                      : 'text-slate-900'
-                  }`}
-                >
-                  {subMetrics.isExpired ? '০ দিন' : `${subMetrics.daysRemaining} দিন`}
-                </p>
-                <span className="text-[11px] text-slate-400">
-                  মেয়াদ শেষ: {formatDate(subMetrics.expiryDate)}
-                </span>
-              </div>
-
-              <div className="pt-3 sm:pt-0 sm:pl-5">
-                <span className="text-xs text-slate-500">প্যাকেজ মূল্য</span>
-                <p className="text-xl font-bold text-slate-900 font-mono tabular-nums mt-1">
-                  {subMetrics.isTrial ? '৳ ০' : `৳ ${storeInfo.subscription?.amount || standardMonthlyPrice}`}
-                  <span className="text-xs font-sans font-medium text-slate-400 ml-1">
-                    {subMetrics.isTrial
-                      ? '· ফ্রি'
-                      : `/ ${storeInfo.subscription?.billingCycle === 'yearly' ? 'বছর' : 'মাস'}`}
-                  </span>
-                </p>
-                <span className="text-[11px] text-slate-400">
-                  ফুল POS ও আনলিমিটেড রিপোর্ট
-                </span>
-              </div>
-            </div>
-
-            {/* Subtle Progress Bar */}
-            <div className="space-y-1.5">
-              <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
-                <div
-                  className={`h-full rounded-full transition-all duration-300 ${
-                    subMetrics.isExpired
-                      ? 'bg-rose-500'
-                      : subMetrics.isExpiringSoon
-                      ? 'bg-amber-500'
-                      : 'bg-blue-600'
-                  }`}
-                  style={{ width: `${subMetrics.percentElapsed}%` }}
-                />
-              </div>
-              <div className="flex items-center justify-between text-[11px] text-slate-400 font-mono tabular-nums">
-                <span>{subMetrics.percentElapsed}% সময় অতিবাহিত</span>
-                <span>{subMetrics.daysRemaining} দিন অবশিষ্ট</span>
-              </div>
-            </div>
-          </div>
-
-          {/* Payment History Card */}
-          <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
-              <h3 className="text-sm font-bold text-slate-900">পেমেন্ট ইতিহাস</h3>
-              <span className="text-xs text-slate-400 font-mono tabular-nums">
-                মোট {payments.length}টি
-              </span>
-            </div>
-
-            {paymentsLoading ? (
-              <div className="py-10 text-center text-xs text-slate-400">
-                <RefreshCw className="w-4 h-4 animate-spin mx-auto mb-1.5 text-blue-600" />
-                <span>পেমেন্ট তথ্য লোড হচ্ছে...</span>
-              </div>
-            ) : payments.length === 0 ? (
-              <div className="py-10 px-4 text-center">
-                <CreditCard className="w-6 h-6 text-slate-300 mx-auto mb-2" />
-                <p className="text-xs font-semibold text-slate-600">এখনো কোনো পেমেন্ট রেকর্ড নেই</p>
-                {isFeatureEnabled('feat_online_payment') && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPaymentFeedback(null);
-                      setPaymentModalOpen(true);
-                    }}
-                    className="mt-2.5 text-xs font-semibold text-blue-600 hover:underline cursor-pointer"
-                  >
-                    + প্রথম পেমেন্ট জমা দিন
-                  </button>
-                )}
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50/70 text-slate-500 font-semibold border-b border-slate-100">
-                    <tr>
-                      <th className="px-5 py-2.5">তারিখ ও সময়</th>
-                      <th className="px-5 py-2.5">TrxID</th>
-                      <th className="px-5 py-2.5">মাধ্যম</th>
-                      <th className="px-5 py-2.5 text-right">পরিমাণ</th>
-                      <th className="px-5 py-2.5 text-right">স্ট্যাটাস</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {payments.map((p) => (
-                      <tr key={p._id || p.id} className="hover:bg-slate-50/60 transition-colors">
-                        <td className="px-5 py-3 font-mono tabular-nums text-slate-600 whitespace-nowrap">
-                          {formatDateTime(p.submittedAt || p.createdAt)}
-                        </td>
-                        <td className="px-5 py-3 font-mono font-semibold text-slate-900 whitespace-nowrap">
-                          {p.transactionId}
-                        </td>
-                        <td className="px-5 py-3 text-slate-700">{p.method}</td>
-                        <td className="px-5 py-3 text-right font-mono tabular-nums font-bold text-slate-900">
-                          ৳ {Number(p.amount || 0).toLocaleString()}
-                        </td>
-                        <td className="px-5 py-3 text-right whitespace-nowrap font-semibold">
-                          {p.status === 'approved' && (
-                            <span className="text-emerald-700">অনুমোদিত</span>
-                          )}
-                          {p.status === 'pending' && (
-                            <span className="text-amber-700">অপেক্ষমাণ</span>
-                          )}
-                          {p.status === 'rejected' && (
-                            <span className="text-rose-600">বাতিল</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* TAB 3: সাপোর্ট (Quick Contact Card + Ticket List with Modals) */}
-      {activeTab === 'support' && (
-        <div className="space-y-4">
           {/* Quick Contact Links Card */}
           <div className="bg-white rounded-2xl border border-slate-200/80 divide-y sm:divide-y-0 sm:divide-x divide-slate-100 grid grid-cols-1 sm:grid-cols-3">
             <a
@@ -1806,221 +1427,6 @@ export const SettingsScreen: React.FC = () => {
                 })}
               </div>
             )}
-          </div>
-        </div>
-      )}
-
-      {/* MODAL 1: ADD NEW PAYMENT */}
-      {paymentModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150">
-          <div className="bg-white rounded-2xl p-5 sm:p-6 shadow-2xl border border-slate-200 w-full max-w-md max-h-[92vh] overflow-y-auto space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <div className="flex items-center gap-2">
-                <Wallet className="w-4 h-4 text-blue-600" />
-                <h3 className="font-bold text-slate-900 text-sm sm:text-base">
-                  সাবস্ক্রিপশন পেমেন্ট
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPaymentModalOpen(false)}
-                aria-label="বন্ধ করুন"
-                className="text-slate-400 hover:text-slate-700 p-1 rounded-lg cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handlePaymentSubmit} className="space-y-4 text-xs">
-              <div className="flex items-center justify-between py-2.5 px-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
-                <div>
-                  <span className="text-[11px] text-slate-500 block">
-                    {subMetrics.isTrial ? 'স্ট্যান্ডার্ড প্ল্যানে আপগ্রেড' : 'স্ট্যান্ডার্ড প্ল্যান নবায়ন'}
-                  </span>
-                  <span className="text-xs font-bold text-slate-900">
-                    ৳ {standardMonthlyPrice} / মাস
-                  </span>
-                </div>
-                <div className="text-right">
-                  <span className="text-[11px] text-slate-500 block">মোট প্রদেয়</span>
-                  <span className="text-base font-bold font-mono tabular-nums text-blue-600">
-                    ৳ {calculateTotalAmount(standardMonthlyPrice, selectedDurationMonths).toLocaleString()}
-                  </span>
-                </div>
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                  মেয়াদ নির্বাচন করুন
-                </label>
-                <div className="grid grid-cols-4 gap-1.5">
-                  {[
-                    { months: 1, label: '১ মাস', badge: null },
-                    { months: 3, label: '৩ মাস', badge: '৫% ছাড়' },
-                    { months: 6, label: '৬ মাস', badge: '১০% ছাড়' },
-                    { months: 12, label: '১ বছর', badge: '২০% ছাড়' },
-                  ].map((d) => {
-                    const isSelected = selectedDurationMonths === d.months;
-                    return (
-                      <button
-                        key={d.months}
-                        type="button"
-                        onClick={() => setSelectedDurationMonths(d.months)}
-                        className={`py-2 px-1 rounded-xl border text-center font-semibold text-[11px] transition-colors cursor-pointer ${
-                          isSelected
-                            ? 'border-blue-600 bg-blue-600 text-white'
-                            : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300'
-                        }`}
-                      >
-                        <span className="block">{d.label}</span>
-                        {d.badge && (
-                          <span
-                            className={`text-[10px] block mt-0.5 ${
-                              isSelected ? 'text-blue-100' : 'text-emerald-600'
-                            }`}
-                          >
-                            {d.badge}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                  পেমেন্ট মাধ্যম
-                </label>
-                <div className="grid grid-cols-4 gap-1.5">
-                  {(['bKash', 'Nagad', 'Rocket', 'Bank'] as const).map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() => setSelectedMethod(m)}
-                      className={`py-2 px-1 rounded-xl border text-center font-semibold text-xs transition-colors cursor-pointer ${
-                        selectedMethod === m
-                          ? 'border-blue-600 bg-blue-50 text-blue-700'
-                          : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
-                      }`}
-                    >
-                      {m}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="p-3 rounded-xl bg-slate-900 text-white flex items-center justify-between gap-2">
-                <div>
-                  <span className="text-[11px] text-slate-400 block">
-                    {selectedMethod === 'Bank'
-                      ? 'ব্যাংক অ্যাকাউন্ট নম্বর'
-                      : `${selectedMethod} পার্সোনাল (Send Money)`}
-                  </span>
-                  <span className="font-mono tabular-nums font-bold text-sm text-amber-300">
-                    {selectedMethod === 'Bank'
-                      ? '1502-8829-1001'
-                      : selectedMethod === 'bKash'
-                      ? '01798-123456'
-                      : selectedMethod === 'Nagad'
-                      ? '01898-123456'
-                      : '01998-123456-7'}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const num =
-                      selectedMethod === 'Bank'
-                        ? '1502-8829-1001'
-                        : selectedMethod === 'bKash'
-                        ? '01798123456'
-                        : selectedMethod === 'Nagad'
-                        ? '01898123456'
-                        : '019981234567';
-                    copyToClipboard(num, 'modal_payment_num');
-                  }}
-                  className="px-2.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-semibold flex items-center gap-1 transition-colors shrink-0 cursor-pointer"
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  <span>{copiedKey === 'modal_payment_num' ? 'কপি হয়েছে' : 'কপি'}</span>
-                </button>
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold text-slate-700 block mb-1">
-                  প্রেরকের নম্বর <span className="text-rose-500">*</span>
-                </label>
-                <div className="relative">
-                  <Phone className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                  <input
-                    type="tel"
-                    required
-                    value={senderPhone}
-                    onChange={(e) => setSenderPhone(e.target.value)}
-                    placeholder="01700000000"
-                    className="w-full pl-8 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-mono focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/15 focus:border-blue-500"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold text-slate-700 block mb-1">
-                  ট্রানজেকশন আইডি (TrxID) <span className="text-rose-500">*</span>
-                </label>
-                <div className="relative">
-                  <KeyRound className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                  <input
-                    type="text"
-                    required
-                    value={transactionId}
-                    onChange={(e) => setTransactionId(e.target.value.toUpperCase())}
-                    placeholder="যেমন: 9J8K2LA19"
-                    className="w-full pl-8 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-mono font-bold uppercase focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/15 focus:border-blue-500"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold text-slate-700 block mb-1">
-                  নোট (ঐচ্ছিক)
-                </label>
-                <input
-                  type="text"
-                  value={paymentNotes}
-                  onChange={(e) => setPaymentNotes(e.target.value)}
-                  placeholder="অতিরিক্ত কোনো তথ্য"
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/15 focus:border-blue-500"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setPaymentModalOpen(false)}
-                  className="px-4 py-2 border border-slate-200 rounded-xl text-slate-600 font-semibold hover:bg-slate-50 transition-colors cursor-pointer"
-                >
-                  বাতিল
-                </button>
-                <button
-                  type="submit"
-                  disabled={paymentSubmitting}
-                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl transition-colors flex items-center gap-1.5 disabled:opacity-50 cursor-pointer whitespace-nowrap"
-                >
-                  {paymentSubmitting ? (
-                    <>
-                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                      <span>পাঠানো হচ্ছে...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Send className="w-3.5 h-3.5" />
-                      <span>জমা দিন</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </form>
           </div>
         </div>
       )}

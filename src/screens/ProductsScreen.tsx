@@ -19,6 +19,9 @@ import {
   TrendingUp,
   Hash,
   AlertCircle,
+  Printer,
+  Lock,
+  Crown,
 } from 'lucide-react';
 import { usePos } from '../context/PosContext';
 import { ProductThumb } from '../components/ProductThumb';
@@ -52,11 +55,16 @@ export const ProductsScreen: React.FC = () => {
     deleteProduct,
     adjustStock,
     storeInfo,
+    subscriptionSnapshot,
+    canUseFeature,
+    setActiveScreen,
     categories: contextCategories,
     addCategory,
     deleteCategory,
     isFeatureEnabled,
   } = usePos();
+
+  const barcodePrintingAllowed = canUseFeature('barcode_printing');
 
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
@@ -100,6 +108,12 @@ export const ProductsScreen: React.FC = () => {
   const [scannerModalOpen, setScannerModalOpen] = useState(false);
   const [formThreshold, setFormThreshold] = useState('5');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [barcodePrintProduct, setBarcodePrintProduct] = useState<Product | null>(null);
+  const [barcodePrintCount, setBarcodePrintCount] = useState<number>(4);
+  const [upgradePromptModal, setUpgradePromptModal] = useState<{
+    title: string;
+    message: string;
+  } | null>(null);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -118,8 +132,11 @@ export const ProductsScreen: React.FC = () => {
     return allCategories.filter((c) => c !== 'All');
   }, [allCategories]);
 
-  const productLimit = storeInfo.subscription?.productLimit !== undefined ? storeInfo.subscription.productLimit : 500;
-  const isLimitReached = productLimit !== -1 && products.length >= productLimit;
+  const productUsage = subscriptionSnapshot?.usage?.products;
+  const productLimit = productUsage?.limit ?? (storeInfo.subscription?.productLimit !== undefined ? storeInfo.subscription.productLimit : 120);
+  const activeProductCount = productUsage?.used ?? products.length;
+  const remainingProducts = productLimit === -1 ? -1 : Math.max(0, productLimit - activeProductCount);
+  const isLimitReached = productLimit !== -1 && activeProductCount >= productLimit;
 
   const filteredProducts = useMemo(() => {
     return products.filter((p) => {
@@ -206,6 +223,13 @@ export const ProductsScreen: React.FC = () => {
   }, []);
 
   const openAddModal = () => {
+    if (isLimitReached) {
+      setUpgradePromptModal({
+        title: 'Product Catalog Limit Reached',
+        message: `You are using ${activeProductCount} of ${productLimit} allowed active products on your ${subscriptionSnapshot?.planName || 'Free'} plan. Upgrade to Standard (৳399/month) to manage up to 500 products.`,
+      });
+      return;
+    }
     setEditingProduct(null);
     setFormName('');
     setFormCategory(productCategoryOptions[0] || 'Grocery');
@@ -219,6 +243,44 @@ export const ProductsScreen: React.FC = () => {
     setFormColor('#64748B');
     setShowMoreOptions(false);
     setAddEditModalOpen(true);
+  };
+
+  const handleOpenBarcodePrint = (product: Product) => {
+    if (!barcodePrintingAllowed) {
+      setUpgradePromptModal({
+        title: 'Barcode Printing Requires Standard Plan',
+        message: 'Printable product barcode labels are included in the Standard plan (৳399/month) along with 500 products, unlimited sales, and Profit Analytics.',
+      });
+      return;
+    }
+    setBarcodePrintCount(4);
+    setBarcodePrintProduct(product);
+  };
+
+  const printBarcodeLabels = () => {
+    const styleId = 'barcode-label-print-rules';
+    let styleTag = document.getElementById(styleId) as HTMLStyleElement | null;
+    if (!styleTag) {
+      styleTag = document.createElement('style');
+      styleTag.id = styleId;
+      document.head.appendChild(styleTag);
+    }
+    styleTag.textContent = `
+      @media print {
+        body * { visibility: hidden !important; }
+        #printable-barcode-sheet, #printable-barcode-sheet * { visibility: visible !important; }
+        #printable-barcode-sheet {
+          position: fixed !important;
+          left: 0 !important;
+          top: 0 !important;
+          width: 100% !important;
+          background: white !important;
+          padding: 8mm !important;
+          z-index: 9999999 !important;
+        }
+      }
+    `;
+    window.print();
   };
 
   const openEditModal = (product: Product) => {
@@ -270,7 +332,11 @@ export const ProductsScreen: React.FC = () => {
         showToast(`Product "${payload.name}" updated!`);
       } else {
         if (isLimitReached) {
-          showToast(`Maximum ${productLimit} products limit reached.`);
+          setAddEditModalOpen(false);
+          setUpgradePromptModal({
+            title: 'Product Catalog Limit Reached',
+            message: `You have reached the maximum ${productLimit} active products on your current plan.`,
+          });
           return;
         }
         await addProduct(payload);
@@ -278,7 +344,15 @@ export const ProductsScreen: React.FC = () => {
       }
       setAddEditModalOpen(false);
     } catch (err: any) {
-      showToast(err.message || 'Failed to save product.');
+      if (err?.code === 'PLAN_LIMIT_REACHED') {
+        setAddEditModalOpen(false);
+        setUpgradePromptModal({
+          title: 'Product Catalog Limit Reached',
+          message: err.message || `Maximum ${productLimit} active products allowed on your current plan.`,
+        });
+      } else {
+        showToast(err.message || 'Failed to save product.');
+      }
     }
   };
 
@@ -408,15 +482,29 @@ export const ProductsScreen: React.FC = () => {
           </h1>
           <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-1.5 flex-wrap">
             <span className="font-mono tabular-nums font-medium text-slate-700">
-              {products.length} / {productLimit === -1 ? 'আনলিমিটেড' : productLimit}
+              {activeProductCount} / {productLimit === -1 ? 'আনলিমিটেড' : productLimit}
             </span>
             <span>পণ্য</span>
+            {productLimit !== -1 && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono tabular-nums text-slate-500">
+                  {remainingProducts}টি বাকি
+                </span>
+              </>
+            )}
             <span aria-hidden="true">·</span>
             <span>{productCategoryOptions.length} ক্যাটাগরি</span>
             {isLimitReached && (
               <>
                 <span aria-hidden="true">·</span>
-                <span className="font-semibold text-amber-700">সর্বোচ্চ সীমা পূর্ণ</span>
+                <button
+                  type="button"
+                  onClick={() => setActiveScreen('pricing')}
+                  className="font-bold text-rose-600 hover:underline cursor-pointer"
+                >
+                  সীমা পূর্ণ · আপগ্রেড করুন →
+                </button>
               </>
             )}
           </p>
@@ -696,6 +784,18 @@ export const ProductsScreen: React.FC = () => {
                         )}
                         <button
                           type="button"
+                          title={barcodePrintingAllowed ? 'বারকোড প্রিন্ট' : 'বারকোড প্রিন্ট (Standard Plan)'}
+                          onClick={() => handleOpenBarcodePrint(p)}
+                          className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                            barcodePrintingAllowed
+                              ? 'text-slate-400 hover:text-blue-600'
+                              : 'text-amber-500 hover:text-amber-700'
+                          }`}
+                        >
+                          {barcodePrintingAllowed ? <Printer className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+                        </button>
+                        <button
+                          type="button"
                           title="এডিট"
                           onClick={() => openEditModal(p)}
                           className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg transition-colors cursor-pointer"
@@ -838,6 +938,18 @@ export const ProductsScreen: React.FC = () => {
                                 <RefreshCw className="w-3.5 h-3.5" />
                               </button>
                             )}
+                            <button
+                              type="button"
+                              title={barcodePrintingAllowed ? 'বারকোড প্রিন্ট' : 'বারকোড প্রিন্ট (Standard Plan)'}
+                              onClick={() => handleOpenBarcodePrint(p)}
+                              className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                                barcodePrintingAllowed
+                                  ? 'text-slate-400 hover:text-blue-600 hover:bg-blue-50'
+                                  : 'text-amber-500 hover:text-amber-700 hover:bg-amber-50'
+                              }`}
+                            >
+                              {barcodePrintingAllowed ? <Printer className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+                            </button>
                             <button
                               type="button"
                               title="এডিট"
@@ -1859,6 +1971,170 @@ export const ProductsScreen: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* BARCODE LABEL PRINT MODAL (Standard Feature) */}
+      {barcodePrintProduct && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Barcode className="w-4 h-4 text-blue-600" />
+                <div>
+                  <h3 className="font-bold text-slate-900 text-sm sm:text-base">Print Barcode Labels</h3>
+                  <p className="text-[11px] text-slate-500">{barcodePrintProduct.name}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBarcodePrintProduct(null)}
+                className="text-slate-400 hover:text-slate-700 p-1 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-4">
+              <div className="flex items-center justify-between gap-3 bg-slate-50 border border-slate-200/80 rounded-xl p-3 text-xs">
+                <label className="font-semibold text-slate-700">Number of Labels:</label>
+                <div className="flex items-center gap-2">
+                  {[1, 4, 8, 12].map((cnt) => (
+                    <button
+                      key={cnt}
+                      type="button"
+                      onClick={() => setBarcodePrintCount(cnt)}
+                      className={`px-2.5 py-1 rounded-lg font-mono font-bold cursor-pointer ${
+                        barcodePrintCount === cnt ? 'bg-blue-600 text-white' : 'bg-white border border-slate-200 text-slate-700'
+                      }`}
+                    >
+                      {cnt}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div
+                id="printable-barcode-sheet"
+                className="grid grid-cols-2 gap-3 bg-white p-3 rounded-xl border border-dashed border-slate-300"
+              >
+                {Array.from({ length: barcodePrintCount }).map((_, idx) => {
+                  const codeStr = barcodePrintProduct.barcode || barcodePrintProduct.sku || barcodePrintProduct.id.slice(-8);
+                  const bars = Array.from(codeStr).flatMap((ch, cIdx) => {
+                    const v = ch.charCodeAt(0);
+                    return [
+                      (v % 3) + 1,
+                      ((v >> 2) % 2) + 1,
+                      ((v + cIdx) % 3) + 1,
+                    ];
+                  });
+                  return (
+                    <div
+                      key={idx}
+                      className="border border-slate-300 rounded-lg p-2.5 text-center bg-white flex flex-col items-center justify-center"
+                    >
+                      <span className="text-[10px] font-bold text-slate-500 uppercase truncate max-w-full">
+                        {storeInfo.name}
+                      </span>
+                      <span className="text-xs font-bold text-slate-900 truncate max-w-full mt-0.5">
+                        {barcodePrintProduct.name}
+                      </span>
+                      <div className="flex items-stretch justify-center h-9 my-1.5 gap-[1.5px]" aria-label={`Barcode ${codeStr}`}>
+                        <span className="w-[2px] bg-slate-900" />
+                        <span className="w-[1px] bg-white" />
+                        <span className="w-[2px] bg-slate-900" />
+                        {bars.slice(0, 26).map((w, bIdx) => (
+                          <span
+                            key={bIdx}
+                            style={{ width: `${w}px` }}
+                            className={bIdx % 2 === 0 ? 'bg-slate-900' : 'bg-white'}
+                          />
+                        ))}
+                        <span className="w-[2px] bg-slate-900" />
+                      </div>
+                      <span className="text-[10px] font-mono text-slate-700 tracking-widest">
+                        {codeStr}
+                      </span>
+                      <span className="text-xs font-mono font-black text-slate-900 mt-0.5">
+                        {storeInfo.currency} {barcodePrintProduct.price.toLocaleString()}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-100 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setBarcodePrintProduct(null)}
+                className="px-4 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={printBarcodeLabels}
+                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Print Labels</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* PLAN LIMIT / LOCKED FEATURE UPGRADE MODAL */}
+      {upgradePromptModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl p-6 shadow-2xl border border-slate-200 w-full max-w-md space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center shrink-0">
+                  <Crown className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-slate-900 text-sm sm:text-base">{upgradePromptModal.title}</h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Current Plan: {subscriptionSnapshot?.planName || 'Free'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setUpgradePromptModal(null)}
+                className="text-slate-400 hover:text-slate-700 p-1 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-600 leading-relaxed bg-slate-50 p-3.5 rounded-xl border border-slate-200/80">
+              {upgradePromptModal.message}
+            </p>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setUpgradePromptModal(null)}
+                className="px-4 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setUpgradePromptModal(null);
+                  setActiveScreen('pricing');
+                }}
+                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Crown className="w-3.5 h-3.5" />
+                <span>Upgrade to Standard (৳399/mo)</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

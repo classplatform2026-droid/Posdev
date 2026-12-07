@@ -10,10 +10,16 @@ import { initSocketIO } from './server/socket.ts';
 import { authRouter } from './server/routes/authRoutes.ts';
 import { posRouter } from './server/routes/posRoutes.ts';
 import { adminRouter } from './server/routes/adminRoutes.ts';
+import { subscriptionRouter } from './server/routes/subscriptionRoutes.ts';
+import { runSubscriptionMigrations } from './server/migrations.ts';
+import { processAllExpiredSubscriptions } from './server/services/subscriptionService.ts';
+import { runRetentionSweep } from './server/services/retentionService.ts';
 
 async function startServer() {
   console.log('[ShopPOS Server] Initializing MongoDB persistence & collections...');
   await initDatabase();
+  const migrationResult = await runSubscriptionMigrations();
+  console.log('[ShopPOS Server] Subscription & summary migrations synced:', migrationResult);
 
   const app = express();
   const httpServer = http.createServer(app);
@@ -66,7 +72,7 @@ async function startServer() {
       origin: true,
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'Origin', 'Cache-Control', 'Pragma'],
+      allowedHeaders: ['Content-Type, Authorization, X-Requested-With, Accept, Origin, Cache-Control, Pragma'].join(',').split(',').map((s) => s.trim()),
     })
   );
 
@@ -90,6 +96,7 @@ async function startServer() {
 
   app.use('/api/auth', authRouter);
   app.use('/api/admin', adminRouter);
+  app.use('/api', subscriptionRouter);
   app.use('/api', posRouter);
 
   if (!isProd) {
@@ -122,6 +129,38 @@ async function startServer() {
         console.warn('[AuditPurge] Error during periodic 90-day audit purge:', err);
       }
     }, PURGE_INTERVAL_MS);
+
+    // Scheduled Subscription Expiry Check (every 1 hour)
+    const SUBSCRIPTION_SWEEP_MS = 60 * 60 * 1000;
+    setInterval(async () => {
+      try {
+        await processAllExpiredSubscriptions();
+      } catch (err) {
+        console.warn('[SubscriptionCron] Error checking expired subscriptions:', err);
+      }
+    }, SUBSCRIPTION_SWEEP_MS);
+
+    // Scheduled Data Retention Job (60 days Free / 150 days Standard)
+    const RETENTION_CRON_INTERVAL_MS = Math.max(
+      60 * 1000,
+      parseInt(process.env.RETENTION_CRON_INTERVAL_MS || String(6 * 60 * 60 * 1000), 10) || 6 * 60 * 60 * 1000
+    );
+    setTimeout(async () => {
+      try {
+        await processAllExpiredSubscriptions();
+        await runRetentionSweep();
+      } catch (err) {
+        console.warn('[RetentionCron] Initial retention sweep warning:', err);
+      }
+    }, 30000);
+    setInterval(async () => {
+      try {
+        await processAllExpiredSubscriptions();
+        await runRetentionSweep();
+      } catch (err) {
+        console.warn('[RetentionCron] Scheduled retention sweep error:', err);
+      }
+    }, RETENTION_CRON_INTERVAL_MS);
   });
 
   const handleExit = () => {

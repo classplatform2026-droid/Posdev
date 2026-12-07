@@ -11,6 +11,8 @@ import { PosScreen } from './screens/PosScreen';
 import { ProductsScreen } from './screens/ProductsScreen';
 import { SalesScreen } from './screens/SalesScreen';
 import { DueScreen } from './screens/DueScreen';
+import { ProfitAnalyticsScreen } from './screens/ProfitAnalyticsScreen';
+import { PricingScreen } from './screens/PricingScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
 import { LoginScreen } from './screens/LoginScreen';
 import { AdminLayout } from './admin/AdminLayout';
@@ -25,6 +27,7 @@ const MainLayout: React.FC = () => {
     selectedSaleForReceipt,
     setSelectedSaleForReceipt,
     storeInfo,
+    subscriptionSnapshot,
     subscriptionExpired,
     isPageEnabled,
     isInitialLoading,
@@ -104,18 +107,22 @@ const MainLayout: React.FC = () => {
             </div>
           )}
 
-          {(subscriptionExpired || storeInfo.subscription?.status === 'expired') && (
+          {(subscriptionSnapshot?.isExpiringSoon || subscriptionExpired || storeInfo.subscription?.status === 'expired') && (
             <div className="bg-amber-600 text-white px-4 py-2 text-xs font-semibold flex items-center justify-between shadow-xs shrink-0 z-10">
               <div className="flex items-center gap-2">
                 <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
-                <span>Subscription Notice: Your store plan is currently expired or pending renewal.</span>
+                <span>
+                  {subscriptionSnapshot?.isExpiringSoon
+                    ? `Standard Plan expires in ${subscriptionSnapshot.daysRemaining} day(s). Renew to keep unlimited sales and analytics.`
+                    : 'Your store is on the Free plan. Upgrade to Standard (৳399/mo) for higher limits and analytics.'}
+                </span>
               </div>
               <button
                 type="button"
-                onClick={() => setActiveScreen('settings')}
-                className="bg-white text-amber-900 px-3 py-1 rounded-lg text-xs font-bold hover:bg-amber-50 transition-colors shadow-xs"
+                onClick={() => setActiveScreen('pricing')}
+                className="bg-white text-amber-900 px-3 py-1 rounded-lg text-xs font-bold hover:bg-amber-50 transition-colors shadow-xs cursor-pointer"
               >
-                Subscription Details
+                View Plans
               </button>
             </div>
           )}
@@ -188,6 +195,8 @@ const MainLayout: React.FC = () => {
                 {activeScreen === 'due' && <DueScreen />}
                 {activeScreen === 'products' && <ProductsScreen />}
                 {activeScreen === 'sales' && <SalesScreen />}
+                {activeScreen === 'profit' && <ProfitAnalyticsScreen />}
+                {activeScreen === 'pricing' && <PricingScreen />}
                 {activeScreen === 'settings' && <SettingsScreen />}
               </>
             )}

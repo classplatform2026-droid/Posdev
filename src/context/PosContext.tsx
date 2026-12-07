@@ -8,6 +8,9 @@ import {
   PaymentMethod,
   Customer,
   CustomerTransaction,
+  SubscriptionSnapshot,
+  DashboardAnalyticsSummary,
+  PlanFeatureKey,
 } from '../types';
 import {
   INITIAL_STORE_INFO,
@@ -37,7 +40,7 @@ import {
 } from '../services/offlineQueue';
 import { syncEngine, SyncState } from '../services/syncEngine';
 
-export type ScreenType = 'dashboard' | 'pos' | 'products' | 'sales' | 'due' | 'settings';
+export type ScreenType = 'dashboard' | 'pos' | 'products' | 'sales' | 'due' | 'profit' | 'pricing' | 'settings';
 
 interface PosContextType {
   isOnline: boolean;
@@ -54,6 +57,11 @@ interface PosContextType {
   addCustomerDue: (id: string, payload: { amount: number; note?: string }) => Promise<Customer>;
   deleteCustomer: (id: string) => Promise<void>;
   storeInfo: StoreInfo;
+  subscriptionSnapshot: SubscriptionSnapshot | null;
+  analyticsSummary: DashboardAnalyticsSummary | null;
+  gatewayCapabilities: { sslcommerzEnabled: boolean; manualPendingEnabled: boolean; webhookConfigured: boolean } | null;
+  refreshSubscription: () => Promise<void>;
+  canUseFeature: (featureKey: PlanFeatureKey) => boolean;
   currentUser: StaffUser | null;
   staffUsers: StaffUser[];
   activeScreen: ScreenType;
@@ -213,6 +221,35 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [cashReceived, setCashReceived] = useState<string>('');
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [customers, setCustomers] = useState<Customer[]>(() => getLocallyCachedCustomers() || []);
+  const [subscriptionSnapshot, setSubscriptionSnapshot] = useState<SubscriptionSnapshot | null>(null);
+  const [analyticsSummary, setAnalyticsSummary] = useState<DashboardAnalyticsSummary | null>(null);
+  const [gatewayCapabilities, setGatewayCapabilities] = useState<{
+    sslcommerzEnabled: boolean;
+    manualPendingEnabled: boolean;
+    webhookConfigured: boolean;
+  } | null>(null);
+
+  const refreshSubscription = useCallback(async () => {
+    const token = getStoredToken();
+    if (!token) return;
+    invalidateClientCache('/api/subscription');
+    invalidateClientCache('/api/analytics/summary');
+    await Promise.allSettled([
+      api.getSubscription().then((res) => {
+        if (res?.subscription) {
+          setSubscriptionSnapshot(res.subscription);
+        }
+        if (res?.gateway) {
+          setGatewayCapabilities(res.gateway);
+        }
+      }).catch(() => {}),
+      api.getAnalyticsSummary().then((res) => {
+        if (res && res.today) {
+          setAnalyticsSummary(res);
+        }
+      }).catch(() => {}),
+    ]);
+  }, []);
 
   const fetchAllData = useCallback(async () => {
     setIsLoading(true);
@@ -381,6 +418,21 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const cached = getLocallyCachedCustomers();
           if (cached && cached.length > 0) setCustomers(cached);
         }),
+
+        api.getSubscription().then((res) => {
+          if (res?.subscription) {
+            setSubscriptionSnapshot(res.subscription);
+          }
+          if (res?.gateway) {
+            setGatewayCapabilities(res.gateway);
+          }
+        }).catch(() => {}),
+
+        api.getAnalyticsSummary().then((res) => {
+          if (res && res.today) {
+            setAnalyticsSummary(res);
+          }
+        }).catch(() => {}),
       ]);
     } finally {
       setIsLoading(false);
@@ -451,6 +503,19 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           features: { ...(prev.features || {}), ...data.features },
         }));
       }
+      refreshSubscription();
+    });
+    const unsubSubUpdated = subscribeToRealtimeEvent('SUBSCRIPTION_UPDATED', () => {
+      refreshStoreInfo();
+      refreshSubscription();
+    });
+    const unsubSubExpired = subscribeToRealtimeEvent('SUBSCRIPTION_EXPIRED', () => {
+      refreshStoreInfo();
+      refreshSubscription();
+    });
+    const unsubPaymentApproved = subscribeToRealtimeEvent('PAYMENT_APPROVED', () => {
+      refreshStoreInfo();
+      refreshSubscription();
     });
 
     const handleUnauthorized = (e: any) => {
@@ -468,8 +533,11 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       unsubActivated();
       unsubStoreUpdated();
       unsubFeaturesUpdated();
+      unsubSubUpdated();
+      unsubSubExpired();
+      unsubPaymentApproved();
     };
-  }, [fetchAllData]);
+  }, [fetchAllData, refreshSubscription]);
 
   const playBeep = useCallback((type: 'beep' | 'success' | 'delete' = 'beep') => {
     if (soundEnabled) {
@@ -721,6 +789,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }).catch(() => {});
       }
 
+      refreshSubscription();
       return created;
     } catch (err: any) {
       const msg = err?.message || '';
@@ -806,7 +875,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
 
       console.error('Failed to complete sale on server:', err);
-      throw new Error(err?.message || 'Failed to complete sale. Please check product stock and connection.');
+      throw err;
     }
   };
 
@@ -814,9 +883,10 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const res = await api.createProduct(newProdData);
       setProducts((prev) => [res.product, ...prev]);
+      refreshSubscription();
     } catch (err: any) {
       console.error('Failed to create product:', err);
-      throw new Error(err?.message || 'Failed to create product.');
+      throw err;
     }
   };
 
@@ -826,7 +896,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setProducts((prev) => prev.map((p) => (p.id === id ? res.product : p)));
     } catch (err: any) {
       console.error('Failed to update product:', err);
-      throw new Error(err?.message || 'Failed to update product.');
+      throw err;
     }
   };
 
@@ -835,9 +905,10 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       await api.deleteProduct(id);
       setProducts((prev) => prev.filter((p) => p.id !== id));
       removeFromCart(id);
+      refreshSubscription();
     } catch (err: any) {
       console.error('Failed to delete product on server:', err);
-      throw new Error(err?.message || 'Failed to delete product from server.');
+      throw err;
     }
   };
 
@@ -879,6 +950,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const res = await api.updateStore(updates);
       setStoreInfo(res.store);
+      refreshSubscription();
     } catch {
       setStoreInfo((prev) => ({ ...prev, ...updates }));
     }
@@ -917,6 +989,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         cacheCustomersLocally(next);
         return next;
       });
+      refreshSubscription();
       return res.customer;
     } catch (err: any) {
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -1023,10 +1096,12 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       cacheCustomersLocally(next);
       return next;
     });
+    refreshSubscription();
   };
 
   const isPageEnabled = useCallback(
     (page: ScreenType): boolean => {
+      if (page === 'pricing') return true;
       if (!storeInfo?.features) return true;
       const key = `page_${page}`;
       if (typeof storeInfo.features[key] === 'boolean') {
@@ -1046,6 +1121,21 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return defaultValue;
     },
     [storeInfo?.features]
+  );
+
+  const canUseFeature = useCallback(
+    (featureKey: PlanFeatureKey): boolean => {
+      if (subscriptionSnapshot?.features && typeof subscriptionSnapshot.features[featureKey] === 'boolean') {
+        return subscriptionSnapshot.features[featureKey];
+      }
+      const planRaw = (storeInfo?.subscription?.plan || 'Free').toLowerCase();
+      const isStandard = planRaw === 'standard' || storeInfo?.subscription?.planId === 'plan_standard';
+      if (featureKey === 'pos_register' || featureKey === 'receipt_printing' || featureKey === 'long_term_summary') {
+        return true;
+      }
+      return isStandard;
+    },
+    [subscriptionSnapshot, storeInfo?.subscription]
   );
 
   const switchStorePreset = (storeKey: 'grocery' | 'fashion' | 'electronics') => {
@@ -1291,6 +1381,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const prodRes = await api.getProducts();
       setProducts(prodRes.products);
       await fetchCustomers();
+      refreshSubscription();
     } catch (err: any) {
       console.error('Failed to refund sale on server:', err);
       throw new Error(err?.message || 'Failed to refund sale. Permission denied or sale already refunded.');
@@ -1319,6 +1410,11 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addCustomerDue,
         deleteCustomer,
         storeInfo,
+        subscriptionSnapshot,
+        analyticsSummary,
+        gatewayCapabilities,
+        refreshSubscription,
+        canUseFeature,
         currentUser,
         staffUsers,
         activeScreen,

@@ -61,7 +61,7 @@ export interface Sale {
   cashierName: string;
   customerName?: string;
   customerPhone?: string;
-  status: 'completed' | 'refunded';
+  status: 'completed' | 'refunded' | 'cancelled';
   isOfflineQueued?: boolean;
 }
 
@@ -95,15 +95,23 @@ export interface Customer {
 
 export interface StoreSubscription {
   status: 'active' | 'trial' | 'expired' | 'suspended' | 'pending' | 'cancelled';
-  plan: 'Starter' | 'Professional' | 'Enterprise' | string;
+  subscriptionStatus?: 'active' | 'expired' | 'suspended' | 'pending' | 'cancelled';
+  plan: 'Free' | 'Standard' | string;
+  planId?: 'plan_free' | 'plan_standard' | string;
   startDate: string;
   expiryDate: string;
   billingCycle: 'monthly' | 'yearly';
   amount: number;
   productLimit?: number;
+  customerLimit?: number;
+  monthlySalesLimit?: number;
+  retentionDays?: number;
   staffLimit?: number;
   lastPaymentId?: string;
-  paymentStatus?: 'pending' | 'approved' | 'rejected';
+  transactionReference?: string;
+  paymentStatus?: 'free' | 'pending' | 'approved' | 'rejected';
+  downgradedAt?: string;
+  downgradedFrom?: string;
 }
 
 export type StoreFeatures = Record<string, boolean>;
@@ -121,9 +129,236 @@ export interface StoreInfo {
   receiptFooter: string;
   printerSize: '80mm' | '58mm' | 'A4';
   storeType: 'grocery' | 'fashion' | 'electronics' | 'pharmacy' | 'restaurant' | 'general' | string;
+  timezone?: string;
   status?: 'active' | 'suspended';
   subscription?: StoreSubscription;
   features?: StoreFeatures;
+}
+
+export type PlanFeatureKey =
+  | 'pos_register'
+  | 'receipt_printing'
+  | 'long_term_summary'
+  | 'barcode_printing'
+  | 'profit_analytics'
+  | 'priority_support';
+
+export interface PricingPlan {
+  planId: 'plan_free' | 'plan_standard';
+  name: 'Free' | 'Standard';
+  price: number;
+  currency: string;
+  billingPeriod: 'month';
+  popular: boolean;
+  limits: {
+    products: number;
+    customers: number;
+    monthlySales: number;
+    retentionDays: number;
+    staff: number;
+  };
+  features: Record<PlanFeatureKey, boolean>;
+  featureList: Array<{
+    key: string;
+    label: string;
+    included: boolean;
+  }>;
+}
+
+export interface UsageMetric {
+  used: number;
+  limit: number;
+  remaining: number;
+  percentage: number;
+  atLimit: boolean;
+  unlimited: boolean;
+  rule: string;
+}
+
+export interface SubscriptionSnapshot {
+  shopId: string;
+  storeId: string;
+  planId: 'plan_free' | 'plan_standard';
+  planName: 'Free' | 'Standard';
+  price: number;
+  currency: string;
+  subscriptionStatus: 'active' | 'expired' | 'suspended' | 'pending' | 'cancelled';
+  status: string;
+  startDate: string;
+  expiryDate: string | null;
+  daysRemaining: number | null;
+  isExpiringSoon: boolean;
+  paymentStatus: 'free' | 'pending' | 'approved' | 'rejected';
+  transactionReference: string | null;
+  createdAt: string;
+  updatedAt: string;
+  timezone: string;
+  currentMonthKey: string;
+  retentionDays: number;
+  downgradedAt?: string;
+  downgradedFrom?: string;
+  features: Record<PlanFeatureKey, boolean>;
+  usage: {
+    products: UsageMetric;
+    customers: UsageMetric;
+    monthlySales: UsageMetric;
+  };
+  plans: PricingPlan[];
+}
+
+export interface SummaryBucket {
+  periodKey: string;
+  totalRevenue: number;
+  totalProfit: number | null;
+  totalCost: number | null;
+  totalTax: number;
+  totalDiscount: number;
+  totalTransactions: number;
+  totalItemsSold: number;
+  paymentBreakdown: Record<string, number>;
+  source?: 'detailed_and_summary' | 'archived_summary';
+  hasDetailedRecords?: boolean;
+  hasArchivedPeriods?: boolean;
+}
+
+export interface DashboardAnalyticsSummary {
+  storeId: string;
+  timezone: string;
+  planId: 'plan_free' | 'plan_standard';
+  planName: 'Free' | 'Standard';
+  profitAnalyticsLocked: boolean;
+  today: SummaryBucket;
+  yesterday: SummaryBucket;
+  thisMonth: SummaryBucket;
+  lastMonth: SummaryBucket;
+  thisYear: SummaryBucket;
+  allTime: SummaryBucket;
+  dailySeries: SummaryBucket[];
+  monthlySeries: SummaryBucket[];
+  yearlySeries: SummaryBucket[];
+  historyMeta: {
+    retentionDays: number;
+    cutoffIso: string;
+    cutoffDateKey: string;
+    detailedSalesCount: number;
+    oldestDetailedDate: string | null;
+    archivedSummaryDaysCount: number;
+    archivedSummaryTransactions: number;
+    archivedSummaryRevenue: number;
+    hasArchivedSummaries: boolean;
+  };
+}
+
+export type ProfitRangePreset = 'today' | '7d' | '30d' | 'month' | 'year' | 'all' | 'custom';
+
+export interface ProfitTrendPoint {
+  periodKey: string;
+  label: string;
+  revenue: number;
+  cost: number;
+  profit: number;
+  discount: number;
+  tax: number;
+  marginPct: number;
+  transactions: number;
+  itemsSold: number;
+  source?: 'detailed_and_summary' | 'archived_summary';
+  hasArchivedPeriods?: boolean;
+}
+
+export interface CategoryProfitRow {
+  category: string;
+  productCount: number;
+  unitsSold: number;
+  grossRevenue: number;
+  discountAllocated: number;
+  netRevenue: number;
+  cost: number;
+  grossProfit: number;
+  netProfit: number;
+  marginPct: number;
+  shareOfProfitPct: number;
+}
+
+export interface ProductProfitRow {
+  productId: string;
+  name: string;
+  sku: string;
+  category: string;
+  unitsSold: number;
+  grossRevenue: number;
+  discountAllocated: number;
+  netRevenue: number;
+  cost: number;
+  grossProfit: number;
+  netProfit: number;
+  marginPct: number;
+  hasMissingCost: boolean;
+}
+
+export interface ProfitAnalyticsReport {
+  locked: boolean;
+  storeId: string;
+  storeName: string;
+  currency: string;
+  timezone: string;
+  planId: 'plan_free' | 'plan_standard';
+  planName: 'Free' | 'Standard';
+  range: {
+    preset: ProfitRangePreset;
+    startDate: string;
+    endDate: string;
+    prevStartDate: string | null;
+    prevEndDate: string | null;
+    daysCount: number;
+  };
+  retentionMeta: {
+    retentionDays: number;
+    cutoffDateKey: string;
+    includesArchivedSummaries: boolean;
+    summaryTransactionsCount: number;
+    detailedCompletedCount: number;
+  };
+  kpis: {
+    grossRevenue: number;
+    netRevenue: number;
+    totalCost: number;
+    grossProfitBeforeDiscount: number;
+    totalDiscount: number;
+    totalTax: number;
+    netProfit: number;
+    profitMarginPct: number;
+    completedOrders: number;
+    itemsSold: number;
+    averageProfitPerOrder: number;
+    deltas: {
+      revenuePct: number | null;
+      costPct: number | null;
+      profitPct: number | null;
+      marginPts: number | null;
+    };
+  };
+  trendSeries: {
+    daily: ProfitTrendPoint[];
+    monthly: ProfitTrendPoint[];
+  };
+  discountAndRefundImpact: {
+    grossProfitBeforeDiscount: number;
+    totalDiscountGiven: number;
+    discountedOrdersCount: number;
+    discountErosionPct: number;
+    refundedOrdersCount: number;
+    cancelledOrdersCount: number;
+    refundedRevenue: number;
+    refundedCostRecovered: number;
+    refundedProfitReversed: number;
+    refundedDiscountReversed: number;
+    netRealizedProfit: number;
+  };
+  categories: string[];
+  categoryBreakdown: CategoryProfitRow[];
+  productBreakdown: ProductProfitRow[];
+  missingCostProductsCount: number;
 }
 
 export interface StaffUser {

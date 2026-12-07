@@ -16,6 +16,7 @@ import {
   AlertCircle,
   User,
   Edit2,
+  Sparkles,
 } from 'lucide-react';
 import { usePos } from '../context/PosContext';
 import { ProductThumb } from '../components/ProductThumb';
@@ -57,6 +58,8 @@ export const PosScreen: React.FC<PosScreenProps> = ({
     categories: contextCategories,
     isFeatureEnabled,
     customers,
+    subscriptionSnapshot,
+    setActiveScreen,
   } = usePos();
 
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
@@ -68,7 +71,9 @@ export const PosScreen: React.FC<PosScreenProps> = ({
   const [customerPhone, setCustomerPhone] = useState('');
   const [showCustomerInput, setShowCustomerInput] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [checkoutUpgradeRequired, setCheckoutUpgradeRequired] = useState(false);
   const [isSubmittingSale, setIsSubmittingSale] = useState(false);
+  const monthlySalesQuota = subscriptionSnapshot?.usage?.monthlySales;
 
   // Cart-only Price Override Modal
   const [editingCartItem, setEditingCartItem] = useState<CartItem | null>(null);
@@ -135,6 +140,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
   const handleCompleteSale = async () => {
     if (cart.length === 0 || isSubmittingSale) return;
     setCheckoutError(null);
+    setCheckoutUpgradeRequired(false);
 
     const isDueSale =
       paymentMethod === 'Due' ||
@@ -155,8 +161,12 @@ export const PosScreen: React.FC<PosScreenProps> = ({
       setCustomerPhone('');
       setShowCustomerInput(false);
       setCheckoutError(null);
+      setCheckoutUpgradeRequired(false);
     } catch (err: any) {
       setCheckoutError(err.message || 'Failed to complete sale.');
+      if (err?.code === 'PLAN_LIMIT_REACHED' || err?.upgradeRequired) {
+        setCheckoutUpgradeRequired(true);
+      }
     } finally {
       setIsSubmittingSale(false);
     }
@@ -182,6 +192,23 @@ export const PosScreen: React.FC<PosScreenProps> = ({
           <span className="text-[11px] bg-blue-50 text-blue-700 font-extrabold px-2 py-0.5 rounded-full border border-blue-100">
             {cartItemCount}
           </span>
+          {monthlySalesQuota && monthlySalesQuota.limit !== -1 && (
+            <button
+              type="button"
+              onClick={() => {
+                setIsMobileCartOpen(false);
+                setActiveScreen('pricing');
+              }}
+              title="মাসিক বিক্রয় সীমা ও প্ল্যান দেখুন"
+              className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-full border cursor-pointer ${
+                monthlySalesQuota.atLimit
+                  ? 'bg-rose-50 text-rose-700 border-rose-200'
+                  : 'bg-slate-100 text-slate-600 border-slate-200 hover:border-blue-300'
+              }`}
+            >
+              {monthlySalesQuota.used}/{monthlySalesQuota.limit}
+            </button>
+          )}
         </div>
 
         {cart.length > 0 && (
@@ -554,15 +581,33 @@ export const PosScreen: React.FC<PosScreenProps> = ({
 
           {/* Checkout Error */}
           {checkoutError && (
-            <div className="p-2 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-800 flex items-center justify-between gap-1.5 animate-in fade-in">
-              <span className="font-medium truncate">{checkoutError}</span>
-              <button
-                type="button"
-                onClick={() => setCheckoutError(null)}
-                className="text-rose-400 hover:text-rose-600 cursor-pointer"
-              >
-                <X className="w-3 h-3" />
-              </button>
+            <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-800 space-y-1.5 animate-in fade-in">
+              <div className="flex items-start justify-between gap-1.5">
+                <span className="font-medium">{checkoutError}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCheckoutError(null);
+                    setCheckoutUpgradeRequired(false);
+                  }}
+                  className="text-rose-400 hover:text-rose-600 cursor-pointer shrink-0"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+              {checkoutUpgradeRequired && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsMobileCartOpen(false);
+                    setActiveScreen('pricing');
+                  }}
+                  className="w-full py-1.5 px-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg text-[11px] flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Upgrade to Standard (Unlimited Sales)</span>
+                </button>
+              )}
             </div>
           )}
 

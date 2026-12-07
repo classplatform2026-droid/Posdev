@@ -52,7 +52,7 @@ adminRouter.get('/metrics', async (_req: AuthRequest, res: Response) => {
           id: st._id,
           name: st.name,
           owner: owner?.name || 'Store Owner',
-          plan: st.subscription?.plan || 'Pro',
+          plan: st.subscription?.plan || 'Free',
           status: st.status,
           created: st.createdAt
             ? new Date(st.createdAt).toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' })
@@ -263,7 +263,7 @@ adminRouter.post('/stores', async (req: AuthRequest, res: Response) => {
       ownerPhone: cleanOwnerPhone,
       ownerPassword: defaultPassword,
       pin: defaultPin,
-      plan: plan || 'Pro',
+      plan: plan || 'Free',
       billingCycle: billingCycle || 'monthly',
       seedProducts: seedProducts !== false,
     });
@@ -291,7 +291,7 @@ adminRouter.post('/stores', async (req: AuthRequest, res: Response) => {
         loginPhone: result.owner.phone,
         loginPassword: defaultPassword,
         pin: defaultPin,
-        plan: result.store.subscription?.plan || 'Pro',
+        plan: result.store.subscription?.plan || 'Free',
       },
     });
   } catch (err) {
@@ -674,7 +674,7 @@ adminRouter.get('/plans', async (_req: AuthRequest, res: Response) => {
       const recentSubs = stores.map((s) => ({
         id: s._id,
         shop: s.name,
-        plan: s.subscription?.plan || 'Pro',
+        plan: s.subscription?.plan || 'Free',
         status: s.subscription?.status || 'active',
         expires: s.subscription?.expiryDate
           ? new Date(s.subscription.expiryDate).toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' })
@@ -1083,7 +1083,7 @@ adminRouter.get('/features', async (_req: AuthRequest, res: Response) => {
         branch: s.branch,
         ownerId: s.ownerId,
         status: s.status,
-        plan: s.subscription?.plan || 'Professional',
+        plan: s.subscription?.plan || 'Free',
         features: s.features || {},
       })),
     });
@@ -1334,4 +1334,31 @@ adminRouter.post('/stores/:storeId/reset-credentials', async (req: AuthRequest, 
     return res.status(500).json({ error: err.message || 'Failed to reset credentials.' });
   }
 });
+
+adminRouter.post('/retention/run', async (req: AuthRequest, res: Response) => {
+  try {
+    const { runRetentionSweep, runRetentionForStore } = await import('../services/retentionService.ts');
+    const storeId = typeof req.body?.storeId === 'string' ? req.body.storeId.trim() : '';
+    if (storeId) {
+      const result = await runRetentionForStore(storeId);
+      return res.json({ success: true, result });
+    }
+    const sweep = await runRetentionSweep();
+    return res.json({ success: true, ...sweep });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Failed to run retention sweep.' });
+  }
+});
+
+adminRouter.get('/retention/logs', async (req: AuthRequest, res: Response) => {
+  try {
+    const { getRetentionLogs } = await import('../services/retentionService.ts');
+    const storeId = typeof req.query.storeId === 'string' ? req.query.storeId.trim() : undefined;
+    const logs = await getRetentionLogs(storeId, 100);
+    return res.json({ success: true, logs });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Failed to load retention logs.' });
+  }
+});
+
 

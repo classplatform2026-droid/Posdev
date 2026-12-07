@@ -162,7 +162,7 @@
       ],
       "status": "active",
       "createdAt": "2026-10-10T08:32:41.243Z",
-      "lastLogin": "2026-10-15T15:47:29.094Z"
+      "lastLogin": "2026-12-07T03:30:41.393Z"
     },
     {
       "_id": "usr_1791097905540",
@@ -213,7 +213,7 @@
       ],
       "status": "active",
       "createdAt": "2026-10-04T00:00:00.000Z",
-      "lastLogin": "2026-12-06T13:01:23.811Z"
+      "lastLogin": "2026-12-07T03:30:55.367Z"
     }
   ],
   "categories": [
@@ -891,6 +891,45 @@
       "userName": "Super Admin",
       "action": "LOGIN",
       "details": "User logged in to store  with role SuperAdmin",
+      "_id": "log_1796614255369_35",
+      "timestamp": "2026-12-07T03:30:55.369Z",
+      "adminId": "usr_admin",
+      "targetStoreId": "platform",
+      "previousValue": null,
+      "newValue": null
+    },
+    {
+      "storeId": "",
+      "userId": "usr_admin_saad",
+      "userName": "Super Admin (Saad)",
+      "action": "LOGIN",
+      "details": "User logged in to store  with role SuperAdmin",
+      "_id": "log_1796614241395_12",
+      "timestamp": "2026-12-07T03:30:41.395Z",
+      "adminId": "usr_admin_saad",
+      "targetStoreId": "platform",
+      "previousValue": null,
+      "newValue": null
+    },
+    {
+      "storeId": "",
+      "userId": "usr_admin",
+      "userName": "Super Admin",
+      "action": "LOGIN",
+      "details": "User logged in to store  with role SuperAdmin",
+      "_id": "log_1796614241271_303",
+      "timestamp": "2026-12-07T03:30:41.271Z",
+      "adminId": "usr_admin",
+      "targetStoreId": "platform",
+      "previousValue": null,
+      "newValue": null
+    },
+    {
+      "storeId": "",
+      "userId": "usr_admin",
+      "userName": "Super Admin",
+      "action": "LOGIN",
+      "details": "User logged in to store  with role SuperAdmin",
       "_id": "log_1796562083815_953",
       "timestamp": "2026-12-06T13:01:23.815Z",
       "adminId": "usr_admin",
@@ -1066,6 +1105,7 @@
       ]
     }
   ],
+  "admin_notices": [],
   "settings": {
     "_id": "platform_settings_default",
     "name": "Super Admin",

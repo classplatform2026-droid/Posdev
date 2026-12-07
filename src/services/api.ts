@@ -1,4 +1,15 @@
-import { Product, Sale, StoreInfo, Customer, CustomerTransaction } from '../types';
+import {
+  Product,
+  Sale,
+  StoreInfo,
+  Customer,
+  CustomerTransaction,
+  PricingPlan,
+  SubscriptionSnapshot,
+  DashboardAnalyticsSummary,
+  ProfitAnalyticsReport,
+  ProfitRangePreset,
+} from '../types';
 
 const TOKEN_KEY = 'shoppos_jwt_token';
 
@@ -155,20 +166,32 @@ async function request<T>(endpoint: string, options: RequestInit = {}, ttlMs = 0
   if (method !== 'GET') {
     if (endpoint.startsWith('/api/products')) {
       invalidateClientCache('/api/products');
+      invalidateClientCache('/api/subscription');
+      invalidateClientCache('/api/analytics/profit');
     } else if (endpoint.startsWith('/api/sales')) {
       invalidateClientCache('/api/sales');
       invalidateClientCache('/api/products');
       invalidateClientCache('/api/customers');
+      invalidateClientCache('/api/subscription');
+      invalidateClientCache('/api/analytics/summary');
+      invalidateClientCache('/api/analytics/profit');
       invalidateClientCache('/api/admin/metrics');
     } else if (endpoint.startsWith('/api/customers')) {
       invalidateClientCache('/api/customers');
+      invalidateClientCache('/api/subscription');
     } else if (endpoint.startsWith('/api/categories')) {
       invalidateClientCache('/api/categories');
-    } else if (endpoint.startsWith('/api/store')) {
+    } else if (endpoint.startsWith('/api/store') || endpoint.startsWith('/api/subscription')) {
       invalidateClientCache('/api/store');
+      invalidateClientCache('/api/subscription');
+      invalidateClientCache('/api/analytics/summary');
+      invalidateClientCache('/api/analytics/profit');
       invalidateClientCache('/api/admin');
     } else if (endpoint.startsWith('/api/admin')) {
       invalidateClientCache('/api/admin');
+      invalidateClientCache('/api/subscription');
+      invalidateClientCache('/api/analytics/profit');
+      invalidateClientCache('/api/store');
     }
   }
 
@@ -248,6 +271,12 @@ async function request<T>(endpoint: string, options: RequestInit = {}, ttlMs = 0
       const err = new Error(errorData.error || `HTTP error ${res.status}`);
       (err as any).code = errorData.code;
       (err as any).status = res.status;
+      (err as any).resource = errorData.resource;
+      (err as any).limit = errorData.limit;
+      (err as any).current = errorData.current;
+      (err as any).upgradeRequired = errorData.upgradeRequired;
+      (err as any).feature = errorData.feature;
+      (err as any).planRequired = errorData.planRequired;
       throw err;
     }
 
@@ -517,6 +546,18 @@ export const api = {
     };
   },
 
+  async cancelSale(id: string): Promise<{ sale: Sale }> {
+    const data = await request<{ sale: any }>(`/api/sales/${id}/cancel`, {
+      method: 'POST',
+    });
+    return {
+      sale: {
+        ...data.sale,
+        id: data.sale._id || data.sale.id,
+      },
+    };
+  },
+
   async getCustomers(): Promise<{ customers: Customer[] }> {
     const data = await request<{ customers: any[] }>('/api/customers', {}, 15000);
     return {
@@ -654,8 +695,10 @@ export const api = {
         receiptFooter: data.store.receiptFooter,
         printerSize: data.store.printerSize,
         storeType: data.store.storeType,
+        timezone: data.store.timezone || 'Asia/Dhaka',
         status: data.store.status,
         subscription: data.store.subscription,
+        features: data.store.features,
       },
     };
   },
@@ -674,6 +717,86 @@ export const api = {
 
   async getStorePlans(): Promise<{ success: boolean; plans: any[] }> {
     return request<{ success: boolean; plans: any[] }>('/api/plans', {}, 15000);
+  },
+
+  async getSubscriptionPlans(): Promise<{
+    success: boolean;
+    plans: PricingPlan[];
+    gateway: { sslcommerzEnabled: boolean; manualPendingEnabled: boolean; webhookConfigured: boolean };
+  }> {
+    return request('/api/subscription/plans', {}, 30000);
+  },
+
+  async getSubscription(): Promise<{
+    success: boolean;
+    subscription: SubscriptionSnapshot;
+    gateway: { sslcommerzEnabled: boolean; manualPendingEnabled: boolean; webhookConfigured: boolean };
+  }> {
+    return request('/api/subscription', {}, 10000);
+  },
+
+  async checkSubscriptionFeature(featureKey: string): Promise<{
+    success: boolean;
+    allowed: boolean;
+    planId: string;
+    planName: string;
+    message?: string;
+  }> {
+    return request(`/api/subscription/features/${encodeURIComponent(featureKey)}`);
+  },
+
+  async initiateUpgradePayment(payload: {
+    method: string;
+    transactionId?: string;
+    senderPhone?: string;
+    durationMonths?: number;
+    notes?: string;
+  }): Promise<{
+    success: boolean;
+    mode: 'gateway_redirect' | 'manual_pending';
+    payment: any;
+    gatewayUrl?: string;
+    transactionReference: string;
+    message: string;
+  }> {
+    return request('/api/subscription/payments/initiate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async verifySubscriptionPayment(paymentId: string): Promise<{
+    success: boolean;
+    status: string;
+    activated: boolean;
+    payment: any;
+    message: string;
+  }> {
+    return request('/api/subscription/payments/verify', {
+      method: 'POST',
+      body: JSON.stringify({ paymentId }),
+    });
+  },
+
+  async getAnalyticsSummary(): Promise<{ success: boolean } & DashboardAnalyticsSummary> {
+    return request('/api/analytics/summary', {}, 10000);
+  },
+
+  async getProfitAnalytics(params?: {
+    preset?: ProfitRangePreset;
+    startDate?: string;
+    endDate?: string;
+  }): Promise<{ success: boolean } & ProfitAnalyticsReport> {
+    const query = new URLSearchParams();
+    if (params?.preset) query.set('preset', params.preset);
+    if (params?.startDate) query.set('startDate', params.startDate);
+    if (params?.endDate) query.set('endDate', params.endDate);
+    const qs = query.toString();
+    return request(`/api/analytics/profit${qs ? `?${qs}` : ''}`, {}, 8000);
+  },
+
+  async getRetentionLogs(): Promise<{ success: boolean; logs: any[] }> {
+    return request('/api/subscription/retention-logs', {}, 15000);
   },
 
   async submitStorePayment(payload: {

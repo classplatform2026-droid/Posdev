@@ -11,7 +11,6 @@ import {
   CustomersRepo,
   NoticesRepo,
   getDbStatus,
-  enforcePlanLimits,
 } from '../db.ts';
 import {
   authenticateToken,
@@ -22,6 +21,13 @@ import {
 } from '../auth.ts';
 import { cache } from '../cache.ts';
 import { emitToAdmin, emitToStore } from '../socket.ts';
+import {
+  PLAN_CATALOG,
+  assertLimitAvailable,
+  checkFeatureAccess,
+  validateTimezone,
+} from '../services/subscriptionService.ts';
+import { initiateStandardUpgradePayment } from '../services/paymentAdapter.ts';
 
 export const posRouter = Router();
 
@@ -96,7 +102,7 @@ posRouter.get('/store', authenticateToken as any, async (req: AuthRequest, res: 
           status: 'active',
           subscription: {
             status: 'active',
-            plan: 'Enterprise',
+            plan: 'Standard',
             startDate: new Date().toISOString(),
             expiryDate: new Date(Date.now() + 365 * 86400000).toISOString(),
             billingCycle: 'yearly',
@@ -128,7 +134,7 @@ posRouter.get('/store', authenticateToken as any, async (req: AuthRequest, res: 
           status: 'active',
           subscription: {
             status: 'active',
-            plan: 'Enterprise',
+            plan: 'Standard',
             startDate: new Date().toISOString(),
             expiryDate: new Date(Date.now() + 365 * 86400000).toISOString(),
             billingCycle: 'yearly',
@@ -154,10 +160,27 @@ posRouter.put(
         return res.status(400).json({ error: 'No active store found to update.' });
       }
 
-      // Store phone number is permanent and can never be changed
-      const { phone: _ignoredPhone, ...safeBody } = req.body;
+      // Whitelist allowed store settings — NEVER allow client to overwrite subscription, features, status, ownerId, or phone
+      const allowedUpdates: Record<string, any> = {};
+      const body = req.body || {};
+      if (typeof body.name === 'string' && body.name.trim()) allowedUpdates.name = body.name.trim().slice(0, 120);
+      if (typeof body.branch === 'string') allowedUpdates.branch = body.branch.trim().slice(0, 120);
+      if (typeof body.tagline === 'string') allowedUpdates.tagline = body.tagline.trim().slice(0, 200);
+      if (typeof body.address === 'string') allowedUpdates.address = body.address.trim().slice(0, 300);
+      if (typeof body.currency === 'string' && body.currency.trim()) allowedUpdates.currency = body.currency.trim().slice(0, 10);
+      if (typeof body.timezone === 'string' && body.timezone.trim()) allowedUpdates.timezone = validateTimezone(body.timezone);
+      if (body.taxRate !== undefined && !isNaN(Number(body.taxRate))) {
+        allowedUpdates.taxRate = Math.max(0, Math.min(100, Number(body.taxRate)));
+      }
+      if (typeof body.receiptFooter === 'string') allowedUpdates.receiptFooter = body.receiptFooter.slice(0, 300);
+      if (body.printerSize === '80mm' || body.printerSize === '58mm' || body.printerSize === 'A4') {
+        allowedUpdates.printerSize = body.printerSize;
+      }
+      if (typeof body.storeType === 'string' && body.storeType.trim()) {
+        allowedUpdates.storeType = body.storeType.trim().slice(0, 40);
+      }
 
-      const updated = await StoreRepo.updateStore(storeId, safeBody);
+      const updated = await StoreRepo.updateStore(storeId, allowedUpdates);
       if (!updated) {
         return res.status(404).json({ error: 'Store not found.' });
       }
@@ -204,61 +227,34 @@ posRouter.post(
       const storeId = await resolveStoreId(req);
       if (!storeId) return res.status(400).json({ error: 'No active store found.' });
 
-      const store = await StoreRepo.getStore(storeId);
-      if (!store) return res.status(404).json({ error: 'Store not found.' });
+      const { method, transactionId, senderPhone, durationMonths, notes } = req.body || {};
+      const originUrl = `${req.protocol}://${req.get('host')}`;
 
-      const { method, transactionId, amount, senderPhone, durationMonths, notes, plan } = req.body;
-      if (!method || !transactionId || !amount) {
-        return res.status(400).json({ error: 'Payment method, Transaction ID, and Amount are required.' });
-      }
-
-      const payment = await PaymentsRepo.create({
+      const result = await initiateStandardUpgradePayment({
         storeId,
-        storeName: store.name,
-        ownerName: req.user?.name || store.name,
-        ownerPhone: store.phone || req.user?.phone,
-        amount: Number(amount),
-        method: method.trim(),
-        transactionId: transactionId.trim().toUpperCase(),
-        senderPhone: (senderPhone || '').trim(),
-        notes: notes || `Subscription renewal for ${durationMonths || 1} month(s)`,
-        status: 'pending',
-        plan: plan || store.subscription?.plan || 'Professional',
-        billingCycle: durationMonths && Number(durationMonths) >= 12 ? 'yearly' : 'monthly',
-        submittedAt: new Date().toISOString(),
+        actor: {
+          id: req.user!._id,
+          name: req.user!.name,
+          phone: req.user!.phone,
+        },
+        method: typeof method === 'string' ? method : 'bKash',
+        transactionId: typeof transactionId === 'string' ? transactionId : undefined,
+        senderPhone: typeof senderPhone === 'string' ? senderPhone : undefined,
+        durationMonths: Number(durationMonths) || 1,
+        notes: typeof notes === 'string' ? notes : undefined,
+        originUrl,
       });
 
-      if (store.subscription) {
-        await StoreRepo.updateStore(storeId, {
-          subscription: {
-            ...store.subscription,
-            lastPaymentId: payment._id,
-            paymentStatus: 'pending',
-          },
-        });
-      }
-
-      await AuditRepo.log({
-        storeId,
-        userId: req.user!._id,
-        userName: req.user!.name,
-        action: 'SUBMIT_PAYMENT',
-        details: `Submitted subscription payment ৳ ${amount} via ${method} (TrxID: ${transactionId}) for store ${store.name}`,
+      return res.status(201).json({
+        success: true,
+        payment: result.payment,
+        mode: result.mode,
+        gatewayUrl: result.gatewayUrl,
+        transactionReference: result.transactionReference,
+        message: result.message,
       });
-
-      cache.invalidateStores(storeId);
-      cache.invalidatePayments();
-
-      try {
-        emitToAdmin('PAYMENT_SUBMITTED', { storeId, payment });
-        emitToStore(storeId, 'PAYMENT_SUBMITTED', { storeId, payment });
-      } catch {
-        // Safe socket emission fallback
-      }
-
-      return res.status(201).json({ success: true, payment });
     } catch (err: any) {
-      return res.status(500).json({ error: err.message || 'Failed to submit payment.' });
+      return res.status(400).json({ error: err.message || 'Failed to submit payment.' });
     }
   }
 );
@@ -266,9 +262,13 @@ posRouter.post(
 // GET /api/plans - Public/Store view of active plans
 posRouter.get('/plans', authenticateToken as any, async (_req: AuthRequest, res: Response) => {
   try {
-    const plans = await PlansRepo.getAll();
-    const activePlans = (plans || []).filter((p) => p.status === 'active');
-    return res.json({ success: true, plans: activePlans });
+    const dbPlans = await PlansRepo.getAll();
+    const activePlans = (dbPlans || []).filter((p) => p.status === 'active');
+    return res.json({
+      success: true,
+      plans: activePlans.length > 0 ? activePlans : [PLAN_CATALOG.plan_free, PLAN_CATALOG.plan_standard],
+      catalog: [PLAN_CATALOG.plan_free, PLAN_CATALOG.plan_standard],
+    });
   } catch {
     return res.status(500).json({ error: 'Failed to retrieve plans.' });
   }
@@ -375,13 +375,17 @@ posRouter.post(
     try {
       const storeId = req.user!.storeId;
 
-      const limitCheck = await enforcePlanLimits(storeId, 'products');
+      const limitCheck = await assertLimitAvailable(storeId, 'products');
       if (!limitCheck.allowed) {
         return res.status(403).json({
           error: limitCheck.message,
           code: 'PLAN_LIMIT_REACHED',
+          resource: 'products',
           limit: limitCheck.limit,
-          current: limitCheck.current,
+          current: limitCheck.used,
+          remaining: limitCheck.remaining,
+          plan: limitCheck.planName,
+          upgradeRequired: limitCheck.planId === 'plan_free',
         });
       }
 
@@ -418,6 +422,7 @@ posRouter.post(
         unit: unit || 'Pcs',
         iconType: iconType || 'rice',
         color: color || '#3B82F6',
+        isArchived: false,
       });
 
       cache.invalidateProducts(storeId);
@@ -606,6 +611,55 @@ posRouter.post(
         return res.status(400).json({ error: 'Cart items are required.' });
       }
 
+      const saleStatus = req.body?.status === 'cancelled' ? 'cancelled' : 'completed';
+
+      // Enforce monthly sales limit for completed sales in the store's configured calendar month & timezone
+      if (saleStatus === 'completed') {
+        const salesLimitCheck = await assertLimitAvailable(storeId, 'monthlySales');
+        if (!salesLimitCheck.allowed) {
+          return res.status(403).json({
+            error: salesLimitCheck.message,
+            code: 'PLAN_LIMIT_REACHED',
+            resource: 'monthlySales',
+            limit: salesLimitCheck.limit,
+            current: salesLimitCheck.used,
+            remaining: salesLimitCheck.remaining,
+            plan: salesLimitCheck.planName,
+            upgradeRequired: salesLimitCheck.planId === 'plan_free',
+          });
+        }
+
+        // If Due sale would create a brand new customer, enforce customer limit BEFORE decrementing stock
+        const isDigital = paymentMethod === 'bKash' || paymentMethod === 'Nagad';
+        const dueAmount =
+          paymentMethod === 'Due'
+            ? Number(total) || 0
+            : isDigital
+            ? 0
+            : typeof amountReceived === 'number' && Number(amountReceived) < Number(total)
+            ? Number(total) - Number(amountReceived)
+            : 0;
+        if (dueAmount > 0 && (customerPhone || customerName)) {
+          const cleanPhone = (customerPhone || '').trim();
+          const existingCust = cleanPhone ? await CustomersRepo.findByPhone(storeId, cleanPhone) : null;
+          if (!existingCust) {
+            const custLimitCheck = await assertLimitAvailable(storeId, 'customers');
+            if (!custLimitCheck.allowed) {
+              return res.status(403).json({
+                error: custLimitCheck.message,
+                code: 'PLAN_LIMIT_REACHED',
+                resource: 'customers',
+                limit: custLimitCheck.limit,
+                current: custLimitCheck.used,
+                remaining: custLimitCheck.remaining,
+                plan: custLimitCheck.planName,
+                upgradeRequired: custLimitCheck.planId === 'plan_free',
+              });
+            }
+          }
+        }
+      }
+
       const invoiceNo = await SalesRepo.generateNextInvoiceNo(storeId);
 
       const newSale = await SalesRepo.create({
@@ -626,7 +680,7 @@ posRouter.post(
         cashierName: req.user!.name,
         customerName,
         customerPhone,
-        status: 'completed',
+        status: saleStatus,
       });
 
       cache.invalidateSales(storeId);
@@ -636,8 +690,8 @@ posRouter.post(
         storeId,
         userId: req.user!._id,
         userName: req.user!.name,
-        action: 'COMPLETE_SALE',
-        details: `Completed sale invoice #${invoiceNo} for amount ৳ ${total} in store ${storeId}`,
+        action: saleStatus === 'cancelled' ? 'CANCEL_SALE' : 'COMPLETE_SALE',
+        details: `${saleStatus === 'cancelled' ? 'Recorded cancelled sale' : 'Completed sale'} invoice #${invoiceNo} for amount ৳ ${total} in store ${storeId}`,
       });
 
       return res.status(201).json({ success: true, sale: newSale });
@@ -664,15 +718,27 @@ posRouter.post(
       }
 
       const syncedIds: string[] = [];
+      const blockedErrors: Array<{ offlineId?: string; error: string; code?: string }> = [];
 
       for (const item of sales) {
         try {
+          const saleDate = item.createdAt || new Date().toISOString();
+          const salesLimitCheck = await assertLimitAvailable(storeId, 'monthlySales', saleDate);
+          if (!salesLimitCheck.allowed) {
+            blockedErrors.push({
+              offlineId: item.offlineId,
+              code: 'PLAN_LIMIT_REACHED',
+              error: salesLimitCheck.message || 'Monthly sales limit reached.',
+            });
+            continue;
+          }
+
           const invoiceNo = item.invoiceNo || (await SalesRepo.generateNextInvoiceNo(storeId));
 
           await SalesRepo.create({
             storeId,
             invoiceNo,
-            createdAt: item.createdAt || new Date().toISOString(),
+            createdAt: saleDate,
             items: item.items || [],
             subtotal: Number(item.subtotal) || 0,
             discountType: item.discountType || 'flat',
@@ -693,8 +759,9 @@ posRouter.post(
           if (item.offlineId) {
             syncedIds.push(item.offlineId);
           }
-        } catch (itemErr) {
+        } catch (itemErr: any) {
           console.error('[OfflineSync] Error processing item:', itemErr);
+          blockedErrors.push({ offlineId: item.offlineId, error: itemErr?.message || 'Sync error' });
         }
       }
 
@@ -719,6 +786,7 @@ posRouter.post(
         success: true,
         syncedIds,
         count: syncedIds.length,
+        blocked: blockedErrors,
       });
     } catch (err: any) {
       console.error('[OfflineSync] Error:', err);
@@ -742,6 +810,9 @@ posRouter.post(
       if (sale.status === 'refunded') {
         return res.status(400).json({ error: 'This sale has already been refunded.' });
       }
+      if (sale.status === 'cancelled') {
+        return res.status(400).json({ error: 'Cancelled sales cannot be refunded.' });
+      }
 
       const refunded = await SalesRepo.refund(storeId, targetId);
       cache.invalidateSales(storeId);
@@ -762,6 +833,41 @@ posRouter.post(
   }
 );
 
+posRouter.post(
+  '/sales/:id/cancel',
+  authenticateToken as any,
+  requirePermission('sales.refund') as any,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const storeId = req.user!.storeId;
+      const targetId = req.params.id;
+      const sale = await SalesRepo.findById(storeId, targetId);
+      if (!sale) {
+        return res.status(404).json({ error: 'Sale record not found in this store.' });
+      }
+      if (sale.status === 'cancelled') {
+        return res.status(400).json({ error: 'This sale is already cancelled.' });
+      }
+
+      const cancelled = await SalesRepo.cancel(storeId, targetId);
+      cache.invalidateSales(storeId);
+      cache.invalidateProducts(storeId);
+
+      await AuditRepo.log({
+        storeId,
+        userId: req.user!._id,
+        userName: req.user!.name,
+        action: 'CANCEL_SALE',
+        details: `Cancelled sale invoice #${sale.invoiceNo} (Amount ৳ ${sale.total}) in store ${storeId}`,
+      });
+
+      return res.json({ success: true, sale: cancelled });
+    } catch {
+      return res.status(500).json({ error: 'Failed to cancel sale.' });
+    }
+  }
+);
+
 // Support Ticket Routes for Store Owner
 posRouter.get(
   '/support',
@@ -770,10 +876,18 @@ posRouter.get(
     try {
       const storeId = req.user!.storeId;
       if (!storeId) {
-        return res.json({ success: true, tickets: [] });
+        return res.json({ success: true, tickets: [], prioritySupport: false });
       }
-      const tickets = await SupportRepo.getAll({ storeId });
-      return res.json({ success: true, tickets });
+      const [tickets, featureAccess] = await Promise.all([
+        SupportRepo.getAll({ storeId }),
+        checkFeatureAccess(storeId, 'priority_support'),
+      ]);
+      return res.json({
+        success: true,
+        tickets,
+        prioritySupport: featureAccess.allowed,
+        planName: featureAccess.planName,
+      });
     } catch {
       return res.status(500).json({ error: 'Failed to retrieve support tickets.' });
     }
@@ -794,9 +908,18 @@ posRouter.post(
         return res.status(400).json({ error: 'Subject and message are required.' });
       }
 
-      const store = await StoreRepo.getStore(storeId);
+      const [store, priorityAccess] = await Promise.all([
+        StoreRepo.getStore(storeId),
+        checkFeatureAccess(storeId, 'priority_support'),
+      ]);
       const ownerName = req.user!.name || store?.name || 'Store Owner';
       const ownerEmail = req.user!.email || (phone ? `${phone}@client.pos` : 'owner@store.pos');
+
+      const effectivePriority: 'high' | 'medium' | 'low' = priorityAccess.allowed
+        ? 'high'
+        : priority === 'medium'
+        ? 'medium'
+        : 'low';
 
       const created = await SupportRepo.create(
         {
@@ -804,8 +927,8 @@ posRouter.post(
           storeName: store?.name || 'My Store',
           ownerName,
           ownerEmail,
-          subject: category ? `[${category}] ${subject}` : subject,
-          priority: priority === 'urgent' ? 'high' : priority === 'medium' ? 'medium' : 'low',
+          subject: `${priorityAccess.allowed ? '[PRIORITY] ' : ''}${category ? `[${category}] ` : ''}${subject}`,
+          priority: effectivePriority,
           status: 'open',
         },
         phone ? `${message}\n\n(Contact Phone: ${phone})` : message
@@ -814,7 +937,11 @@ posRouter.post(
       cache.invalidateSupport();
       emitToAdmin('ticket:created', created);
 
-      return res.status(201).json({ success: true, ticket: created });
+      return res.status(201).json({
+        success: true,
+        ticket: created,
+        prioritySupport: priorityAccess.allowed,
+      });
     } catch {
       return res.status(500).json({ error: 'Failed to create support ticket.' });
     }
@@ -882,7 +1009,7 @@ posRouter.get('/customers/:id', authenticateToken as any, async (req: AuthReques
   }
 });
 
-// POST /api/customers - Create or update customer
+// POST /api/customers - Create or update customer (enforces plan customer limit on new customer creation)
 posRouter.post('/customers', authenticateToken as any, async (req: AuthRequest, res: Response) => {
   try {
     const storeId = await resolveStoreId(req);
@@ -890,6 +1017,23 @@ posRouter.post('/customers', authenticateToken as any, async (req: AuthRequest, 
     const { name, phone, address, initialDue } = req.body;
     if (!name?.trim()) return res.status(400).json({ error: 'Customer name is required.' });
     if (!phone?.trim()) return res.status(400).json({ error: 'Customer phone number is required.' });
+
+    const existing = await CustomersRepo.findByPhone(storeId, phone.trim());
+    if (!existing) {
+      const limitCheck = await assertLimitAvailable(storeId, 'customers');
+      if (!limitCheck.allowed) {
+        return res.status(403).json({
+          error: limitCheck.message,
+          code: 'PLAN_LIMIT_REACHED',
+          resource: 'customers',
+          limit: limitCheck.limit,
+          current: limitCheck.used,
+          remaining: limitCheck.remaining,
+          plan: limitCheck.planName,
+          upgradeRequired: limitCheck.planId === 'plan_free',
+        });
+      }
+    }
 
     const customer = await CustomersRepo.createOrUpdate(storeId, {
       name: name.trim(),

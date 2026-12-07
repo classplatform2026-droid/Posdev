@@ -16,6 +16,8 @@ import {
   DollarSign,
   Wallet,
   Trash2,
+  Sparkles,
+  Lock,
 } from 'lucide-react';
 import { usePos } from '../context/PosContext';
 import { Customer, CustomerTransaction } from '../types';
@@ -28,6 +30,8 @@ export const DueScreen: React.FC = () => {
     addCustomerDue,
     deleteCustomer,
     storeInfo,
+    subscriptionSnapshot,
+    setActiveScreen,
   } = usePos();
 
   const [search, setSearch] = useState('');
@@ -48,6 +52,14 @@ export const DueScreen: React.FC = () => {
   const [formInitialDue, setFormInitialDue] = useState('');
   const [isSubmittingCustomer, setIsSubmittingCustomer] = useState(false);
   const [customerFormError, setCustomerFormError] = useState('');
+  const [customerFormUpgradeRequired, setCustomerFormUpgradeRequired] = useState(false);
+  const [limitModalInfo, setLimitModalInfo] = useState<{
+    message: string;
+    used: number;
+    limit: number;
+  } | null>(null);
+
+  const customerQuota = subscriptionSnapshot?.usage?.customers;
 
   // Collect Payment Form state
   const [payAmount, setPayAmount] = useState('');
@@ -101,6 +113,7 @@ export const DueScreen: React.FC = () => {
   const handleAddCustomerSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setCustomerFormError('');
+    setCustomerFormUpgradeRequired(false);
     if (!formName.trim()) {
       setCustomerFormError('কাস্টমারের নাম লিখুন');
       return;
@@ -125,6 +138,9 @@ export const DueScreen: React.FC = () => {
       setAddCustomerModalOpen(false);
     } catch (err: any) {
       setCustomerFormError(err?.message || 'কাস্টমার সংরক্ষণ করতে সমস্যা হয়েছে');
+      if (err?.code === 'PLAN_LIMIT_REACHED' || err?.upgradeRequired) {
+        setCustomerFormUpgradeRequired(true);
+      }
     } finally {
       setIsSubmittingCustomer(false);
     }
@@ -238,15 +254,40 @@ export const DueScreen: React.FC = () => {
           <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
             বাকি খাতা (Due Book)
           </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            কাস্টমার বাকি ও পরিশোধের লেজার হিসাব
-          </p>
+          <div className="flex flex-wrap items-center gap-2 mt-0.5">
+            <p className="text-xs text-slate-500">
+              কাস্টমার বাকি ও পরিশোধের লেজার হিসাব
+            </p>
+            {customerQuota && (
+              <span
+                className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded-full border ${
+                  customerQuota.atLimit
+                    ? 'bg-rose-50 text-rose-700 border-rose-200'
+                    : 'bg-slate-100 text-slate-700 border-slate-200'
+                }`}
+              >
+                কাস্টমার: {customerQuota.used} / {customerQuota.limit === -1 ? '∞' : customerQuota.limit}
+                {customerQuota.remaining !== null && customerQuota.remaining >= 0
+                  ? ` (${customerQuota.remaining} বাকি)`
+                  : ''}
+              </span>
+            )}
+          </div>
         </div>
 
         <button
           type="button"
           onClick={() => {
+            if (customerQuota?.atLimit && customerQuota.limit !== -1) {
+              setLimitModalInfo({
+                message: `আপনার বর্তমান প্ল্যানে সর্বোচ্চ ${customerQuota.limit} জন সক্রিয় কাস্টমার যোগ করা যায়।`,
+                used: customerQuota.used,
+                limit: customerQuota.limit,
+              });
+              return;
+            }
             setCustomerFormError('');
+            setCustomerFormUpgradeRequired(false);
             setAddCustomerModalOpen(true);
           }}
           className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 active:scale-98 text-white text-xs font-bold rounded-xl shadow-xs transition-all cursor-pointer"
@@ -581,9 +622,24 @@ export const DueScreen: React.FC = () => {
 
             <form onSubmit={handleAddCustomerSubmit} className="p-4 space-y-3">
               {customerFormError && (
-                <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700 flex items-center gap-1.5">
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>{customerFormError}</span>
+                <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700 space-y-2">
+                  <div className="flex items-center gap-1.5">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{customerFormError}</span>
+                  </div>
+                  {customerFormUpgradeRequired && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddCustomerModalOpen(false);
+                        setActiveScreen('pricing');
+                      }}
+                      className="w-full py-1.5 px-3 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg text-[11px] flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Upgrade to Standard</span>
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -1068,6 +1124,61 @@ export const DueScreen: React.FC = () => {
                 className="flex-1 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl transition-all shadow-xs cursor-pointer disabled:opacity-50"
               >
                 {isDeletingCustomer ? 'মুছে ফেলা হচ্ছে...' : 'মুছে ফেলুন'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================== */}
+      {/* 7. CUSTOMER LIMIT REACHED MODAL                            */}
+      {/* ========================================================== */}
+      {limitModalInfo && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in">
+          <div className="w-full max-w-sm bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden p-5 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                  <Lock className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">কাস্টমার লিমিট পূর্ণ হয়েছে</h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    ব্যবহৃত: {limitModalInfo.used} / {limitModalInfo.limit} জন
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLimitModalInfo(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-600 leading-relaxed">
+              {limitModalInfo.message} সর্বোচ্চ ৩০০ জন কাস্টমার ও আনলিমিটেড সেলস সুবিধা পেতে Standard প্ল্যানে আপগ্রেড করুন।
+            </p>
+
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setLimitModalInfo(null)}
+                className="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl cursor-pointer"
+              >
+                বন্ধ করুন
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLimitModalInfo(null);
+                  setActiveScreen('pricing');
+                }}
+                className="flex-1 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Upgrade to Standard</span>
               </button>
             </div>
           </div>
