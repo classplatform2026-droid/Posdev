@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   X,
   LogOut,
+  UserPlus,
 } from 'lucide-react';
 import { ShopMasterLogo } from '../components/ShopMasterLogo';
 
@@ -16,7 +17,7 @@ export interface AdminNotification {
   id: string;
   title: string;
   message: string;
-  type: 'payment' | 'subscription' | 'support' | 'shop';
+  type: 'payment' | 'subscription' | 'support' | 'shop' | 'request';
   time: string;
   actionLabel?: string;
   onAction?: () => void;
@@ -204,10 +205,16 @@ export const AdminTopHeader: React.FC<AdminTopHeaderProps> = ({
                         }`}
                       >
                         <div className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 relative ${
-                          n.type === 'payment' ? 'bg-amber-50 text-amber-600' : 'bg-blue-50 text-blue-600'
+                          n.type === 'payment'
+                            ? 'bg-amber-50 text-amber-600'
+                            : n.type === 'request'
+                            ? 'bg-emerald-50 text-emerald-600'
+                            : 'bg-blue-50 text-blue-600'
                         }`}>
                           {n.type === 'payment' ? (
                             <CreditCard className="w-3.5 h-3.5" />
+                          ) : n.type === 'request' ? (
+                            <UserPlus className="w-3.5 h-3.5" />
                           ) : (
                             <Headphones className="w-3.5 h-3.5" />
                           )}

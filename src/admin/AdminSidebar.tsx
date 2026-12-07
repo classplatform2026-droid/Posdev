@@ -7,6 +7,7 @@ import {
   Settings,
   LogOut,
   ShoppingBag,
+  UserPlus,
 } from 'lucide-react';
 import { AdminTab } from './types';
 import { ShopMasterLogo } from '../components/ShopMasterLogo';
@@ -18,6 +19,7 @@ interface AdminSidebarProps {
   adminRole?: string;
   openTicketsCount?: number;
   pendingPaymentsCount?: number;
+  pendingRequestsCount?: number;
   onLogout: () => void;
   onSwitchToOwnerPos?: () => void;
 }
@@ -29,6 +31,7 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
   adminRole = 'Super Admin',
   openTicketsCount = 0,
   pendingPaymentsCount = 0,
+  pendingRequestsCount = 0,
   onLogout,
   onSwitchToOwnerPos,
 }) => {
@@ -39,6 +42,7 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
     count?: number;
   }[] = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { id: 'requests', label: 'Requests', icon: UserPlus, count: pendingRequestsCount },
     { id: 'shops', label: 'Shops', icon: Store },
     { id: 'billing', label: 'Billing', icon: CreditCard, count: pendingPaymentsCount },
     { id: 'support', label: 'Support', icon: Headphones, count: openTicketsCount },

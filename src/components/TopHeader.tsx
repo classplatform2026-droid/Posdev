@@ -26,6 +26,7 @@ import { playSound } from '../utils/sound';
 import { ShopMasterLogo } from './ShopMasterLogo';
 import { api, invalidateClientCache } from '../services/api';
 import { subscribeToRealtimeEvent } from '../services/socket';
+import { getStorePath, navigateToUrl } from '../utils/router';
 
 interface TopHeaderProps {
   searchPlaceholder?: string;
@@ -352,6 +353,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
       setNotificationsOpen(false);
       return;
     }
+    setActiveScreen('settings');
     if (typeof window !== 'undefined') {
       try {
         if (ticketId) {
@@ -360,14 +362,13 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           sessionStorage.removeItem('shoppos_open_ticket_id');
         }
       } catch {}
-      window.location.hash = `#${tab}`;
+      navigateToUrl(getStorePath('settings', tab), { replace: true });
       window.dispatchEvent(
         new CustomEvent('shoppos:open_settings_tab', {
           detail: ticketId ? { tab, ticketId } : tab,
         })
       );
     }
-    setActiveScreen('settings');
     setNotificationsOpen(false);
   };
 

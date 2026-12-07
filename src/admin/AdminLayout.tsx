@@ -11,6 +11,14 @@ import { AdminShopsScreen } from './screens/AdminShopsScreen';
 import { AdminBillingScreen } from './screens/AdminBillingScreen';
 import { AdminSupportScreen } from './screens/AdminSupportScreen';
 import { AdminSettingsScreen } from './screens/AdminSettingsScreen';
+import { AdminRequestsScreen } from './screens/AdminRequestsScreen';
+import {
+  parseRoute,
+  getAdminPath,
+  navigateToUrl,
+  AdminBillingSubTab,
+  AdminSettingsSubTab,
+} from '../utils/router';
 
 interface AdminLayoutProps {
   onSwitchToOwnerPos?: () => void;
@@ -18,37 +26,62 @@ interface AdminLayoutProps {
 
 export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) => {
   const { currentUser, logoutUser } = usePos();
-  const [currentTab, setCurrentTab] = useState<AdminTab>('dashboard');
+  const initialParsed = parseRoute();
+  const [currentTab, setCurrentTabState] = useState<AdminTab>(() =>
+    initialParsed.zone === 'admin' ? initialParsed.adminTab : 'dashboard'
+  );
   const [headerSearch, setHeaderSearch] = useState('');
-  const [selectedShopIdForDetails, setSelectedShopIdForDetails] = useState<string | null>(null);
-  const [billingSubTab, setBillingSubTab] = useState<'payments' | 'plans'>('payments');
+  const [selectedShopIdForDetails, setSelectedShopIdForDetails] = useState<string | null>(() =>
+    initialParsed.zone === 'admin' && initialParsed.adminTab === 'shops' ? initialParsed.adminItemId : null
+  );
+  const [billingSubTab, setBillingSubTab] = useState<AdminBillingSubTab>(() =>
+    initialParsed.zone === 'admin' ? initialParsed.adminBillingTab : 'payments'
+  );
+  const [adminSettingsSubTab, setAdminSettingsSubTab] = useState<AdminSettingsSubTab>(() =>
+    initialParsed.zone === 'admin' ? initialParsed.adminSettingsTab : 'platform'
+  );
   const [selectedPaymentForReview, setSelectedPaymentForReview] = useState<any | null>(null);
-  const [selectedTicketIdForSupport, setSelectedTicketIdForSupport] = useState<string | null>(null);
+  const [selectedTicketIdForSupport, setSelectedTicketIdForSupport] = useState<string | null>(() =>
+    initialParsed.zone === 'admin' && initialParsed.adminTab === 'support' ? initialParsed.adminItemId : null
+  );
   const [openPaymentAddModal, setOpenPaymentAddModal] = useState(false);
   const [openSupportNoticeModal, setOpenSupportNoticeModal] = useState(false);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'danger' } | null>(null);
   const [adminNotifications, setAdminNotifications] = useState<AdminNotification[]>([]);
   const [pendingPaymentsCount, setPendingPaymentsCount] = useState(0);
   const [openTicketsCount, setOpenTicketsCount] = useState(0);
+  const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
+  const [selectedRequestId, setSelectedRequestId] = useState<string | null>(() =>
+    initialParsed.zone === 'admin' && initialParsed.adminTab === 'requests' ? initialParsed.adminItemId : null
+  );
 
   const handleNavigateToSupport = useCallback((openNoticeModal = false, ticketId?: string) => {
     if (openNoticeModal) setOpenSupportNoticeModal(true);
     if (ticketId) setSelectedTicketIdForSupport(ticketId);
-    setCurrentTab('support');
+    setCurrentTabState('support');
+    navigateToUrl(getAdminPath('support', { itemId: ticketId || null }));
   }, []);
 
   const handleNavigateToShops = useCallback((shopId?: string) => {
     if (shopId) {
       setSelectedShopIdForDetails(shopId);
     }
-    setCurrentTab('shops');
+    setCurrentTabState('shops');
+    navigateToUrl(getAdminPath('shops', { itemId: shopId || null }));
   }, []);
 
   const handleNavigateToBilling = useCallback((subTab: 'payments' | 'plans' = 'payments', payment?: any, openAdd?: boolean) => {
     setBillingSubTab(subTab);
     if (payment) setSelectedPaymentForReview(payment);
     if (openAdd) setOpenPaymentAddModal(true);
-    setCurrentTab('billing');
+    setCurrentTabState('billing');
+    navigateToUrl(getAdminPath('billing', { billingSubTab: subTab }));
+  }, []);
+
+  const handleNavigateToRequests = useCallback((requestId?: string) => {
+    if (requestId) setSelectedRequestId(requestId);
+    setCurrentTabState('requests');
+    navigateToUrl(getAdminPath('requests', { itemId: requestId || null }));
   }, []);
 
   const refreshAdminAlerts = useCallback(async () => {
@@ -66,6 +99,21 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
       const allTickets: any[] = supportRes?.tickets || [];
       const activeTickets = allTickets.filter((t) => t.status === 'open' || t.status === 'in_progress');
       setOpenTicketsCount(supportRes ? activeTickets.length : (metricsRes?.stats?.openTickets ?? 0));
+
+      const pendingRequestsList = metricsRes?.pendingAccountRequestsList || [];
+      setPendingRequestsCount(metricsRes?.stats?.pendingAccountRequests ?? pendingRequestsList.length);
+
+      pendingRequestsList.forEach((r: any) => {
+        notifs.push({
+          id: `req-${r._id || r.id}`,
+          title: `Account Request: ${r.shopName || 'New Shop'}`,
+          message: `${r.preferredPlan === 'standard' ? 'Standard (৳399)' : 'Free (৳0)'} · ${r.ownerPhone || ''} (${r.storeType || 'Retail'})`,
+          type: 'request',
+          time: 'Pending',
+          actionLabel: 'Review Request',
+          onAction: () => handleNavigateToRequests(r._id || r.id),
+        });
+      });
 
       pendingList.forEach((p: any) => {
         notifs.push({
@@ -100,7 +148,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
     } catch {
       // Non-blocking fallback
     }
-  }, [handleNavigateToBilling, handleNavigateToSupport]);
+  }, [handleNavigateToBilling, handleNavigateToRequests, handleNavigateToSupport]);
 
   useEffect(() => {
     refreshAdminAlerts();
@@ -116,20 +164,37 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
     const unsubTicketCreated = subscribeToRealtimeEvent('ticket:created', handleRealtimeRefresh);
     const unsubTicketLegacy = subscribeToRealtimeEvent('ticket:updated', handleRealtimeRefresh);
     const unsubStoreStatus = subscribeToRealtimeEvent('STORE_STATUS_CHANGED', handleRealtimeRefresh);
+    const unsubReqCreated = subscribeToRealtimeEvent('ACCOUNT_REQUEST_CREATED', handleRealtimeRefresh);
+    const unsubReqUpdated = subscribeToRealtimeEvent('ACCOUNT_REQUEST_UPDATED', handleRealtimeRefresh);
 
     const handleFocus = () => {
       refreshAdminAlerts();
     };
+    const handlePopState = () => {
+      const parsed = parseRoute();
+      if (parsed.zone === 'admin') {
+        setCurrentTabState(parsed.adminTab);
+        setBillingSubTab(parsed.adminBillingTab);
+        setAdminSettingsSubTab(parsed.adminSettingsTab);
+        setSelectedShopIdForDetails(parsed.adminTab === 'shops' ? parsed.adminItemId : null);
+        setSelectedRequestId(parsed.adminTab === 'requests' ? parsed.adminItemId : null);
+        setSelectedTicketIdForSupport(parsed.adminTab === 'support' ? parsed.adminItemId : null);
+      }
+    };
     window.addEventListener('focus', handleFocus);
+    window.addEventListener('popstate', handlePopState);
 
     return () => {
       window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('popstate', handlePopState);
       unsubPaySub();
       unsubPayStatus();
       unsubTicketUpdated();
       unsubTicketCreated();
       unsubTicketLegacy();
       unsubStoreStatus();
+      unsubReqCreated();
+      unsubReqUpdated();
     };
   }, [refreshAdminAlerts]);
 
@@ -141,7 +206,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
   };
 
   const handleSelectTab = (tab: AdminTab) => {
-    setCurrentTab(tab);
+    setCurrentTabState(tab);
     setHeaderSearch('');
     if (tab !== 'shops') setSelectedShopIdForDetails(null);
     if (tab !== 'billing') {
@@ -152,6 +217,15 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
       setOpenSupportNoticeModal(false);
       setSelectedTicketIdForSupport(null);
     }
+    if (tab !== 'requests') {
+      setSelectedRequestId(null);
+    }
+    navigateToUrl(
+      getAdminPath(tab, {
+        billingSubTab: tab === 'billing' ? billingSubTab : undefined,
+        settingsSubTab: tab === 'settings' ? adminSettingsSubTab : undefined,
+      })
+    );
   };
 
   return (
@@ -163,6 +237,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
         adminRole={currentUser?.role === 'SuperAdmin' ? 'Super Admin' : 'Platform Admin'}
         openTicketsCount={openTicketsCount}
         pendingPaymentsCount={pendingPaymentsCount}
+        pendingRequestsCount={pendingRequestsCount}
         onLogout={logoutUser}
         onSwitchToOwnerPos={onSwitchToOwnerPos}
       />
@@ -186,9 +261,21 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
               onNavigateToShops={(shopId) => handleNavigateToShops(shopId)}
               onNavigateToBilling={(subTab) => handleNavigateToBilling(subTab)}
               onNavigateToSupport={() => handleNavigateToSupport(false)}
+              onNavigateToRequests={() => handleNavigateToRequests()}
               onReviewPayment={(payment) => handleNavigateToBilling('payments', payment)}
               onAddPayment={() => handleNavigateToBilling('payments', undefined, true)}
               onSendBroadcast={() => handleNavigateToSupport(true)}
+            />
+          )}
+
+          {currentTab === 'requests' && (
+            <AdminRequestsScreen
+              searchQuery={headerSearch}
+              initialSelectedRequestId={selectedRequestId}
+              onClearSelectedRequest={() => setSelectedRequestId(null)}
+              onNavigateToShop={(shopId) => handleNavigateToShops(shopId)}
+              onShowToast={showToast}
+              onAlertsChanged={refreshAdminAlerts}
             />
           )}
 
@@ -208,6 +295,10 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
               initialPaymentToReview={selectedPaymentForReview}
               initialOpenAddModal={openPaymentAddModal}
               searchQuery={headerSearch}
+              onSubTabChange={(nextSubTab) => {
+                setBillingSubTab(nextSubTab);
+                navigateToUrl(getAdminPath('billing', { billingSubTab: nextSubTab }));
+              }}
               onClearAddModal={() => setOpenPaymentAddModal(false)}
               onClearReviewPayment={() => setSelectedPaymentForReview(null)}
               onShowToast={showToast}
@@ -228,7 +319,15 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
           )}
 
           {currentTab === 'settings' && (
-            <AdminSettingsScreen onShowToast={showToast} onLogout={logoutUser} />
+            <AdminSettingsScreen
+              initialActiveTab={adminSettingsSubTab}
+              onTabChange={(nextTab) => {
+                setAdminSettingsSubTab(nextTab);
+                navigateToUrl(getAdminPath('settings', { settingsSubTab: nextTab }));
+              }}
+              onShowToast={showToast}
+              onLogout={logoutUser}
+            />
           )}
         </main>
 

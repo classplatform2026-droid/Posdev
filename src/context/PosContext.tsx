@@ -39,6 +39,7 @@ import {
   getOfflineSalesQueue,
 } from '../services/offlineQueue';
 import { syncEngine, SyncState } from '../services/syncEngine';
+import { parseRoute, getStorePath, navigateToUrl } from '../utils/router';
 
 export type ScreenType = 'dashboard' | 'pos' | 'products' | 'sales' | 'due' | 'profit' | 'pricing' | 'settings';
 
@@ -206,7 +207,15 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [dbStatus, setDbStatus] = useState<DbStatusResponse | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isInitialLoading, setIsInitialLoading] = useState(true);
-  const [activeScreen, setActiveScreen] = useState<ScreenType>('dashboard');
+  const [activeScreen, setActiveScreenState] = useState<ScreenType>(() => {
+    const parsed = parseRoute();
+    return parsed.zone === 'store' ? parsed.storeScreen : 'dashboard';
+  });
+
+  const setActiveScreen = useCallback((screen: ScreenType) => {
+    setActiveScreenState(screen);
+    navigateToUrl(getStorePath(screen));
+  }, []);
   const [isMobileCartOpen, setIsMobileCartOpen] = useState(false);
   const [selectedSaleForReceipt, setSelectedSaleForReceipt] = useState<Sale | null>(null);
   const [socketConnected, setSocketConnected] = useState(isSocketConnected());
@@ -1368,10 +1377,12 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setCurrentUser(null);
     setStoredToken(null);
     setCart([]);
+    setActiveScreenState('dashboard');
     try {
       localStorage.removeItem('shoppos_current_user');
       localStorage.removeItem('shoppos_jwt_token');
     } catch {}
+    navigateToUrl('/');
   };
 
   const refundSale = async (saleId: string): Promise<void> => {

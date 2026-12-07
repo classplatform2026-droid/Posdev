@@ -7,13 +7,14 @@ import {
   PlansRepo,
   PaymentsRepo,
   SupportRepo,
+  AccountRequestsRepo,
   NoticesRepo,
   PlatformSettingsRepo,
   SYSTEM_FEATURE_DEFINITIONS,
   enforcePlanLimits,
 } from '../db.ts';
 import { authenticateToken, requireAdmin, type AuthRequest, generateToken } from '../auth.ts';
-import { emitTicketUpdated, emitStoreUpdated, emitFeaturesUpdated, emitAdminNotice, emitUserUpdated } from '../socket.ts';
+import { emitTicketUpdated, emitStoreUpdated, emitFeaturesUpdated, emitAdminNotice, emitUserUpdated, emitToAdmin } from '../socket.ts';
 import { cache } from '../cache.ts';
 
 export const adminRouter = Router();
@@ -26,10 +27,13 @@ adminRouter.get('/metrics', async (_req: AuthRequest, res: Response) => {
       const stores = await StoreRepo.getAllStores();
       const payments = await PaymentsRepo.getAll();
       const supportTickets = await SupportRepo.getAll();
+      const accountRequests = await AccountRequestsRepo.getAll();
 
       const pendingPayments = payments.filter((p) => p.status === 'pending');
       const approvedPayments = payments.filter((p) => p.status === 'approved');
       const openTicketsCount = supportTickets.filter((t) => t.status === 'open' || t.status === 'in_progress').length;
+      const pendingRequests = accountRequests.filter((r) => r.status === 'pending');
+      const pendingRequestsCount = pendingRequests.length;
 
       const activeCount = stores.filter((s) => s.status === 'active').length;
       const suspendedCount = stores.filter((s) => s.status === 'suspended').length;
@@ -87,9 +91,11 @@ adminRouter.get('/metrics', async (_req: AuthRequest, res: Response) => {
           pendingPayments: pendingPaymentsCount,
           pendingLabel: pendingPaymentsCount > 0 ? 'Needs review' : 'All clear',
           openTickets: openTicketsCount,
+          pendingAccountRequests: pendingRequestsCount,
         },
         recentShops,
         pendingPayments: pendingList,
+        pendingAccountRequestsList: pendingRequests.slice(0, 5),
       };
     }, 30000);
 
@@ -1450,5 +1456,272 @@ adminRouter.get('/retention/logs', async (req: AuthRequest, res: Response) => {
     return res.status(500).json({ error: err?.message || 'Failed to load retention logs.' });
   }
 });
+
+// ================= ACCOUNT REQUEST MANAGEMENT ROUTES =================
+
+function mapLandingStoreType(rawType: string): string {
+  const lower = (rawType || '').toLowerCase();
+  if (lower.includes('ফার্মেসি') || lower.includes('pharmacy')) return 'pharmacy';
+  if (lower.includes('ফ্যাশন') || lower.includes('গার্মেন্টস') || lower.includes('fashion')) return 'fashion';
+  if (lower.includes('ইলেকট্রনিক্স') || lower.includes('মোবাইল') || lower.includes('electronics')) return 'electronics';
+  if (lower.includes('রেস্টুরেন্ট') || lower.includes('restaurant')) return 'restaurant';
+  if (lower.includes('মুদি') || lower.includes('grocery')) return 'grocery';
+  return 'general';
+}
+
+adminRouter.get('/account-requests', async (req: AuthRequest, res: Response) => {
+  try {
+    const status = typeof req.query.status === 'string' ? req.query.status.trim() : 'all';
+    const plan = typeof req.query.plan === 'string' ? req.query.plan.trim() : 'all';
+    const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
+
+    const all = await AccountRequestsRepo.getAll();
+    const counts = {
+      total: all.length,
+      pending: all.filter((r) => r.status === 'pending').length,
+      contacted: all.filter((r) => r.status === 'contacted').length,
+      approved: all.filter((r) => r.status === 'approved').length,
+      rejected: all.filter((r) => r.status === 'rejected').length,
+    };
+
+    let filtered = all;
+    if (status && status !== 'all') {
+      filtered = filtered.filter((r) => r.status === status);
+    }
+    if (plan && plan !== 'all') {
+      filtered = filtered.filter((r) => r.preferredPlan === plan);
+    }
+    if (search) {
+      filtered = filtered.filter(
+        (r) =>
+          r.shopName.toLowerCase().includes(search) ||
+          r.ownerName.toLowerCase().includes(search) ||
+          r.ownerPhone.includes(search) ||
+          r.storeType.toLowerCase().includes(search) ||
+          r._id.toLowerCase().includes(search)
+      );
+    }
+
+    return res.json({
+      success: true,
+      counts,
+      requests: filtered,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Failed to load account requests.' });
+  }
+});
+
+adminRouter.patch('/account-requests/:requestId', async (req: AuthRequest, res: Response) => {
+  try {
+    const { requestId } = req.params;
+    const existing = await AccountRequestsRepo.getById(requestId);
+    if (!existing) {
+      return res.status(404).json({ error: 'Account request not found.' });
+    }
+
+    const updates: Record<string, any> = {};
+    if (req.body?.status !== undefined) {
+      const nextStatus = String(req.body.status);
+      if (!['pending', 'contacted', 'rejected'].includes(nextStatus)) {
+        return res.status(400).json({ error: 'Invalid status. Use pending, contacted, or rejected.' });
+      }
+      if (existing.status === 'approved') {
+        return res.status(400).json({ error: 'Approved requests cannot be reverted.' });
+      }
+      updates.status = nextStatus;
+      updates.reviewedBy = req.user?.name || 'Admin Manager';
+      updates.reviewedAt = new Date().toISOString();
+    }
+
+    if (typeof req.body?.adminNote === 'string') {
+      updates.adminNote = req.body.adminNote.trim().slice(0, 500);
+    }
+
+    const updated = await AccountRequestsRepo.update(requestId, updates);
+    if (!updated) {
+      return res.status(404).json({ error: 'Account request not found.' });
+    }
+
+    await AuditRepo.log({
+      storeId: existing.createdStoreId || 'platform',
+      adminId: req.user?._id || 'admin_console',
+      userId: req.user?._id || 'admin_console',
+      userName: req.user?.name || 'Admin Manager',
+      action: 'UPDATE_ACCOUNT_REQUEST',
+      details: `Updated account request for "${existing.shopName}" (${existing.ownerPhone}) status -> ${updated.status}`,
+    });
+
+    emitToAdmin('ACCOUNT_REQUEST_UPDATED', { requestId: updated._id, request: updated });
+    return res.json({ success: true, request: updated });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Failed to update account request.' });
+  }
+});
+
+adminRouter.post('/account-requests/:requestId/approve', async (req: AuthRequest, res: Response) => {
+  try {
+    const { requestId } = req.params;
+    const existing = await AccountRequestsRepo.getById(requestId);
+    if (!existing) {
+      return res.status(404).json({ error: 'Account request not found.' });
+    }
+    if (existing.status === 'approved' && existing.createdStoreId) {
+      return res.status(400).json({ error: 'This request has already been approved and provisioned.' });
+    }
+
+    const shopName = typeof req.body?.shopName === 'string' && req.body.shopName.trim()
+      ? req.body.shopName.trim().slice(0, 100)
+      : existing.shopName;
+    const branch = typeof req.body?.branch === 'string' && req.body.branch.trim()
+      ? req.body.branch.trim().slice(0, 80)
+      : 'Main Branch';
+    const ownerName = typeof req.body?.ownerName === 'string' && req.body.ownerName.trim()
+      ? req.body.ownerName.trim().slice(0, 80)
+      : (existing.ownerName || shopName);
+    const rawPhone = typeof req.body?.ownerPhone === 'string' && req.body.ownerPhone.trim()
+      ? req.body.ownerPhone.trim()
+      : existing.ownerPhone;
+    const cleanPhone = rawPhone.replace(/[\s\-()]/g, '').replace(/^\+?88/, '');
+
+    if (!/^01[3-9]\d{8}$/.test(cleanPhone)) {
+      return res.status(400).json({ error: 'Valid 11-digit mobile number (01XXXXXXXXX) is required.' });
+    }
+
+    const existingUser = await UsersRepo.findByIdentifier(cleanPhone);
+    if (existingUser) {
+      return res.status(400).json({
+        error: `A user account with mobile number "${cleanPhone}" already exists.`,
+      });
+    }
+
+    const ownerEmail = typeof req.body?.ownerEmail === 'string' && req.body.ownerEmail.trim()
+      ? req.body.ownerEmail.trim()
+      : undefined;
+    if (ownerEmail) {
+      const existingByEmail = await UsersRepo.findByEmail(ownerEmail);
+      if (existingByEmail) {
+        return res.status(400).json({ error: `A user with email "${ownerEmail}" already exists.` });
+      }
+    }
+
+    const ownerPassword = typeof req.body?.ownerPassword === 'string' && req.body.ownerPassword.trim().length >= 4
+      ? req.body.ownerPassword.trim()
+      : '123456';
+    const pin = typeof req.body?.pin === 'string' && req.body.pin.trim().length >= 4
+      ? req.body.pin.trim()
+      : '1234';
+    const storeType = typeof req.body?.storeType === 'string' && req.body.storeType.trim()
+      ? req.body.storeType.trim()
+      : mapLandingStoreType(existing.storeType);
+    const plan = req.body?.plan === 'Standard' || req.body?.plan === 'standard'
+      ? 'Standard'
+      : 'Free';
+    const seedProducts = req.body?.seedProducts !== false;
+    const adminNote = typeof req.body?.adminNote === 'string' ? req.body.adminNote.trim().slice(0, 500) : existing.adminNote;
+
+    const result = await StoreRepo.createStoreWithAdmin({
+      name: shopName,
+      branch,
+      storeType,
+      phone: cleanPhone,
+      address: typeof req.body?.address === 'string' && req.body.address.trim() ? req.body.address.trim() : 'Dhaka, Bangladesh',
+      tagline: 'Retail POS Store',
+      currency: '৳',
+      taxRate: storeType === 'grocery' ? 0 : 5,
+      printerSize: '80mm',
+      ownerName,
+      ownerEmail,
+      ownerPhone: cleanPhone,
+      ownerPassword,
+      pin,
+      plan,
+      billingCycle: 'monthly',
+      seedProducts,
+    });
+
+    const updatedRequest = await AccountRequestsRepo.update(requestId, {
+      status: 'approved',
+      createdStoreId: result.store._id,
+      createdOwnerId: result.owner._id,
+      reviewedBy: req.user?.name || 'Admin Manager',
+      reviewedAt: new Date().toISOString(),
+      ...(adminNote !== undefined ? { adminNote } : {}),
+    });
+
+    await AuditRepo.log({
+      storeId: result.store._id,
+      adminId: req.user?._id || 'admin_console',
+      userId: req.user?._id || 'admin_console',
+      userName: req.user?.name || 'Admin Manager',
+      action: 'APPROVE_ACCOUNT_REQUEST',
+      targetStoreId: result.store._id,
+      targetUserId: result.owner._id,
+      details: `Approved account request #${requestId.slice(-6).toUpperCase()} and provisioned ${plan} store "${result.store.name}" (${cleanPhone})`,
+    });
+
+    cache.invalidateStores();
+    cache.invalidateAccountRequests();
+    emitToAdmin('ACCOUNT_REQUEST_UPDATED', { requestId, request: updatedRequest });
+
+    const waDigits = cleanPhone.startsWith('88') ? cleanPhone : `88${cleanPhone}`;
+    const waMessage = encodeURIComponent(
+      `আসসালামু আলাইকুম ${ownerName},\nআপনার "${result.store.name}" দোকানের ShopPOS (${result.store.subscription?.plan || plan} প্ল্যান) অ্যাকাউন্টটি চালু করা হয়েছে!\n\nলগইন মোবাইল: ${cleanPhone}\nপাসওয়ার্ড: ${ownerPassword}\nস্টাফ PIN: ${pin}\n\nপ্রথমবার লগইন করে পাসওয়ার্ড পরিবর্তন করে নিতে পারবেন।`
+    );
+
+    const { passwordHash: _ph, pinHash: _pih, password: _pw, pin: _pn, ...safeOwner } = result.owner as any;
+
+    return res.json({
+      success: true,
+      message: `Account created for "${result.store.name}" (${plan} Plan).`,
+      request: updatedRequest,
+      store: result.store,
+      owner: safeOwner,
+      credentials: {
+        shopId: result.store._id,
+        shopName: result.store.name,
+        branch: result.store.branch,
+        ownerName: result.owner.name,
+        loginPhone: cleanPhone,
+        loginPassword: ownerPassword,
+        pin,
+        plan: result.store.subscription?.plan || plan,
+      },
+      whatsappShareUrl: `https://wa.me/${waDigits}?text=${waMessage}`,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Failed to approve account request.' });
+  }
+});
+
+adminRouter.delete('/account-requests/:requestId', async (req: AuthRequest, res: Response) => {
+  try {
+    const { requestId } = req.params;
+    const existing = await AccountRequestsRepo.getById(requestId);
+    if (!existing) {
+      return res.status(404).json({ error: 'Account request not found.' });
+    }
+
+    const deleted = await AccountRequestsRepo.delete(requestId);
+    if (!deleted) {
+      return res.status(404).json({ error: 'Account request not found.' });
+    }
+
+    await AuditRepo.log({
+      storeId: existing.createdStoreId || 'platform',
+      adminId: req.user?._id || 'admin_console',
+      userId: req.user?._id || 'admin_console',
+      userName: req.user?.name || 'Admin Manager',
+      action: 'DELETE_ACCOUNT_REQUEST',
+      details: `Deleted account request for "${existing.shopName}" (${existing.ownerPhone})`,
+    });
+
+    emitToAdmin('ACCOUNT_REQUEST_UPDATED', { requestId, deleted: true });
+    return res.json({ success: true, message: 'Account request deleted.' });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Failed to delete account request.' });
+  }
+});
+
 
 

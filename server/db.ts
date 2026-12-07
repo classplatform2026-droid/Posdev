@@ -413,6 +413,24 @@ export interface SupportTicketDoc {
   messages: SupportMessage[];
 }
 
+export interface AccountRequestDoc {
+  _id: string;
+  shopName: string;
+  ownerName: string;
+  ownerPhone: string;
+  storeType: string;
+  preferredPlan: 'free' | 'standard';
+  note?: string;
+  status: 'pending' | 'contacted' | 'approved' | 'rejected';
+  adminNote?: string;
+  createdStoreId?: string;
+  createdOwnerId?: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface AdminNoticeDoc {
   _id: string;
   id?: string;
@@ -621,6 +639,7 @@ interface LocalDatabaseState {
   plans: PlanDoc[];
   payments: PaymentDoc[];
   support_tickets: SupportTicketDoc[];
+  account_requests: AccountRequestDoc[];
   admin_notices: AdminNoticeDoc[];
   settings: PlatformSettingsDoc;
 }
@@ -639,6 +658,7 @@ let localDb: LocalDatabaseState = {
   plans: [],
   payments: [],
   support_tickets: [],
+  account_requests: [],
   admin_notices: [],
   settings: {
     _id: 'platform_settings_default',
@@ -881,6 +901,7 @@ async function loadLocalDb(initialData: Awaited<ReturnType<typeof seedInitialDat
         plans: Array.isArray(parsed.plans) && parsed.plans.length > 0 ? parsed.plans : initialData.initialPlans,
         payments: Array.isArray(parsed.payments) ? parsed.payments : initialData.initialPayments,
         support_tickets: Array.isArray(parsed.support_tickets) ? parsed.support_tickets : initialData.initialSupportTickets,
+        account_requests: Array.isArray(parsed.account_requests) ? parsed.account_requests : [],
         admin_notices: Array.isArray(parsed.admin_notices) ? parsed.admin_notices : [],
         settings: parsed.settings || initialData.initialSettings,
       };
@@ -904,6 +925,7 @@ async function loadLocalDb(initialData: Awaited<ReturnType<typeof seedInitialDat
     plans: initialData.initialPlans,
     payments: initialData.initialPayments,
     support_tickets: initialData.initialSupportTickets,
+    account_requests: [],
     admin_notices: [],
     settings: initialData.initialSettings,
   };
@@ -926,6 +948,7 @@ export async function resetDatabaseToCleanSeed() {
     plans: initialData.initialPlans,
     payments: initialData.initialPayments,
     support_tickets: initialData.initialSupportTickets,
+    account_requests: [],
     admin_notices: [],
     settings: initialData.initialSettings,
   };
@@ -1032,6 +1055,7 @@ export function getDbStatus(storeId?: string) {
       payments: (localDb.payments || []).length,
       plans: (localDb.plans || []).length,
       support_tickets: (localDb.support_tickets || []).length,
+      account_requests: (localDb.account_requests || []).length,
     },
     cache: cacheStats,
     optimizations: [
@@ -3634,6 +3658,106 @@ export const SupportRepo = {
     localDb.support_tickets = (localDb.support_tickets || []).filter((t) => !(t._id === ticketId || (t as any).id === ticketId));
     saveLocalDb();
     return (localDb.support_tickets || []).length < lenBefore;
+  },
+};
+
+export const AccountRequestsRepo = {
+  async getAll(filters?: { status?: string; plan?: string }): Promise<AccountRequestDoc[]> {
+    const cacheKey = `admin:account_requests:${filters?.status || 'all'}:${filters?.plan || 'all'}`;
+    return cache.getOrSet(cacheKey, async () => {
+      let list: AccountRequestDoc[] = [];
+      if (isUsingRemoteMongo && nativeDb) {
+        const query: any = {};
+        if (filters?.status && filters.status !== 'all') query.status = filters.status;
+        if (filters?.plan && filters.plan !== 'all') query.preferredPlan = filters.plan;
+        const docs = await nativeDb.collection<any>('account_requests').find(query).sort({ createdAt: -1 }).toArray();
+        list = docs.map((d: any) => normalizeDoc<AccountRequestDoc>(d));
+      } else {
+        list = (localDb.account_requests || []).filter((r) => {
+          if (filters?.status && filters.status !== 'all' && r.status !== filters.status) return false;
+          if (filters?.plan && filters.plan !== 'all' && r.preferredPlan !== filters.plan) return false;
+          return true;
+        });
+        list = [...list].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      }
+      return list;
+    }, 30000);
+  },
+
+  async getById(id: string): Promise<AccountRequestDoc | null> {
+    if (isUsingRemoteMongo && nativeDb) {
+      const doc = await nativeDb.collection<any>('account_requests').findOne(buildIdQuery(id));
+      return normalizeDoc<AccountRequestDoc>(doc);
+    }
+    const doc = (localDb.account_requests || []).find((r) => r._id === id || (r as any).id === id) || null;
+    return normalizeDoc<AccountRequestDoc>(doc);
+  },
+
+  async create(
+    payload: Omit<AccountRequestDoc, '_id' | 'status' | 'createdAt' | 'updatedAt'>
+  ): Promise<AccountRequestDoc> {
+    const now = new Date().toISOString();
+    const newDoc: AccountRequestDoc = {
+      ...payload,
+      _id: `req_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+      status: 'pending',
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    if (isUsingRemoteMongo && nativeDb) {
+      await nativeDb.collection<any>('account_requests').insertOne(newDoc);
+    } else {
+      if (!localDb.account_requests) localDb.account_requests = [];
+      localDb.account_requests.unshift(newDoc);
+      saveLocalDb();
+    }
+    cache.invalidateAccountRequests();
+    return normalizeDoc<AccountRequestDoc>(newDoc);
+  },
+
+  async update(
+    requestId: string,
+    updates: Partial<AccountRequestDoc>
+  ): Promise<AccountRequestDoc | null> {
+    const updatedAt = new Date().toISOString();
+    const { _id: _, ...safeUpdates } = updates as any;
+
+    if (isUsingRemoteMongo && nativeDb) {
+      await nativeDb.collection<any>('account_requests').updateOne(
+        buildIdQuery(requestId),
+        { $set: { ...safeUpdates, updatedAt } }
+      );
+    } else {
+      const idx = (localDb.account_requests || []).findIndex(
+        (r) => r._id === requestId || (r as any).id === requestId
+      );
+      if (idx === -1) return null;
+      localDb.account_requests[idx] = {
+        ...localDb.account_requests[idx],
+        ...safeUpdates,
+        updatedAt,
+      };
+      saveLocalDb();
+    }
+
+    cache.invalidateAccountRequests();
+    return AccountRequestsRepo.getById(requestId);
+  },
+
+  async delete(requestId: string): Promise<boolean> {
+    cache.invalidateAccountRequests();
+    if (isUsingRemoteMongo && nativeDb) {
+      const res = await nativeDb.collection<any>('account_requests').deleteOne(buildIdQuery(requestId));
+      return (res.deletedCount || 0) > 0;
+    }
+
+    const lenBefore = (localDb.account_requests || []).length;
+    localDb.account_requests = (localDb.account_requests || []).filter(
+      (r) => !(r._id === requestId || (r as any).id === requestId)
+    );
+    saveLocalDb();
+    return (localDb.account_requests || []).length < lenBefore;
   },
 };
 

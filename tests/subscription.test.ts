@@ -747,4 +747,51 @@ describe('POS Pricing, Subscription Limits, Permanent Summary & Retention Suite'
     assert.ok(stdRes.body.trendSeries.daily.length >= 1);
     assert.ok(stdRes.body.trendSeries.monthly.length >= 1);
   });
+
+  test('14. Standard Plan renewal/upgrade allows bKash (01991725107) and rejects locked Nagad/Rocket/Bank methods', async () => {
+    const { token } = await createTestShop({ name: 'Payment Lock Shop', plan: 'Standard' });
+
+    const capRes = await apiJson('/api/subscription', token);
+    assert.equal(capRes.status, 200);
+    assert.equal(capRes.body.gateway.bkashAccountNumber, '01991725107');
+    assert.deepEqual(capRes.body.gateway.lockedMethods, ['Nagad', 'Rocket', 'Bank']);
+    assert.deepEqual(capRes.body.gateway.durationDiscounts, { '1': 0, '3': 100, '6': 300, '12': 700 });
+
+    for (const lockedMethod of ['Nagad', 'Rocket', 'Bank']) {
+      const lockedRes = await apiJson('/api/subscription/payments/initiate', token, {
+        method: 'POST',
+        body: JSON.stringify({
+          method: lockedMethod,
+          senderPhone: '01700000001',
+          transactionId: `TRX-LOCK-${lockedMethod.toUpperCase()}`,
+          durationMonths: 1,
+        }),
+      });
+      assert.equal(lockedRes.status, 400);
+    }
+
+    const expectedCases = [
+      { months: 1, expectedAmount: 399 },
+      { months: 3, expectedAmount: 1097 }, // 399*3 - 100
+      { months: 6, expectedAmount: 2094 }, // 399*6 - 300
+      { months: 12, expectedAmount: 4088 }, // 399*12 - 700
+    ];
+
+    for (const c of expectedCases) {
+      const bkashRes = await apiJson('/api/subscription/payments/initiate', token, {
+        method: 'POST',
+        body: JSON.stringify({
+          method: 'bKash',
+          senderPhone: '01700000001',
+          transactionId: `TRX-BKASH-${c.months}M-${Date.now()}`,
+          durationMonths: c.months,
+        }),
+      });
+      assert.equal(bkashRes.status, 201);
+      assert.equal(bkashRes.body.success, true);
+      assert.equal(bkashRes.body.payment.method, 'bKash');
+      assert.equal(bkashRes.body.payment.durationMonths, c.months);
+      assert.equal(bkashRes.body.payment.amount, c.expectedAmount);
+    }
+  });
 });

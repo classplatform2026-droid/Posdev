@@ -31,6 +31,7 @@ import {
 import { api } from '../../services/api';
 import { usePos } from '../../context/PosContext';
 import { AdminNoticeItem, AdminStoreItem, FeatureDefinition } from '../types';
+import { getAdminPath, navigateToUrl, parseRoute } from '../../utils/router';
 
 interface AdminShopsScreenProps {
   initialSelectedShopId?: string | null;
@@ -276,16 +277,19 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
   useEffect(() => {
     if (selectedShopId) {
       loadShopDetails(selectedShopId);
+      navigateToUrl(getAdminPath('shops', { itemId: selectedShopId }));
     } else {
       setShopDetails(null);
       setDrawerTab('overview');
+      const parsed = parseRoute();
+      if (parsed.zone === 'admin' && parsed.adminTab === 'shops' && parsed.adminItemId) {
+        navigateToUrl(getAdminPath('shops'));
+      }
     }
   }, [selectedShopId]);
 
   useEffect(() => {
-    if (initialSelectedShopId) {
-      setSelectedShopId(initialSelectedShopId);
-    }
+    setSelectedShopId(initialSelectedShopId || null);
   }, [initialSelectedShopId]);
 
   const handleStoreTypeChange = (type: any) => {

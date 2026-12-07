@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Lock, ArrowRight, WifiOff, RefreshCw } from 'lucide-react';
 import { PosProvider, usePos, ScreenType } from './context/PosContext';
 import { Sidebar } from './components/Sidebar';
@@ -19,6 +19,13 @@ import { LandingScreen } from './screens/LandingScreen';
 import { AdminLayout } from './admin/AdminLayout';
 import { ShopMasterLoader } from './components/ShopMasterLoader';
 import { InstallPwaModal } from './components/InstallPwaModal';
+import {
+  parseRoute,
+  getStorePath,
+  getAdminPath,
+  navigateToUrl,
+  getDocumentTitleForPath,
+} from './utils/router';
 
 const MainLayout: React.FC = () => {
   const {
@@ -42,17 +49,127 @@ const MainLayout: React.FC = () => {
 
   const [headerSearch, setHeaderSearch] = useState('');
   const [barcodeModalOpen, setBarcodeModalOpen] = useState(false);
-  const [adminViewMode, setAdminViewMode] = useState<'admin' | 'pos'>('admin');
+  const [adminViewMode, setAdminViewModeState] = useState<'admin' | 'pos'>(() => {
+    const parsed = parseRoute();
+    return parsed.zone === 'store' ? 'pos' : 'admin';
+  });
   const [loaderMounted, setLoaderMounted] = useState(true);
-  const [authView, setAuthView] = useState<'landing' | 'login'>('landing');
-
-  useEffect(() => {
-    if (currentUser) {
-      setAuthView('landing');
-    }
-  }, [currentUser]);
+  const [authView, setAuthViewState] = useState<'landing' | 'login'>(() => {
+    const parsed = parseRoute();
+    return parsed.zone !== 'public' || parsed.authView === 'login' ? 'login' : 'landing';
+  });
+  const pendingDeepLinkRef = useRef<string | null>(
+    typeof window !== 'undefined' && parseRoute().zone !== 'public'
+      ? `${window.location.pathname}${window.location.search}`
+      : null
+  );
 
   const isPlatformAdmin = currentUser?.role === 'SuperAdmin' || currentUser?.role === 'Admin';
+
+  const navigateAuthView = (view: 'landing' | 'login', replace = false) => {
+    setAuthViewState(view);
+    navigateToUrl(view === 'login' ? '/login' : '/', { replace });
+  };
+
+  // Keep URL synchronized on auth state changes, deep-link restores, and session notices
+  useEffect(() => {
+    if (!currentUser) {
+      const parsed = parseRoute();
+      if (suspendedAlertMessage || sessionNoticeMessage) {
+        navigateAuthView('login', true);
+      } else if (parsed.zone !== 'public') {
+        pendingDeepLinkRef.current = `${window.location.pathname}${window.location.search}`;
+        navigateAuthView('login', true);
+      } else {
+        navigateToUrl(authView === 'login' ? '/login' : '/', { replace: true });
+      }
+      return;
+    }
+
+    const pending = pendingDeepLinkRef.current;
+    pendingDeepLinkRef.current = null;
+    if (pending) {
+      const pendingParsed = parseRoute(pending);
+      if (isPlatformAdmin) {
+        if (pendingParsed.zone === 'store') {
+          setAdminViewModeState('pos');
+          setActiveScreen(pendingParsed.storeScreen);
+          navigateToUrl(pending, { replace: true });
+        } else {
+          setAdminViewModeState('admin');
+          navigateToUrl(pendingParsed.zone === 'admin' ? pending : '/admin/dashboard', { replace: true });
+        }
+        return;
+      } else if (pendingParsed.zone === 'store') {
+        setActiveScreen(pendingParsed.storeScreen);
+        navigateToUrl(pending, { replace: true });
+        return;
+      }
+    }
+
+    const currentParsed = parseRoute();
+    if (isPlatformAdmin) {
+      if (currentParsed.zone === 'store') {
+        setAdminViewModeState('pos');
+        document.title = getDocumentTitleForPath(window.location.pathname);
+      } else if (currentParsed.zone === 'admin') {
+        setAdminViewModeState('admin');
+        document.title = getDocumentTitleForPath(window.location.pathname);
+      } else {
+        setAdminViewModeState('admin');
+        navigateToUrl('/admin/dashboard', { replace: true });
+      }
+    } else {
+      if (currentParsed.zone === 'store') {
+        if (currentParsed.storeScreen !== activeScreen) {
+          setActiveScreen(currentParsed.storeScreen);
+        }
+        document.title = getDocumentTitleForPath(window.location.pathname);
+      } else {
+        navigateToUrl(getStorePath(activeScreen), { replace: true });
+      }
+    }
+  }, [currentUser, isPlatformAdmin, suspendedAlertMessage, sessionNoticeMessage]);
+
+  // Sync browser Back / Forward buttons across all pages
+  useEffect(() => {
+    const handlePopState = () => {
+      const parsed = parseRoute();
+      if (!currentUser) {
+        if (parsed.zone === 'public') {
+          setAuthViewState(parsed.authView);
+        } else {
+          pendingDeepLinkRef.current = `${window.location.pathname}${window.location.search}`;
+          setAuthViewState('login');
+          navigateToUrl('/login', { replace: true });
+        }
+        document.title = getDocumentTitleForPath(window.location.pathname);
+        return;
+      }
+
+      if (isPlatformAdmin) {
+        if (parsed.zone === 'store') {
+          setAdminViewModeState('pos');
+          setActiveScreen(parsed.storeScreen);
+        } else if (parsed.zone === 'admin') {
+          setAdminViewModeState('admin');
+        } else {
+          setAdminViewModeState('admin');
+          navigateToUrl('/admin/dashboard', { replace: true });
+        }
+      } else {
+        if (parsed.zone === 'store') {
+          setActiveScreen(parsed.storeScreen);
+        } else {
+          navigateToUrl(getStorePath(activeScreen), { replace: true });
+        }
+      }
+      document.title = getDocumentTitleForPath(window.location.pathname);
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [currentUser, isPlatformAdmin, activeScreen, setActiveScreen]);
 
   const getSearchPlaceholder = () => {
     switch (activeScreen) {
@@ -79,15 +196,18 @@ const MainLayout: React.FC = () => {
   const renderContent = () => {
     if (!currentUser) {
       if (suspendedAlertMessage || sessionNoticeMessage || authView === 'login') {
-        return <LoginScreen onBackToLanding={() => setAuthView('landing')} />;
+        return <LoginScreen onBackToLanding={() => navigateAuthView('landing')} />;
       }
-      return <LandingScreen onGoToLogin={() => setAuthView('login')} />;
+      return <LandingScreen onGoToLogin={() => navigateAuthView('login')} />;
     }
 
     if (isPlatformAdmin && adminViewMode === 'admin') {
       return (
         <AdminLayout
-          onSwitchToOwnerPos={() => setAdminViewMode('pos')}
+          onSwitchToOwnerPos={() => {
+            setAdminViewModeState('pos');
+            navigateToUrl(getStorePath(activeScreen));
+          }}
         />
       );
     }
@@ -112,7 +232,10 @@ const MainLayout: React.FC = () => {
               </div>
               <button
                 type="button"
-                onClick={() => setAdminViewMode('admin')}
+                onClick={() => {
+                  setAdminViewModeState('admin');
+                  navigateToUrl(getAdminPath('dashboard'));
+                }}
                 className="bg-blue-600 hover:bg-blue-500 text-white px-3 py-1 rounded-lg text-xs font-bold transition-colors shadow-xs"
               >
                 Return to Admin Panel

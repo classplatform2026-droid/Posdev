@@ -1,5 +1,6 @@
 export type AdminTab =
   | 'dashboard'
+  | 'requests'
   | 'shops'
   | 'billing'
   | 'support'
@@ -108,4 +109,22 @@ export interface AdminTicketItem {
   createdAt: string;
   updatedAt: string;
   messages: SupportMessageItem[];
+}
+
+export interface AdminAccountRequestItem {
+  _id: string;
+  shopName: string;
+  ownerName: string;
+  ownerPhone: string;
+  storeType: string;
+  preferredPlan: 'free' | 'standard';
+  note?: string;
+  status: 'pending' | 'contacted' | 'approved' | 'rejected';
+  adminNote?: string;
+  createdStoreId?: string;
+  createdOwnerId?: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  createdAt: string;
+  updatedAt: string;
 }

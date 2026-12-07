@@ -1280,4 +1280,77 @@ export const api = {
       body: JSON.stringify(payload),
     });
   },
+
+  // Admin Account Requests Management APIs
+  async getAdminAccountRequests(filters?: {
+    status?: string;
+    plan?: string;
+    search?: string;
+  }): Promise<{
+    success: boolean;
+    counts: { total: number; pending: number; contacted: number; approved: number; rejected: number };
+    requests: any[];
+  }> {
+    const params = new URLSearchParams();
+    if (filters?.status && filters.status !== 'all') params.append('status', filters.status);
+    if (filters?.plan && filters.plan !== 'all') params.append('plan', filters.plan);
+    if (filters?.search) params.append('search', filters.search);
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    return request<any>(`/api/admin/account-requests${qs}`);
+  },
+
+  async updateAdminAccountRequest(
+    requestId: string,
+    payload: { status?: 'pending' | 'contacted' | 'rejected'; adminNote?: string }
+  ): Promise<{ success: boolean; request: any }> {
+    return request<any>(`/api/admin/account-requests/${encodeURIComponent(requestId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async approveAdminAccountRequest(
+    requestId: string,
+    payload: {
+      shopName?: string;
+      branch?: string;
+      ownerName?: string;
+      ownerPhone?: string;
+      ownerEmail?: string;
+      ownerPassword?: string;
+      pin?: string;
+      storeType?: string;
+      plan?: 'Free' | 'Standard';
+      seedProducts?: boolean;
+      adminNote?: string;
+    }
+  ): Promise<{
+    success: boolean;
+    message: string;
+    request: any;
+    store: any;
+    owner: any;
+    credentials: {
+      shopId: string;
+      shopName: string;
+      branch: string;
+      ownerName: string;
+      loginPhone: string;
+      loginPassword: string;
+      pin: string;
+      plan: string;
+    };
+    whatsappShareUrl: string;
+  }> {
+    return request<any>(`/api/admin/account-requests/${encodeURIComponent(requestId)}/approve`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async deleteAdminAccountRequest(requestId: string): Promise<{ success: boolean; message: string }> {
+    return request<any>(`/api/admin/account-requests/${encodeURIComponent(requestId)}`, {
+      method: 'DELETE',
+    });
+  },
 };

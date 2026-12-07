@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import { usePos } from '../context/PosContext';
 import { api } from '../services/api';
+import { parseRoute, getStorePath, navigateToUrl, SettingsSubTab } from '../utils/router';
 import { subscribeToRealtimeEvent } from '../services/socket';
 
 interface SupportMessage {
@@ -69,21 +70,14 @@ export const SettingsScreen: React.FC = () => {
     setActiveScreen,
   } = usePos();
 
-  const [activeTab, setActiveTab] = useState<'profile' | 'store' | 'support'>(() => {
-    if (
-      typeof window !== 'undefined' &&
-      (window.location.hash === '#store' || window.location.search.includes('tab=store'))
-    ) {
-      return 'store';
-    }
-    if (
-      typeof window !== 'undefined' &&
-      (window.location.hash === '#support' || window.location.search.includes('tab=support'))
-    ) {
-      return 'support';
-    }
-    return 'profile';
+  const [activeTab, setActiveTabState] = useState<SettingsSubTab>(() => {
+    return parseRoute().settingsTab;
   });
+
+  const setActiveTab = (tab: SettingsSubTab) => {
+    setActiveTabState(tab);
+    navigateToUrl(getStorePath('settings', tab));
+  };
 
   // Owner Profile State
   const [ownerName, setOwnerName] = useState(currentUser?.name || '');
@@ -249,17 +243,17 @@ export const SettingsScreen: React.FC = () => {
 
   useEffect(() => {
     const syncTabFromLocation = () => {
-      const hash = window.location.hash;
-      if (hash === '#support') setActiveTab('support');
-      else if (hash === '#store') setActiveTab('store');
-      else if (hash === '#profile') setActiveTab('profile');
+      const parsed = parseRoute();
+      if (parsed.storeScreen === 'settings') {
+        setActiveTabState(parsed.settingsTab);
+      }
     };
     const handleCustomTabEvent = (e: Event) => {
       const detail = (e as CustomEvent).detail;
       const tabName = typeof detail === 'string' ? detail : detail?.tab;
       const ticketId = typeof detail === 'object' ? detail?.ticketId : undefined;
       if (tabName === 'profile' || tabName === 'store' || tabName === 'support') {
-        setActiveTab(tabName);
+        setActiveTabState(tabName);
       }
       if (ticketId) {
         setSupportTickets((prev) => {
@@ -275,6 +269,7 @@ export const SettingsScreen: React.FC = () => {
       }
     };
     window.addEventListener('hashchange', syncTabFromLocation);
+    window.addEventListener('popstate', syncTabFromLocation);
     window.addEventListener('shoppos:open_settings_tab', handleCustomTabEvent);
 
     const unsubTicket = subscribeToRealtimeEvent('TICKET_UPDATED', (data: any) => {
@@ -332,6 +327,7 @@ export const SettingsScreen: React.FC = () => {
 
     return () => {
       window.removeEventListener('hashchange', syncTabFromLocation);
+      window.removeEventListener('popstate', syncTabFromLocation);
       window.removeEventListener('shoppos:open_settings_tab', handleCustomTabEvent);
       window.removeEventListener('shoppos:notices_read_sync', handleNoticeReadSync);
       unsubTicket();

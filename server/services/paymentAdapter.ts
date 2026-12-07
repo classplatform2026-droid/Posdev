@@ -23,6 +23,28 @@ export interface InitiateUpgradeResult {
   message: string;
 }
 
+export const ACTIVE_BKASH_ACCOUNT = '01991725107';
+export const LOCKED_PAYMENT_METHODS = ['Nagad', 'Rocket', 'Bank'] as const;
+export const STANDARD_DURATION_DISCOUNTS: Record<number, number> = {
+  1: 0,
+  3: 100,
+  6: 300,
+  12: 700,
+};
+
+export function calculateStandardPlanTotal(monthsInput: number): {
+  months: number;
+  baseAmount: number;
+  discountAmount: number;
+  payableAmount: number;
+} {
+  const months = Math.max(1, Math.min(12, Math.floor(Number(monthsInput) || 1)));
+  const baseAmount = PLAN_CATALOG.plan_standard.price * months;
+  const discountAmount = STANDARD_DURATION_DISCOUNTS[months] ?? 0;
+  const payableAmount = Math.max(0, baseAmount - discountAmount);
+  return { months, baseAmount, discountAmount, payableAmount };
+}
+
 export function getGatewayCapabilities() {
   const provider = (process.env.PAYMENT_GATEWAY_PROVIDER || '').trim().toLowerCase();
   const hasSslCommerz = Boolean(process.env.SSLCOMMERZ_STORE_ID && process.env.SSLCOMMERZ_STORE_PASSWD);
@@ -31,9 +53,10 @@ export function getGatewayCapabilities() {
     provider: hasSslCommerz ? 'sslcommerz' : provider || 'manual',
     liveGatewayConfigured: hasSslCommerz,
     webhookConfigured: hasWebhookSecret,
-    supportedMethods: hasSslCommerz
-      ? ['Gateway', 'bKash', 'Nagad', 'Rocket', 'Card']
-      : ['bKash', 'Nagad', 'Rocket', 'Bank'],
+    supportedMethods: hasSslCommerz ? ['Gateway', 'bKash'] : ['bKash'],
+    lockedMethods: [...LOCKED_PAYMENT_METHODS],
+    bkashAccountNumber: ACTIVE_BKASH_ACCOUNT,
+    durationDiscounts: { ...STANDARD_DURATION_DISCOUNTS },
     standardMonthlyPrice: PLAN_CATALOG.plan_standard.price,
     currency: PLAN_CATALOG.plan_standard.currency,
   };
@@ -47,18 +70,30 @@ export async function initiateStandardUpgradePayment(
     throw new Error('Store not found.');
   }
 
-  const months = Math.max(1, Math.min(12, Math.floor(Number(input.durationMonths) || 1)));
-  // Server-authoritative pricing: never trust client amount
-  const authoritativeAmount = PLAN_CATALOG.plan_standard.price * months;
-  const cleanMethod = (input.method || 'bKash').trim();
+  // Server-authoritative pricing with multi-month discounts: never trust client amount
+  const {
+    months,
+    baseAmount,
+    discountAmount,
+    payableAmount: authoritativeAmount,
+  } = calculateStandardPlanTotal(input.durationMonths ?? 1);
+  const rawMethod = (input.method || 'bKash').trim();
   const trxRef = `STD-${store._id.slice(-6).toUpperCase()}-${Date.now().toString().slice(-6)}`;
   const cleanTrxId = (input.transactionId || '').trim().toUpperCase();
 
   const capabilities = getGatewayCapabilities();
-  const wantsLiveGateway = cleanMethod.toLowerCase() === 'gateway' && capabilities.liveGatewayConfigured;
+  const wantsLiveGateway = rawMethod.toLowerCase() === 'gateway' && capabilities.liveGatewayConfigured;
+
+  if (!wantsLiveGateway && rawMethod.toLowerCase() !== 'bkash') {
+    throw new Error(
+      `Nagad, Rocket ও Bank অ্যাকাউন্ট আপাতত লক করা আছে। অনুগ্রহ করে শুধুমাত্র bKash (${ACTIVE_BKASH_ACCOUNT}) ব্যবহার করুন।`
+    );
+  }
+
+  const cleanMethod = wantsLiveGateway ? 'Gateway' : 'bKash';
 
   if (!wantsLiveGateway && !cleanTrxId) {
-    throw new Error('Transaction ID (TrxID) is required for mobile banking / manual payment verification.');
+    throw new Error('Transaction ID (TrxID) is required for bKash payment verification.');
   }
 
   if (wantsLiveGateway) {
@@ -169,7 +204,9 @@ export async function initiateStandardUpgradePayment(
     method: cleanMethod,
     status: 'pending',
     submittedAt: new Date().toISOString(),
-    notes: input.notes || `Standard Plan upgrade (${months} month(s)) — pending verification`,
+    notes:
+      input.notes ||
+      `Standard Plan upgrade (${months} month(s)${discountAmount > 0 ? `, ৳${discountAmount} ছাড় (মূল ৳${baseAmount})` : ''}) — pending verification`,
   });
 
   if (store.subscription) {
@@ -193,13 +230,16 @@ export async function initiateStandardUpgradePayment(
     newValue: {
       paymentId: payment._id,
       planId: 'plan_standard',
+      durationMonths: months,
+      baseAmount,
+      discountAmount,
       amount: authoritativeAmount,
       method: cleanMethod,
       transactionId: cleanTrxId,
       transactionReference: trxRef,
       status: 'pending',
     },
-    details: `Submitted Standard upgrade payment ৳${authoritativeAmount} via ${cleanMethod} (TrxID: ${cleanTrxId}, Ref: ${trxRef}) — pending verification`,
+    details: `Submitted Standard upgrade payment ৳${authoritativeAmount} (${months}m${discountAmount > 0 ? `, ৳${discountAmount} discount applied` : ''}) via ${cleanMethod} (TrxID: ${cleanTrxId}, Ref: ${trxRef}) — pending verification`,
   });
 
   cache.invalidateStores(store._id);

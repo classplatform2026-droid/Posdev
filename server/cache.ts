@@ -200,6 +200,11 @@ class CacheService {
     this.del('admin:metrics');
   }
 
+  invalidateAccountRequests(): void {
+    this.invalidatePattern('admin:account_requests');
+    this.del('admin:metrics');
+  }
+
   invalidateSettings(): void {
     this.del('admin:settings');
   }

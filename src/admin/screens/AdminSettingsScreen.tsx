@@ -12,15 +12,31 @@ import { api } from '../../services/api';
 import { FeatureDefinition } from '../types';
 
 interface AdminSettingsScreenProps {
+  initialActiveTab?: 'platform' | 'profile' | 'audit';
+  onTabChange?: (tab: 'platform' | 'profile' | 'audit') => void;
   onShowToast?: (msg: string, type?: 'success' | 'danger') => void;
   onLogout?: () => void;
 }
 
 export const AdminSettingsScreen: React.FC<AdminSettingsScreenProps> = ({
+  initialActiveTab = 'platform',
+  onTabChange,
   onShowToast,
   onLogout,
 }) => {
-  const [activeTab, setActiveTab] = useState<'platform' | 'profile' | 'audit'>('platform');
+  const [activeTab, setActiveTabState] = useState<'platform' | 'profile' | 'audit'>(initialActiveTab);
+
+  useEffect(() => {
+    setActiveTabState(initialActiveTab);
+    if (initialActiveTab === 'audit') {
+      loadAuditLogs();
+    }
+  }, [initialActiveTab]);
+
+  const setActiveTab = (tab: 'platform' | 'profile' | 'audit') => {
+    setActiveTabState(tab);
+    onTabChange?.(tab);
+  };
   const [saving, setSaving] = useState(false);
   const [savingFeatures, setSavingFeatures] = useState(false);
   const [auditLoading, setAuditLoading] = useState(false);

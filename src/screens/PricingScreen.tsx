@@ -8,10 +8,20 @@ import {
   X,
   Copy,
   Send,
+  Lock,
 } from 'lucide-react';
 import { usePos } from '../context/PosContext';
 import { api } from '../services/api';
 import { PricingPlan, UsageMetric } from '../types';
+
+const BKASH_SEND_MONEY_NUMBER = '01991725107';
+const LOCKED_PAYMENT_METHODS = new Set(['Nagad', 'Rocket', 'Bank']);
+const STANDARD_DURATION_DISCOUNTS: Record<number, number> = {
+  1: 0,
+  3: 100,
+  6: 300,
+  12: 700,
+};
 
 const FALLBACK_PLANS: PricingPlan[] = [
   {
@@ -209,14 +219,30 @@ export const PricingScreen: React.FC = () => {
   };
 
   const standardPrice = 399;
-  const totalPayable = standardPrice * durationMonths;
+  const baseTotal = standardPrice * durationMonths;
+  const durationDiscount = STANDARD_DURATION_DISCOUNTS[durationMonths] || 0;
+  const totalPayable = Math.max(0, baseTotal - durationDiscount);
   const isSslEnabled = Boolean(gatewayCapabilities?.sslcommerzEnabled);
   const canSubmitUpgrade =
     currentUser?.role === 'Owner' || currentUser?.role === 'SuperAdmin' || currentUser?.role === 'Admin';
 
+  const openUpgradeModal = () => {
+    setFeedback(null);
+    setSelectedMethod('bKash');
+    setUpgradeModalOpen(true);
+  };
+
   const handleInitiateUpgrade = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
+
+    if (LOCKED_PAYMENT_METHODS.has(selectedMethod)) {
+      setFeedback({
+        type: 'error',
+        message: `Nagad, Rocket ও Bank অ্যাকাউন্ট আপাতত লক করা আছে। অনুগ্রহ করে শুধুমাত্র bKash (${BKASH_SEND_MONEY_NUMBER}) ব্যবহার করুন।`,
+      });
+      return;
+    }
 
     if (selectedMethod !== 'SSLCommerz') {
       if (!senderPhone.trim()) {
@@ -330,10 +356,7 @@ export const PricingScreen: React.FC = () => {
           {canSubmitUpgrade && (
             <button
               type="button"
-              onClick={() => {
-                setFeedback(null);
-                setUpgradeModalOpen(true);
-              }}
+              onClick={openUpgradeModal}
               className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               {isStandard ? 'Renew Standard' : 'Upgrade to Standard'}
@@ -378,7 +401,7 @@ export const PricingScreen: React.FC = () => {
           {canSubmitUpgrade && (
             <button
               type="button"
-              onClick={() => setUpgradeModalOpen(true)}
+              onClick={openUpgradeModal}
               className="text-xs font-semibold text-amber-900 underline underline-offset-2 hover:text-amber-700 cursor-pointer"
             >
               Renew now
@@ -396,7 +419,7 @@ export const PricingScreen: React.FC = () => {
           {canSubmitUpgrade && (
             <button
               type="button"
-              onClick={() => setUpgradeModalOpen(true)}
+              onClick={openUpgradeModal}
               className="text-xs font-semibold text-blue-600 hover:text-blue-700 cursor-pointer"
             >
               Upgrade
@@ -480,11 +503,18 @@ export const PricingScreen: React.FC = () => {
                     : 'Essential POS & Khata register for daily sales'}
                 </p>
 
-                <div className="mt-4 pb-4 border-b border-slate-100 flex items-baseline gap-1">
-                  <span className="text-3xl font-bold font-mono tabular-nums text-slate-900">
-                    ৳{plan.price}
-                  </span>
-                  <span className="text-xs text-slate-500">/ {plan.billingPeriod}</span>
+                <div className="mt-4 pb-4 border-b border-slate-100">
+                  <div className="flex items-baseline gap-1">
+                    <span className="text-3xl font-bold font-mono tabular-nums text-slate-900">
+                      ৳{plan.price}
+                    </span>
+                    <span className="text-xs text-slate-500">/ {plan.billingPeriod}</span>
+                  </div>
+                  {isPlanStandard && (
+                    <p className="mt-1.5 text-[11px] font-medium text-emerald-700">
+                      ৩ মাসে ৳১০০ · ৬ মাসে ৳৩০০ · ১২ মাসে ৳৭০০ ছাড়
+                    </p>
+                  )}
                 </div>
 
                 <ul className="mt-4 space-y-2.5">
@@ -514,7 +544,7 @@ export const PricingScreen: React.FC = () => {
                     <button
                       type="button"
                       disabled={!canSubmitUpgrade}
-                      onClick={() => setUpgradeModalOpen(true)}
+                      onClick={openUpgradeModal}
                       className="w-full py-2.5 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold transition-colors cursor-pointer"
                     >
                       Renew / Extend Plan
@@ -528,10 +558,7 @@ export const PricingScreen: React.FC = () => {
                   <button
                     type="button"
                     disabled={!canSubmitUpgrade}
-                    onClick={() => {
-                      setFeedback(null);
-                      setUpgradeModalOpen(true);
-                    }}
+                    onClick={openUpgradeModal}
                     className="w-full py-2.5 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold transition-colors cursor-pointer"
                   >
                     Upgrade to Standard
@@ -649,59 +676,103 @@ export const PricingScreen: React.FC = () => {
             </div>
 
             <form onSubmit={handleInitiateUpgrade} className="space-y-4 text-xs">
-              <div className="flex items-center justify-between py-2.5 px-3.5 rounded-lg bg-slate-50 border border-slate-200">
-                <span className="text-slate-600">Standard (৳399/mo)</span>
-                <span className="text-base font-bold font-mono tabular-nums text-slate-900">
-                  ৳{totalPayable.toLocaleString()}
-                </span>
+              <div className="py-2.5 px-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-600">
+                    Standard (৳399 × {durationMonths} মাস)
+                  </span>
+                  <div className="flex items-baseline gap-2">
+                    {durationDiscount > 0 && (
+                      <span className="text-xs font-mono tabular-nums text-slate-400 line-through">
+                        ৳{baseTotal.toLocaleString()}
+                      </span>
+                    )}
+                    <span className="text-base font-bold font-mono tabular-nums text-slate-900">
+                      ৳{totalPayable.toLocaleString()}
+                    </span>
+                  </div>
+                </div>
+                {durationDiscount > 0 && (
+                  <div className="flex items-center justify-between text-[11px] text-emerald-700 font-medium">
+                    <span>দীর্ঘমেয়াদী ছাড় ({durationMonths} মাস)</span>
+                    <span className="font-mono tabular-nums">−৳{durationDiscount.toLocaleString()} ছাড়</span>
+                  </div>
+                )}
               </div>
 
               <div>
                 <label className="text-xs font-medium text-slate-700 block mb-1.5">Duration</label>
                 <div className="grid grid-cols-4 gap-1.5">
-                  {[1, 3, 6, 12].map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() => setDurationMonths(m)}
-                      className={`py-2 px-1 rounded-lg border text-center font-medium cursor-pointer ${
-                        durationMonths === m
-                          ? 'border-blue-600 bg-blue-600 text-white'
-                          : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
-                      }`}
-                    >
-                      {m}m
-                    </button>
-                  ))}
+                  {[1, 3, 6, 12].map((m) => {
+                    const disc = STANDARD_DURATION_DISCOUNTS[m] || 0;
+                    const active = durationMonths === m;
+                    return (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setDurationMonths(m)}
+                        className={`py-2 px-1 rounded-lg border text-center cursor-pointer transition-colors ${
+                          active
+                            ? 'border-blue-600 bg-blue-600 text-white'
+                            : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                        }`}
+                      >
+                        <span className="block font-semibold text-xs leading-tight">{m}m</span>
+                        <span
+                          className={`block text-[10px] mt-0.5 font-mono tabular-nums leading-tight ${
+                            active
+                              ? 'text-blue-100'
+                              : disc > 0
+                              ? 'text-emerald-700 font-semibold'
+                              : 'text-slate-400'
+                          }`}
+                        >
+                          {disc > 0 ? `-৳${disc} ছাড়` : `৳${standardPrice}`}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
               <div>
                 <label className="text-xs font-medium text-slate-700 block mb-1.5">Payment Method</label>
-                <div className="grid grid-cols-4 gap-1.5">
+                <div className={`grid gap-1.5 ${isSslEnabled ? 'grid-cols-2 sm:grid-cols-5' : 'grid-cols-4'}`}>
                   {[
                     ...(isSslEnabled ? ['SSLCommerz'] : []),
                     'bKash',
                     'Nagad',
                     'Rocket',
                     'Bank',
-                  ]
-                    .slice(0, 4)
-                    .map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => setSelectedMethod(m)}
-                        className={`py-2 px-1 rounded-lg border text-center font-medium cursor-pointer ${
-                          selectedMethod === m
-                            ? 'border-blue-600 bg-blue-50 text-blue-700'
-                            : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
-                        }`}
-                      >
-                        {m}
-                      </button>
-                    ))}
+                  ].map((m) => {
+                      const isLocked = LOCKED_PAYMENT_METHODS.has(m);
+                      return (
+                        <button
+                          key={m}
+                          type="button"
+                          disabled={isLocked}
+                          onClick={() => {
+                            if (!isLocked) setSelectedMethod(m);
+                          }}
+                          title={isLocked ? `${m} অ্যাকাউন্ট আপাতত লক করা আছে` : m}
+                          className={`py-2 px-1 rounded-lg border text-center font-medium inline-flex items-center justify-center gap-1 whitespace-nowrap ${
+                            isLocked
+                              ? 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed opacity-75'
+                              : selectedMethod === m
+                              ? 'border-blue-600 bg-blue-50 text-blue-700 cursor-pointer'
+                              : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 cursor-pointer'
+                          }`}
+                        >
+                          {isLocked && <Lock className="w-3 h-3 shrink-0" />}
+                          <span>{m}</span>
+                        </button>
+                      );
+                    })}
                 </div>
+                <p className="mt-1.5 text-[11px] text-slate-500 flex items-center gap-1">
+                  <Lock className="w-3 h-3 text-slate-400 shrink-0" />
+                  <span>আপাতত শুধুমাত্র bKash চালু আছে — Nagad, Rocket ও Bank অ্যাকাউন্ট লক করা।</span>
+                </p>
               </div>
 
               {selectedMethod !== 'SSLCommerz' && (
@@ -709,34 +780,16 @@ export const PricingScreen: React.FC = () => {
                   <div className="p-3 rounded-lg bg-slate-900 text-white flex items-center justify-between gap-2">
                     <div>
                       <span className="text-[11px] text-slate-400 block">
-                        {selectedMethod === 'Bank'
-                          ? 'Bank Account'
-                          : `${selectedMethod} Personal (Send Money)`}
+                        bKash Personal (Send Money)
                       </span>
-                      <span className="font-mono font-semibold text-sm text-white">
-                        {selectedMethod === 'Bank'
-                          ? '1502-8829-1001'
-                          : selectedMethod === 'bKash'
-                          ? '01798-123456'
-                          : selectedMethod === 'Nagad'
-                          ? '01898-123456'
-                          : '01998-123456-7'}
+                      <span className="font-mono font-semibold text-sm text-white tabular-nums">
+                        {BKASH_SEND_MONEY_NUMBER}
                       </span>
                     </div>
                     <button
                       type="button"
-                      onClick={() => {
-                        const num =
-                          selectedMethod === 'Bank'
-                            ? '1502-8829-1001'
-                            : selectedMethod === 'bKash'
-                            ? '01798123456'
-                            : selectedMethod === 'Nagad'
-                            ? '01898123456'
-                            : '019981234567';
-                        copyNumber(num, 'num');
-                      }}
-                      className="px-2.5 py-1.5 bg-white/10 hover:bg-white/20 text-white rounded-md text-xs font-medium flex items-center gap-1 cursor-pointer"
+                      onClick={() => copyNumber(BKASH_SEND_MONEY_NUMBER, 'num')}
+                      className="px-2.5 py-1.5 bg-white/10 hover:bg-white/20 text-white rounded-md text-xs font-medium flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
                     >
                       <Copy className="w-3 h-3" />
                       <span>{copiedKey === 'num' ? 'Copied' : 'Copy'}</span>
@@ -802,8 +855,8 @@ export const PricingScreen: React.FC = () => {
                     {submitting
                       ? 'Processing...'
                       : selectedMethod === 'SSLCommerz'
-                      ? `Pay ৳${totalPayable}`
-                      : 'Submit Payment'}
+                      ? `Pay ৳${totalPayable.toLocaleString()}`
+                      : `Submit Payment (৳${totalPayable.toLocaleString()})`}
                   </span>
                 </button>
               </div>

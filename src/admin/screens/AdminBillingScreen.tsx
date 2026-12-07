@@ -20,6 +20,7 @@ interface AdminBillingScreenProps {
   initialPaymentToReview?: any | null;
   initialOpenAddModal?: boolean;
   searchQuery?: string;
+  onSubTabChange?: (tab: 'payments' | 'plans') => void;
   onClearAddModal?: () => void;
   onClearReviewPayment?: () => void;
   onShowToast?: (msg: string, type?: 'success' | 'danger') => void;
@@ -31,12 +32,18 @@ export const AdminBillingScreen: React.FC<AdminBillingScreenProps> = ({
   initialPaymentToReview,
   initialOpenAddModal,
   searchQuery = '',
+  onSubTabChange,
   onClearAddModal,
   onClearReviewPayment,
   onShowToast,
   onAlertsChanged,
 }) => {
   const [subTab, setSubTab] = useState<'payments' | 'plans'>(initialSubTab);
+
+  const handleSelectSubTab = (tab: 'payments' | 'plans') => {
+    setSubTab(tab);
+    onSubTabChange?.(tab);
+  };
 
   // Payments state
   const [payments, setPayments] = useState<AdminPaymentItem[]>([]);
@@ -350,7 +357,7 @@ export const AdminBillingScreen: React.FC<AdminBillingScreenProps> = ({
           <div className="flex items-center bg-slate-100 p-1 rounded-lg text-xs font-semibold">
             <button
               type="button"
-              onClick={() => setSubTab('payments')}
+              onClick={() => handleSelectSubTab('payments')}
               className={`px-3 py-1.5 rounded-md transition-colors cursor-pointer ${
                 subTab === 'payments' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
               }`}
@@ -359,7 +366,7 @@ export const AdminBillingScreen: React.FC<AdminBillingScreenProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setSubTab('plans')}
+              onClick={() => handleSelectSubTab('plans')}
               className={`px-3 py-1.5 rounded-md transition-colors cursor-pointer ${
                 subTab === 'plans' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
               }`}

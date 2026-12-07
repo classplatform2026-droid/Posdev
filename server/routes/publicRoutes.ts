@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from 'express';
-import { PlatformSettingsRepo, PlansRepo, SupportRepo } from '../db.ts';
+import { PlatformSettingsRepo, PlansRepo, AccountRequestsRepo } from '../db.ts';
 import { PLAN_CATALOG } from '../services/subscriptionService.ts';
 import { cache } from '../cache.ts';
 import { emitToAdmin } from '../socket.ts';
@@ -91,33 +91,20 @@ publicRouter.post('/demo-request', async (req: Request, res: Response) => {
 
     const planLabel = preferredPlan === 'standard' ? 'Standard (৳৩৯৯/মাস)' : 'Free (৳০/মাস)';
     const displayOwner = ownerName || shopName;
-    const messageBody = [
-      `নতুন ডেমো ও অ্যাকাউন্ট রিকোয়েস্ট:`,
-      `দোকানের নাম: ${shopName}`,
-      `দোকানের ধরন: ${storeType}`,
-      `মোবাইল: ${validPhone}`,
-      `পছন্দের প্ল্যান: ${planLabel}`,
-      note ? `নোট: ${note}` : null,
-    ]
-      .filter(Boolean)
-      .join('\n');
 
-    const created = await SupportRepo.create(
-      {
-        storeId: 'lead_public',
-        storeName: shopName,
-        ownerName: displayOwner,
-        ownerEmail: `${validPhone}@demo.shoppos`,
-        subject: `[DEMO REQUEST] ${shopName} — ${planLabel}`,
-        priority: preferredPlan === 'standard' ? 'high' : 'medium',
-        status: 'open',
-      },
-      messageBody
-    );
+    const created = await AccountRequestsRepo.create({
+      shopName,
+      ownerName: displayOwner,
+      ownerPhone: validPhone,
+      storeType,
+      preferredPlan,
+      note: note || undefined,
+    });
 
-    cache.invalidateSupport();
-    emitToAdmin('TICKET_UPDATED', { ticketId: created._id, ticket: created, action: 'demo_request' });
-    emitToAdmin('ticket:created', created);
+    emitToAdmin('ACCOUNT_REQUEST_CREATED', {
+      requestId: created._id,
+      request: created,
+    });
 
     const settings = await PlatformSettingsRepo.getSettings().catch(() => null);
     const supportPhone = (settings?.supportPhone || process.env.SUPPORT_PHONE || '01915647290').replace(/[^\d]/g, '');

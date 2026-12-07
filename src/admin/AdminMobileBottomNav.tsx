@@ -5,6 +5,7 @@ import {
   CreditCard,
   Headphones,
   Settings,
+  UserPlus,
 } from 'lucide-react';
 import { AdminTab } from './types';
 
@@ -19,6 +20,7 @@ export const AdminMobileBottomNav: React.FC<AdminMobileBottomNavProps> = ({
 }) => {
   const navItems: { id: AdminTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { id: 'requests', label: 'Requests', icon: UserPlus },
     { id: 'shops', label: 'Shops', icon: Store },
     { id: 'billing', label: 'Billing', icon: CreditCard },
     { id: 'support', label: 'Support', icon: Headphones },

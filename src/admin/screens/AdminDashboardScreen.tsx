@@ -10,6 +10,7 @@ import {
   ArrowRight,
   Headphones,
   Megaphone,
+  UserPlus,
 } from 'lucide-react';
 import { api } from '../../services/api';
 
@@ -18,6 +19,7 @@ interface AdminDashboardScreenProps {
   onNavigateToShops: (shopId?: string) => void;
   onNavigateToBilling: (subTab?: 'payments' | 'plans') => void;
   onNavigateToSupport: () => void;
+  onNavigateToRequests?: () => void;
   onReviewPayment?: (payment: any) => void;
   onAddPayment?: () => void;
   onSendBroadcast?: () => void;
@@ -28,6 +30,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
   onNavigateToShops,
   onNavigateToBilling,
   onNavigateToSupport,
+  onNavigateToRequests,
   onReviewPayment,
   onAddPayment,
   onSendBroadcast,
@@ -40,6 +43,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
     monthlyRevenueFormatted: '৳ 0',
     pendingPayments: 0,
     openTickets: 0,
+    pendingAccountRequests: 0,
   });
   const [recentShops, setRecentShops] = useState<any[]>([]);
   const [pendingPayments, setPendingPayments] = useState<any[]>([]);
@@ -198,7 +202,11 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
         <button
           type="button"
           onClick={() =>
-            pendingPayments.length > 0 ? onNavigateToBilling('payments') : onNavigateToSupport()
+            (stats.pendingAccountRequests || 0) > 0 && onNavigateToRequests
+              ? onNavigateToRequests()
+              : pendingPayments.length > 0
+                ? onNavigateToBilling('payments')
+                : onNavigateToSupport()
           }
           className="p-4 sm:p-5 text-left hover:bg-slate-50/70 transition-colors cursor-pointer"
         >
@@ -207,10 +215,10 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
             <Clock className="w-4 h-4 text-amber-600" />
           </div>
           <div className="mt-2 text-2xl font-bold text-slate-900 font-mono tabular-nums">
-            {pendingPayments.length + (stats.openTickets || 0)}
+            {pendingPayments.length + (stats.openTickets || 0) + (stats.pendingAccountRequests || 0)}
           </div>
           <p className="mt-1 text-[11px] text-slate-500 font-mono tabular-nums">
-            {pendingPayments.length} payments · {stats.openTickets || 0} tickets
+            {stats.pendingAccountRequests || 0} requests · {pendingPayments.length} payments · {stats.openTickets || 0} tickets
           </p>
         </button>
       </div>
@@ -333,6 +341,32 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
               </div>
             )}
           </div>
+
+          {onNavigateToRequests && (
+            <div className="bg-white border border-slate-200/80 rounded-xl p-5 flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${(stats.pendingAccountRequests || 0) > 0 ? 'bg-amber-50 text-amber-600' : 'bg-blue-50 text-blue-600'}`}>
+                  <UserPlus className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-xs font-semibold text-slate-900">Free & Demo Requests</h3>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    <span className="font-mono tabular-nums font-semibold text-slate-700">
+                      {stats.pendingAccountRequests || 0}
+                    </span>{' '}
+                    pending landing page requests
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onNavigateToRequests}
+                className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg text-xs font-semibold transition-colors cursor-pointer shrink-0"
+              >
+                Manage
+              </button>
+            </div>
+          )}
 
           <div className="bg-white border border-slate-200/80 rounded-xl p-5 flex items-center justify-between gap-4">
             <div className="flex items-center gap-3">

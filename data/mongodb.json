@@ -188,7 +188,7 @@
       ],
       "status": "active",
       "createdAt": "2026-10-10T08:32:41.243Z",
-      "lastLogin": "2026-12-07T04:35:44.930Z"
+      "lastLogin": "2026-12-07T09:07:41.141Z"
     },
     {
       "_id": "usr_1791097905540",
@@ -239,7 +239,7 @@
       ],
       "status": "active",
       "createdAt": "2026-10-04T00:00:00.000Z",
-      "lastLogin": "2026-12-07T05:00:23.699Z"
+      "lastLogin": "2026-12-07T08:33:08.637Z"
     }
   ],
   "categories": [
@@ -1315,6 +1315,45 @@
   "customers": [],
   "audit_logs": [
     {
+      "storeId": "",
+      "userId": "usr_admin_saad",
+      "userName": "Super Admin (Saad)",
+      "action": "LOGIN",
+      "details": "User logged in to store  with role SuperAdmin",
+      "_id": "log_1796634461147_661",
+      "timestamp": "2026-12-07T09:07:41.147Z",
+      "adminId": "usr_admin_saad",
+      "targetStoreId": "platform",
+      "previousValue": null,
+      "newValue": null
+    },
+    {
+      "storeId": "store_1796632388705",
+      "userId": "usr_1796632388705",
+      "userName": "Test Owner",
+      "action": "LOGIN",
+      "details": "User logged in to store store_1796632388705 with role Owner",
+      "_id": "log_1796632389066_316",
+      "timestamp": "2026-12-07T08:33:09.066Z",
+      "adminId": "usr_1796632388705",
+      "targetStoreId": "store_1796632388705",
+      "previousValue": null,
+      "newValue": null
+    },
+    {
+      "storeId": "",
+      "userId": "usr_admin",
+      "userName": "Super Admin",
+      "action": "LOGIN",
+      "details": "User logged in to store  with role SuperAdmin",
+      "_id": "log_1796632388645_795",
+      "timestamp": "2026-12-07T08:33:08.645Z",
+      "adminId": "usr_admin",
+      "targetStoreId": "platform",
+      "previousValue": null,
+      "newValue": null
+    },
+    {
       "storeId": "store_1791189310997",
       "adminId": "usr_admin",
       "userId": "usr_admin",
@@ -1717,7 +1756,7 @@
         "Barcode & Receipt Printing"
       ],
       "createdAt": "2026-06-01T00:00:00.000Z",
-      "updatedAt": "2026-12-07T05:52:13.778Z"
+      "updatedAt": "2026-12-07T09:11:22.494Z"
     },
     {
       "_id": "plan_standard",
@@ -1740,7 +1779,7 @@
         "Priority Support"
       ],
       "createdAt": "2026-06-01T00:00:00.000Z",
-      "updatedAt": "2026-12-07T05:52:13.778Z",
+      "updatedAt": "2026-12-07T09:11:22.494Z",
       "customerLimit": 300,
       "monthlySalesLimit": -1,
       "retentionDays": 150,
@@ -1783,7 +1822,7 @@
         "profit_analytics": false,
         "priority_support": false
       },
-      "updatedAt": "2026-12-07T05:52:13.778Z",
+      "updatedAt": "2026-12-07T09:11:22.494Z",
       "createdAt": "2026-12-07T04:35:12.179Z"
     }
   ],
@@ -1917,6 +1956,7 @@
       ]
     }
   ],
+  "account_requests": [],
   "admin_notices": [
     {
       "_id": "ntc_1796618112250_658",

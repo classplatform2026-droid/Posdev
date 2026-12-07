@@ -14,6 +14,7 @@ import {
 import { api, invalidateClientCache } from '../../services/api';
 import { subscribeToRealtimeEvent } from '../../services/socket';
 import { AdminNoticeItem, AdminTicketItem } from '../types';
+import { getAdminPath, navigateToUrl, parseRoute } from '../../utils/router';
 
 interface AdminSupportScreenProps {
   searchQuery?: string;
@@ -122,6 +123,17 @@ export const AdminSupportScreen: React.FC<AdminSupportScreenProps> = ({
       }
     }
   }, [initialSelectedTicketId, tickets]);
+
+  useEffect(() => {
+    if (selectedTicket?._id) {
+      navigateToUrl(getAdminPath('support', { itemId: selectedTicket._id }));
+    } else {
+      const parsed = parseRoute();
+      if (parsed.zone === 'admin' && parsed.adminTab === 'support' && parsed.adminItemId) {
+        navigateToUrl(getAdminPath('support'));
+      }
+    }
+  }, [selectedTicket?._id]);
 
   useEffect(() => {
     if (initialOpenNoticeModal) {
