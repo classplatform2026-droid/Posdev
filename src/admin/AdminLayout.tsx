@@ -46,6 +46,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
   );
   const [openPaymentAddModal, setOpenPaymentAddModal] = useState(false);
   const [openSupportNoticeModal, setOpenSupportNoticeModal] = useState(false);
+  const [openShopCreateModal, setOpenShopCreateModal] = useState(false);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'danger' } | null>(null);
   const [adminNotifications, setAdminNotifications] = useState<AdminNotification[]>([]);
   const [pendingPaymentsCount, setPendingPaymentsCount] = useState(0);
@@ -208,7 +209,10 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
   const handleSelectTab = (tab: AdminTab) => {
     setCurrentTabState(tab);
     setHeaderSearch('');
-    if (tab !== 'shops') setSelectedShopIdForDetails(null);
+    if (tab !== 'shops') {
+      setSelectedShopIdForDetails(null);
+      setOpenShopCreateModal(false);
+    }
     if (tab !== 'billing') {
       setSelectedPaymentForReview(null);
       setOpenPaymentAddModal(false);
@@ -259,6 +263,11 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
             <AdminDashboardScreen
               searchQuery={headerSearch}
               onNavigateToShops={(shopId) => handleNavigateToShops(shopId)}
+              onCreateShop={() => {
+                setSelectedShopIdForDetails(null);
+                setOpenShopCreateModal(true);
+                handleNavigateToShops();
+              }}
               onNavigateToBilling={(subTab) => handleNavigateToBilling(subTab)}
               onNavigateToSupport={() => handleNavigateToSupport(false)}
               onNavigateToRequests={() => handleNavigateToRequests()}
@@ -282,8 +291,10 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
           {currentTab === 'shops' && (
             <AdminShopsScreen
               initialSelectedShopId={selectedShopIdForDetails}
+              initialOpenCreateModal={openShopCreateModal}
               searchQuery={headerSearch}
               onClearSelectedShop={() => setSelectedShopIdForDetails(null)}
+              onClearCreateModal={() => setOpenShopCreateModal(false)}
               onShowToast={showToast}
               onSwitchToOwnerPos={onSwitchToOwnerPos}
             />

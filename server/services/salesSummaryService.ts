@@ -37,7 +37,7 @@ export function computeSaleMetrics(sale: SaleDoc, productCostMap?: Map<string, n
     const qty = Number(item.quantity) || 0;
     const unitPrice = Number(item.unitPrice) || 0;
     const fallbackCost = productCostMap?.get(item.productId) ?? 0;
-    const itemCost = typeof item.costPrice === 'number' && item.costPrice > 0 ? item.costPrice : fallbackCost;
+    const itemCost = typeof item.costPrice === 'number' && item.costPrice >= 0 ? item.costPrice : fallbackCost;
     cost += itemCost * qty;
     grossItemProfit += (unitPrice - itemCost) * qty;
     itemsSold += qty;
@@ -223,6 +223,7 @@ export async function recordSaleCompleted(
     tax: metrics.tax,
     discount: metrics.discount,
     itemsSold: metrics.itemsSold,
+    transactionsDelta: 1,
     paymentMethod: metrics.paymentMethod,
     appliedAt: new Date().toISOString(),
   };
@@ -290,6 +291,7 @@ export async function recordSaleRefunded(
     tax: -completedEvent.tax,
     discount: -completedEvent.discount,
     itemsSold: -completedEvent.itemsSold,
+    transactionsDelta: -1,
     paymentMethod: completedEvent.paymentMethod,
     appliedAt: new Date().toISOString(),
   };
@@ -364,6 +366,7 @@ export async function recordPartialSaleRefunded(
     tax: -roundMoney(deltaInput.taxReversed),
     discount: -roundMoney(deltaInput.discountReversed),
     itemsSold: -Math.max(0, Math.floor(deltaInput.itemsReturned)),
+    transactionsDelta: deltaInput.becameFullyRefunded ? -1 : 0,
     paymentMethod: completedEvent.paymentMethod,
     appliedAt: new Date().toISOString(),
   };
@@ -470,7 +473,7 @@ export async function backfillStoreSummaries(storeId: string): Promise<{ process
         if (resPart.applied) newlyApplied++;
       }
     } else if (sale.status === 'refunded' || sale.status === 'cancelled') {
-      if (sale.status === 'refunded' && sale.refundRecords && sale.refundRecords.length > 0) {
+      if (sale.refundRecords && sale.refundRecords.length > 0) {
         const resComp = await recordSaleCompleted({ ...enrichedSale, status: 'completed' }, tz);
         if (resComp.applied) newlyApplied++;
         for (const r of sale.refundRecords) {
@@ -490,6 +493,40 @@ export async function backfillStoreSummaries(storeId: string): Promise<{ process
           );
           if (resPart.applied) newlyApplied++;
         }
+        if (sale.status === 'cancelled') {
+          const alreadyRefunded = Number(enrichedSale.refundedTotal) || 0;
+          const remainingRevenue = Math.max(0, roundMoney((enrichedSale.total || 0) - alreadyRefunded));
+          const prevTaxRev = sale.refundRecords.reduce((acc, r) => acc + (Number(r.taxReversed) || 0), 0);
+          const prevDiscRev = sale.refundRecords.reduce((acc, r) => acc + (Number(r.discountReversed) || 0), 0);
+          const remTax = Math.max(0, roundMoney((enrichedSale.taxAmount || 0) - prevTaxRev));
+          const remDiscount = Math.max(0, roundMoney((enrichedSale.discountAmount || 0) - prevDiscRev));
+          let remCost = 0;
+          let remItems = 0;
+          for (const item of enrichedSale.items || []) {
+            const prevRet = Math.max(0, Number(item.returnedQuantity) || 0);
+            const q = Math.max(0, (Number(item.quantity) || 0) - prevRet);
+            const unitCost = typeof item.costPrice === 'number' && item.costPrice >= 0 ? item.costPrice : 0;
+            remCost += unitCost * q;
+            remItems += q;
+          }
+          remCost = roundMoney(remCost);
+          const remProfit = roundMoney(remainingRevenue - remTax - remCost);
+          const resCancel = await recordPartialSaleRefunded(
+            enrichedSale,
+            {
+              recordId: `cancel_${enrichedSale._id}`,
+              revenueReversed: remainingRevenue,
+              profitReversed: remProfit,
+              costRecovered: remCost,
+              taxReversed: remTax,
+              discountReversed: remDiscount,
+              itemsReturned: remItems,
+              becameFullyRefunded: true,
+            },
+            tz
+          );
+          if (resCancel.applied) newlyApplied++;
+        }
       } else {
         const res = await recordSaleRefunded(sale, tz);
         if (res.applied) newlyApplied++;
@@ -506,12 +543,18 @@ export async function getDashboardAnalytics(storeId: string) {
 
   const tz = validateTimezone(store.timezone);
   const planDef = getPlanDefinition(
-    store.subscription?.status === 'expired' || store.subscription?.status === 'cancelled'
+    store.subscription?.subscriptionStatus === 'expired' ||
+      store.subscription?.subscriptionStatus === 'cancelled' ||
+      store.subscription?.status === 'expired' ||
+      store.subscription?.status === 'cancelled'
       ? 'plan_free'
       : store.subscription?.planId || store.subscription?.plan
   );
   const includeProfit = Boolean(planDef.features.profit_analytics);
-  const retentionDays = planDef.limits.retentionDays;
+  const retentionDays =
+    store.subscription?.customLimits && typeof store.subscription?.retentionDays === 'number'
+      ? Math.max(1, store.subscription.retentionDays)
+      : planDef.limits.retentionDays;
 
   // Ensure any detailed sales not yet aggregated are idempotently synced
   await backfillStoreSummaries(storeId);

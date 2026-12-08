@@ -64,7 +64,10 @@ export async function getProfitAnalytics(storeId: string, options: ProfitAnalyti
 
   const tz = validateTimezone(store.timezone);
   const planDef = getPlanDefinition(
-    store.subscription?.status === 'expired' || store.subscription?.status === 'cancelled'
+    store.subscription?.subscriptionStatus === 'expired' ||
+      store.subscription?.subscriptionStatus === 'cancelled' ||
+      store.subscription?.status === 'expired' ||
+      store.subscription?.status === 'cancelled'
       ? 'plan_free'
       : store.subscription?.planId || store.subscription?.plan
   );
@@ -82,7 +85,10 @@ export async function getProfitAnalytics(storeId: string, options: ProfitAnalyti
   const now = new Date();
   const todayParts = getDatePartsInTimezone(now, tz);
   const todayKey = todayParts.dailyKey;
-  const retentionDays = planDef.limits.retentionDays;
+  const retentionDays =
+    store.subscription?.customLimits && typeof store.subscription?.retentionDays === 'number'
+      ? Math.max(1, store.subscription.retentionDays)
+      : planDef.limits.retentionDays;
   const cutoffDateKey = shiftDateKey(todayKey, -retentionDays);
 
   const dailySummaries = allSummaries
@@ -417,7 +423,7 @@ export async function getProfitAnalytics(storeId: string, options: ProfitAnalyti
       const lineGrossRevenue = unitPrice * qty;
       const recordedUnitCost =
         typeof item.costPrice === 'number' && item.costPrice >= 0 ? Number(item.costPrice) : 0;
-      const hasExplicitCost = typeof item.costPrice === 'number' && item.costPrice > 0;
+      const hasExplicitCost = typeof item.costPrice === 'number' && item.costPrice >= 0;
       const unitCost = hasExplicitCost ? Number(item.costPrice) : liveProductCost;
       const lineCost = unitCost * qty;
       const lineCostDelta = (unitCost - recordedUnitCost) * qty;

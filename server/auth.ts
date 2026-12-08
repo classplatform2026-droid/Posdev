@@ -1,8 +1,7 @@
 import type { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { type UserDoc, UsersRepo, type StoreDoc, StoreRepo } from './db.ts';
-
-const JWT_SECRET = process.env.JWT_SECRET || 'shoppos_production_jwt_secret_key_884920';
+import { getJwtSecret } from './jwtConfig.ts';
 
 export interface AuthRequest extends Request {
   user?: UserDoc;
@@ -24,7 +23,7 @@ export function generateToken(user: UserDoc): string {
       role: user.role,
       permissions: user.permissions || [],
     },
-    JWT_SECRET,
+    getJwtSecret(),
     { expiresIn: '7d' }
   );
 }
@@ -42,7 +41,7 @@ export async function authenticateToken(
   }
 
   try {
-    const decoded = jwt.verify(token, JWT_SECRET) as any;
+    const decoded = jwt.verify(token, getJwtSecret()) as any;
     const userId = decoded.id || decoded.userId || decoded.sub;
     if (!userId) {
       return res.status(401).json({ error: 'Invalid token: User ID missing.' });
@@ -54,9 +53,6 @@ export async function authenticateToken(
     }
     if (!user && (decoded.phone || decoded.number)) {
       user = await UsersRepo.findByIdentifier(decoded.phone || decoded.number);
-    }
-    if (!user && (decoded.role === 'SuperAdmin' || decoded.id === 'usr_admin' || userId === 'usr_admin')) {
-      user = await UsersRepo.findByEmail('admin@shoppos.com');
     }
 
     if (!user) {

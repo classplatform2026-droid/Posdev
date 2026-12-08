@@ -35,8 +35,10 @@ import { getAdminPath, navigateToUrl, parseRoute } from '../../utils/router';
 
 interface AdminShopsScreenProps {
   initialSelectedShopId?: string | null;
+  initialOpenCreateModal?: boolean;
   searchQuery?: string;
   onClearSelectedShop?: () => void;
+  onClearCreateModal?: () => void;
   onShowToast?: (msg: string, type?: 'success' | 'danger') => void;
   onSwitchToOwnerPos?: () => void;
 }
@@ -45,8 +47,10 @@ type ShopDrawerTab = 'overview' | 'billing' | 'features' | 'staff' | 'notice';
 
 export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
   initialSelectedShopId,
+  initialOpenCreateModal,
   searchQuery = '',
   onClearSelectedShop,
+  onClearCreateModal,
   onShowToast,
   onSwitchToOwnerPos,
 }) => {
@@ -267,8 +271,9 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
       if (noticesRes?.notices) {
         setShopNotices(noticesRes.notices);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.warn('Failed to load shop details:', err);
+      onShowToast?.(err?.message || 'Failed to load shop details.', 'danger');
     } finally {
       setDetailsLoading(false);
     }
@@ -291,6 +296,15 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
   useEffect(() => {
     setSelectedShopId(initialSelectedShopId || null);
   }, [initialSelectedShopId]);
+
+  useEffect(() => {
+    if (initialOpenCreateModal) {
+      setNewShop(initialShopForm);
+      setShowAdvancedOptions(false);
+      setAddModalOpen(true);
+      onClearCreateModal?.();
+    }
+  }, [initialOpenCreateModal]);
 
   const handleStoreTypeChange = (type: any) => {
     const defTax = type === 'fashion' || type === 'electronics' || type === 'general' ? 5 : 0;
@@ -337,6 +351,10 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
     if (!targetShopForDelete) return;
     if (deleteConfirmationText.trim() !== targetShopForDelete.name) {
       onShowToast?.('Store name does not match confirmation text.', 'danger');
+      return;
+    }
+    if (!deleteAdminPassword.trim()) {
+      onShowToast?.('Admin password is required to confirm permanent deletion.', 'danger');
       return;
     }
 
@@ -2179,12 +2197,13 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="font-semibold text-slate-700 block mb-1">Admin Password (optional)</label>
+                  <label className="font-semibold text-slate-700 block mb-1">Admin Password *</label>
                   <input
                     type="password"
+                    required
                     value={deleteAdminPassword}
                     onChange={(e) => setDeleteAdminPassword(e.target.value)}
-                    placeholder="Enter admin password"
+                    placeholder="Enter your admin password"
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-rose-500"
                   />
                 </div>
@@ -2204,7 +2223,11 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
                 </button>
                 <button
                   type="button"
-                  disabled={deleteLoading || deleteConfirmationText.trim() !== targetShopForDelete.name}
+                  disabled={
+                    deleteLoading ||
+                    deleteConfirmationText.trim() !== targetShopForDelete.name ||
+                    !deleteAdminPassword.trim()
+                  }
                   onClick={confirmDeleteShop}
                   className="px-4 py-2 bg-rose-600 hover:bg-rose-700 disabled:opacity-40 text-white rounded-lg text-xs font-semibold cursor-pointer"
                 >

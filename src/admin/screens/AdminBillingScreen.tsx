@@ -738,11 +738,28 @@ export const AdminBillingScreen: React.FC<AdminBillingScreenProps> = ({
                   <label className="font-semibold text-slate-700 block mb-1">Plan</label>
                   <select
                     value={planName}
-                    onChange={(e) => setPlanName(e.target.value)}
+                    onChange={(e) => {
+                      const nextPlanName = e.target.value;
+                      setPlanName(nextPlanName);
+                      const matchedPlan = plans.find((p) => p.name === nextPlanName);
+                      if (matchedPlan && typeof matchedPlan.price === 'number' && matchedPlan.price > 0) {
+                        setAmount(String(matchedPlan.price));
+                      }
+                    }}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg font-medium"
                   >
-                    <option value="Free">Free (৳0/mo)</option>
-                    <option value="Standard">Standard (৳399/mo)</option>
+                    {plans.length > 0 ? (
+                      plans.map((p) => (
+                        <option key={p._id || p.name} value={p.name}>
+                          {p.name} (৳{p.price ?? 0}/{p.billingPeriod || 'mo'})
+                        </option>
+                      ))
+                    ) : (
+                      <>
+                        <option value="Free">Free (৳0/mo)</option>
+                        <option value="Standard">Standard (৳399/mo)</option>
+                      </>
+                    )}
                   </select>
                 </div>
               </div>

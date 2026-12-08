@@ -23,7 +23,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   onClose,
   onNewSale,
 }) => {
-  const { storeInfo, setActiveScreen, updateStoreInfo } = usePos();
+  const { storeInfo, setActiveScreen } = usePos();
   const receiptRef = useRef<HTMLDivElement>(null);
 
   const [printerFormat, setPrinterFormat] = useState<'58mm' | '80mm' | 'A4'>(
@@ -32,7 +32,6 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
 
   const handleSelectPrinterFormat = (fmt: '58mm' | '80mm' | 'A4') => {
     setPrinterFormat(fmt);
-    updateStoreInfo({ printerSize: fmt });
   };
 
   useEffect(() => {
@@ -393,7 +392,8 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                 </>
               )}
 
-              {(sale.paymentMethod === 'bKash' || sale.paymentMethod === 'Nagad') && (
+              {(sale.paymentMethod === 'bKash' || sale.paymentMethod === 'Nagad' || sale.paymentMethod === 'Card') &&
+                (typeof sale.amountReceived !== 'number' || sale.amountReceived >= sale.total) && (
                 <div className="flex justify-between text-[11px] text-slate-600 pt-0.5">
                   <span>Digital Paid (পরিশোধিত)</span>
                   <span className="font-mono tabular-nums font-semibold text-slate-800">

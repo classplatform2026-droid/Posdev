@@ -887,7 +887,7 @@ export const ProfitAnalyticsScreen: React.FC = () => {
         height: 23,
         cells: [
           { value: '', style: XLS_STYLE.TOTAL_LABEL },
-          { value: 'TOTAL (Completed)', style: XLS_STYLE.TOTAL_LABEL },
+          { value: 'TOTAL (Completed & Partial)', style: XLS_STYLE.TOTAL_LABEL },
           { value: '', style: XLS_STYLE.TOTAL_LABEL },
           { value: '', style: XLS_STYLE.TOTAL_LABEL },
           { value: '', style: XLS_STYLE.TOTAL_LABEL },
@@ -895,31 +895,31 @@ export const ProfitAnalyticsScreen: React.FC = () => {
           {
             value: ordItemsSum,
             type: 'number',
-            formula: `SUMIF(F${ordStartRow}:F${ordEndRow},"Completed",G${ordStartRow}:G${ordEndRow})`,
+            formula: `SUMIF(F${ordStartRow}:F${ordEndRow},"Completed",G${ordStartRow}:G${ordEndRow})+SUMIF(F${ordStartRow}:F${ordEndRow},"Partial Refund",G${ordStartRow}:G${ordEndRow})`,
             style: XLS_STYLE.TOTAL_INT,
           },
           {
             value: orderTotals.revenue,
             type: 'number',
-            formula: `SUMIF(F${ordStartRow}:F${ordEndRow},"Completed",H${ordStartRow}:H${ordEndRow})`,
+            formula: `SUMIF(F${ordStartRow}:F${ordEndRow},"Completed",H${ordStartRow}:H${ordEndRow})+SUMIF(F${ordStartRow}:F${ordEndRow},"Partial Refund",H${ordStartRow}:H${ordEndRow})`,
             style: XLS_STYLE.TOTAL_MONEY,
           },
           {
             value: orderTotals.cost,
             type: 'number',
-            formula: `SUMIF(F${ordStartRow}:F${ordEndRow},"Completed",I${ordStartRow}:I${ordEndRow})`,
+            formula: `SUMIF(F${ordStartRow}:F${ordEndRow},"Completed",I${ordStartRow}:I${ordEndRow})+SUMIF(F${ordStartRow}:F${ordEndRow},"Partial Refund",I${ordStartRow}:I${ordEndRow})`,
             style: XLS_STYLE.TOTAL_MONEY,
           },
           {
             value: orderTotals.discount,
             type: 'number',
-            formula: `SUMIF(F${ordStartRow}:F${ordEndRow},"Completed",J${ordStartRow}:J${ordEndRow})`,
+            formula: `SUMIF(F${ordStartRow}:F${ordEndRow},"Completed",J${ordStartRow}:J${ordEndRow})+SUMIF(F${ordStartRow}:F${ordEndRow},"Partial Refund",J${ordStartRow}:J${ordEndRow})`,
             style: XLS_STYLE.TOTAL_MONEY,
           },
           {
             value: orderTotals.netProfit,
             type: 'number',
-            formula: `SUMIF(F${ordStartRow}:F${ordEndRow},"Completed",K${ordStartRow}:K${ordEndRow})`,
+            formula: `SUMIF(F${ordStartRow}:F${ordEndRow},"Completed",K${ordStartRow}:K${ordEndRow})+SUMIF(F${ordStartRow}:F${ordEndRow},"Partial Refund",K${ordStartRow}:K${ordEndRow})`,
             style: totalProfitStyle(orderTotals.netProfit),
           },
           {

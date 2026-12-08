@@ -1,8 +1,8 @@
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import { ProductsRepo, StoreRepo } from '../db.ts';
+import { getJwtSecret } from '../jwtConfig.ts';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'shoppos_production_jwt_secret_key_884920';
 const PAIR_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
 
@@ -241,7 +241,7 @@ export function joinPairingByCode(
     role: 'Scanner',
   };
 
-  const scannerToken = jwt.sign(payload, JWT_SECRET, { expiresIn: '12h' });
+  const scannerToken = jwt.sign(payload, getJwtSecret(), { expiresIn: '12h' });
 
   return { session, scannerToken };
 }
@@ -251,7 +251,7 @@ export function verifyScannerToken(token: string): {
   session: PairingSession;
 } | null {
   try {
-    const decoded = jwt.verify(token, JWT_SECRET) as Partial<ScannerTokenPayload>;
+    const decoded = jwt.verify(token, getJwtSecret()) as Partial<ScannerTokenPayload>;
     if (
       decoded?.purpose !== 'scanner_companion' ||
       decoded?.role !== 'Scanner' ||

@@ -41,8 +41,35 @@ adminRouter.get('/metrics', async (_req: AuthRequest, res: Response) => {
       const totalShopsActual = stores.length;
       const activeShopsActual = activeCount;
 
-      const calculatedRevenue = approvedPayments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-      const monthlyRevenue = calculatedRevenue > 0 ? calculatedRevenue : stores.reduce((sum, s) => sum + (Number(s.subscription?.amount) || 0), 0);
+      const nowMonthKey = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Dhaka',
+        year: 'numeric',
+        month: '2-digit',
+      })
+        .format(new Date())
+        .slice(0, 7);
+
+      const totalRevenue = approvedPayments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+      const monthlyRevenue = approvedPayments
+        .filter((p) => {
+          const dt = p.approvedAt || p.submittedAt;
+          if (!dt) return false;
+          try {
+            const parsed = new Date(dt);
+            if (isNaN(parsed.getTime())) return false;
+            const monthKey = new Intl.DateTimeFormat('en-CA', {
+              timeZone: 'Asia/Dhaka',
+              year: 'numeric',
+              month: '2-digit',
+            })
+              .format(parsed)
+              .slice(0, 7);
+            return monthKey === nowMonthKey;
+          } catch {
+            return false;
+          }
+        })
+        .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
       const pendingPaymentsCount = pendingPayments.length;
 
       const recentShopsRaw = stores.slice(0, 5);
@@ -86,6 +113,7 @@ adminRouter.get('/metrics', async (_req: AuthRequest, res: Response) => {
           activeShopsGrowth: '+6.2%',
           suspendedShops: suspendedCount,
           monthlyRevenue,
+          totalRevenue,
           monthlyRevenueFormatted: `৳ ${monthlyRevenue.toLocaleString()}`,
           monthlyRevenueGrowth: '+12.9%',
           pendingPayments: pendingPaymentsCount,
@@ -596,22 +624,25 @@ adminRouter.delete('/stores/:storeId', async (req: AuthRequest, res: Response) =
     const { storeId } = req.params;
     const { adminPassword } = (req.body || {}) as { adminPassword?: string };
 
-    // If an admin password is provided, verify it against the logged-in admin user
-    if (adminPassword) {
-      const adminUser = req.user;
-      if (adminUser) {
-        const storedHash = adminUser.passwordHash;
-        const storedPass = adminUser.password;
-        let passwordMatches = false;
-        if (storedHash) {
-          passwordMatches = await bcrypt.compare(adminPassword, storedHash);
-        } else if (storedPass) {
-          passwordMatches = adminPassword === storedPass;
-        }
-        if (!passwordMatches) {
-          return res.status(403).json({ error: 'Incorrect administrator password.' });
-        }
-      }
+    if (!adminPassword || !String(adminPassword).trim()) {
+      return res.status(400).json({ error: 'Administrator password is required to delete a store.' });
+    }
+
+    const adminUser = req.user;
+    if (!adminUser) {
+      return res.status(401).json({ error: 'Unauthorized.' });
+    }
+    const freshAdmin = await UsersRepo.findById(adminUser._id);
+    const storedHash = freshAdmin?.passwordHash || adminUser.passwordHash;
+    const storedPass = freshAdmin?.password || adminUser.password;
+    let passwordMatches = false;
+    if (storedHash) {
+      passwordMatches = await bcrypt.compare(String(adminPassword), storedHash);
+    } else if (storedPass) {
+      passwordMatches = String(adminPassword) === storedPass;
+    }
+    if (!passwordMatches) {
+      return res.status(403).json({ error: 'Incorrect administrator password.' });
     }
 
     const store = await StoreRepo.getStore(storeId);
@@ -644,10 +675,34 @@ adminRouter.delete('/stores/:storeId', async (req: AuthRequest, res: Response) =
 adminRouter.post('/stores/:storeId/staff', async (req: AuthRequest, res: Response) => {
   try {
     const { storeId } = req.params;
-    const { name, email, role, password, pin, phone } = req.body;
+    const { name, email, role, password, pin, phone } = req.body || {};
 
-    if (!name || !email || !role) {
+    if (!name || !String(name).trim() || !email || !String(email).trim() || !role) {
       return res.status(400).json({ error: 'Name, email, and role are required.' });
+    }
+
+    const normalizedRole = role === 'Manager' ? 'Manager' : role === 'Cashier' ? 'Cashier' : null;
+    if (!normalizedRole) {
+      return res.status(400).json({ error: 'Staff role must be Manager or Cashier.' });
+    }
+
+    const normalizedEmail = String(email).trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      return res.status(400).json({ error: 'Please provide a valid email address.' });
+    }
+
+    const rawPassword = password !== undefined && password !== null && String(password).trim() !== ''
+      ? String(password).trim()
+      : '123456';
+    if (rawPassword.length < 6) {
+      return res.status(400).json({ error: 'Password must be at least 6 characters long.' });
+    }
+
+    const rawPin = pin !== undefined && pin !== null && String(pin).trim() !== ''
+      ? String(pin).trim()
+      : '1234';
+    if (!/^\d{4,6}$/.test(rawPin)) {
+      return res.status(400).json({ error: 'PIN must be 4 to 6 digits.' });
     }
 
     const store = await StoreRepo.getStore(storeId);
@@ -663,21 +718,25 @@ adminRouter.post('/stores/:storeId/staff', async (req: AuthRequest, res: Respons
       });
     }
 
-    const existing = await UsersRepo.findByEmail(email.trim());
+    const existing = await UsersRepo.findByEmail(normalizedEmail);
     if (existing) return res.status(400).json({ error: 'A user with this email already exists.' });
 
-    const defaultPermissions = role === 'Manager'
-      ? ['pos.checkout', 'pos.discount', 'products.create', 'products.edit', 'products.stock', 'sales.view', 'sales.refund']
-      : ['pos.checkout', 'sales.view'];
+    const defaultPermissions =
+      normalizedRole === 'Manager'
+        ? ['pos.checkout', 'pos.discount', 'products.create', 'products.edit', 'products.stock', 'sales.view', 'sales.refund']
+        : ['pos.checkout', 'sales.view'];
+
+    const salt = await bcrypt.genSalt(10);
+    const passwordHash = await bcrypt.hash(rawPassword, salt);
+    const pinHash = await bcrypt.hash(rawPin, salt);
 
     const user = await UsersRepo.create({
-      name: name.trim(),
-      email: email.trim().toLowerCase(),
-      role: role || 'Cashier',
-      password: password || '123456',
-      passwordHash: password || '123456',
-      pin: pin || '1234',
-      phone: phone || '',
+      name: String(name).trim(),
+      email: normalizedEmail,
+      role: normalizedRole,
+      passwordHash,
+      pinHash,
+      phone: phone ? String(phone).trim() : '',
       status: 'active',
       storeId,
       permissions: defaultPermissions,
@@ -685,10 +744,12 @@ adminRouter.post('/stores/:storeId/staff', async (req: AuthRequest, res: Respons
 
     cache.invalidateUsers(storeId);
 
+    const { passwordHash: _ph, pinHash: _pnh, password: _pw, pin: _p, ...safeUser } = user as any;
+
     return res.json({
       success: true,
-      message: `Staff member "${name}" added to store "${store.name}".`,
-      user,
+      message: `Staff member "${safeUser.name}" added to store "${store.name}".`,
+      user: safeUser,
     });
   } catch {
     return res.status(500).json({ error: 'Failed to add staff member.' });
@@ -1126,17 +1187,48 @@ adminRouter.get('/settings', async (req: AuthRequest, res: Response) => {
 
 adminRouter.put('/settings/profile', async (req: AuthRequest, res: Response) => {
   try {
-    const { name, email, password } = req.body;
+    const { name, email, password } = req.body || {};
     const adminId = req.user?._id;
     if (!adminId) return res.status(401).json({ error: 'Unauthorized.' });
 
-    const updatedUser = await PlatformSettingsRepo.updateAdminProfile(adminId, { name, email, password });
+    if (name !== undefined && !String(name).trim()) {
+      return res.status(400).json({ error: 'Admin name cannot be empty.' });
+    }
+
+    let normalizedEmail: string | undefined;
+    if (email !== undefined) {
+      normalizedEmail = String(email).trim().toLowerCase();
+      if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+        return res.status(400).json({ error: 'Please provide a valid email address.' });
+      }
+      const existing = await UsersRepo.findByEmail(normalizedEmail);
+      if (existing && String(existing._id) !== String(adminId)) {
+        return res.status(400).json({ error: 'This email is already associated with another account.' });
+      }
+    }
+
+    let cleanPassword: string | undefined;
+    if (password !== undefined && String(password).trim() !== '') {
+      cleanPassword = String(password).trim();
+      if (cleanPassword.length < 6) {
+        return res.status(400).json({ error: 'Password must be at least 6 characters long.' });
+      }
+    }
+
+    const updatedUser = await PlatformSettingsRepo.updateAdminProfile(adminId, {
+      name: name !== undefined ? String(name).trim() : undefined,
+      email: normalizedEmail,
+      password: cleanPassword,
+    });
+    if (!updatedUser) {
+      return res.status(404).json({ error: 'Administrator user not found.' });
+    }
     cache.invalidateSettings();
 
     return res.json({
       success: true,
       message: 'Admin profile updated successfully.',
-      admin: { id: updatedUser?._id, name: updatedUser?.name, email: updatedUser?.email },
+      admin: { id: updatedUser._id, name: updatedUser.name, email: updatedUser.email },
     });
   } catch {
     return res.status(500).json({ error: 'Failed to update admin profile.' });

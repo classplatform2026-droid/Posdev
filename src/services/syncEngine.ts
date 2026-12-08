@@ -75,7 +75,7 @@ class SyncEngine {
         // If we were marked offline due to transient server/network issue, probe connectivity
         if (!this.isOnline) {
           try {
-            await api.getDbStatus();
+            await api.pingHealth();
             this.isOnline = true;
             this.lastNetworkFailAt = 0;
             this.notify();
@@ -149,7 +149,7 @@ class SyncEngine {
     // If marked offline (or user clicked Connection Check), probe server reachability first
     if (!this.isOnline || forceManual) {
       try {
-        await api.getDbStatus();
+        await api.pingHealth();
         this.isOnline = true;
         this.lastNetworkFailAt = 0;
       } catch (probeErr) {

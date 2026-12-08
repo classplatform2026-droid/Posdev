@@ -88,6 +88,18 @@ export function escapeRegex(text: string): string {
   return text.replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&');
 }
 
+export function normalizeBdPhone(raw?: string): string {
+  const cleaned = (raw || '').trim().replace(/[\s\-()]/g, '');
+  if (!cleaned || cleaned.toUpperCase() === 'N/A') return '';
+  if (cleaned.startsWith('+8801') && cleaned.length === 14) {
+    return '0' + cleaned.slice(4);
+  }
+  if (cleaned.startsWith('8801') && cleaned.length === 13) {
+    return '0' + cleaned.slice(3);
+  }
+  return cleaned;
+}
+
 export function normalizeDoc<T>(doc: any): T {
   if (!doc) return doc;
   const normalized = { ...doc };
@@ -246,6 +258,7 @@ export interface SaleAdjustmentRecord {
   discountReversed?: number;
   costRecovered?: number;
   profitReversed?: number;
+  dueReversed?: number;
   becameFullyRefunded?: boolean;
   exchangeItems?: SaleAdjustmentExchangeItem[];
   exchangeSubtotal?: number;
@@ -415,6 +428,7 @@ export interface SummaryAppliedEventDoc {
   tax: number;
   discount: number;
   itemsSold: number;
+  transactionsDelta?: number;
   paymentMethod: string;
   appliedAt: string;
 }
@@ -689,6 +703,7 @@ interface LocalDatabaseState {
   account_requests: AccountRequestDoc[];
   admin_notices: AdminNoticeDoc[];
   settings: PlatformSettingsDoc;
+  counters?: Record<string, number>;
 }
 
 let localDb: LocalDatabaseState = {
@@ -707,6 +722,7 @@ let localDb: LocalDatabaseState = {
   support_tickets: [],
   account_requests: [],
   admin_notices: [],
+  counters: {},
   settings: {
     _id: 'platform_settings_default',
     name: 'Super Admin',
@@ -768,10 +784,10 @@ export function registerSaleLifecycleHooks(hooks: SaleLifecycleHooks) {
 
 export async function seedInitialData() {
   const salt = await bcrypt.genSalt(10);
-  const adminPasswordHash = await bcrypt.hash('admin123', salt);
-  const adminPinHash = await bcrypt.hash('1234', salt);
-  const saadPasswordHash = await bcrypt.hash('saad1289', salt);
-  const saadPinHash = await bcrypt.hash('1289', salt);
+  const adminPasswordHash = await bcrypt.hash(process.env.ADMIN_BOOTSTRAP_PASSWORD || 'admin123', salt);
+  const adminPinHash = await bcrypt.hash(process.env.ADMIN_BOOTSTRAP_PIN || '1234', salt);
+  const saadPasswordHash = await bcrypt.hash(process.env.SAAD_BOOTSTRAP_PASSWORD || 'saad1289', salt);
+  const saadPinHash = await bcrypt.hash(process.env.SAAD_BOOTSTRAP_PIN || '1289', salt);
 
   // Initial Super Admins
   const initialStores: StoreDoc[] = [];
@@ -964,6 +980,7 @@ async function loadLocalDb(initialData: Awaited<ReturnType<typeof seedInitialDat
         account_requests: Array.isArray(parsed.account_requests) ? parsed.account_requests : [],
         admin_notices: Array.isArray(parsed.admin_notices) ? parsed.admin_notices : [],
         settings: parsed.settings || initialData.initialSettings,
+        counters: parsed.counters && typeof parsed.counters === 'object' ? parsed.counters : {},
       };
       return;
     }
@@ -988,6 +1005,7 @@ async function loadLocalDb(initialData: Awaited<ReturnType<typeof seedInitialDat
     account_requests: [],
     admin_notices: [],
     settings: initialData.initialSettings,
+    counters: {},
   };
   saveLocalDb();
 }
@@ -1011,6 +1029,7 @@ export async function resetDatabaseToCleanSeed() {
     account_requests: [],
     admin_notices: [],
     settings: initialData.initialSettings,
+    counters: {},
   };
   saveLocalDb();
   cache.clear();
@@ -1326,11 +1345,12 @@ export const StoreRepo = {
         status: 'active',
         subscriptionStatus: status,
         amount: 0,
-        productLimit: updatedSub.customLimits ? updatedSub.productLimit : 120,
-        customerLimit: updatedSub.customLimits ? updatedSub.customerLimit : 30,
-        monthlySalesLimit: updatedSub.customLimits ? updatedSub.monthlySalesLimit : 360,
-        retentionDays: updatedSub.customLimits ? updatedSub.retentionDays : 60,
-        staffLimit: updatedSub.customLimits ? updatedSub.staffLimit : 10,
+        customLimits: false,
+        productLimit: 120,
+        customerLimit: 30,
+        monthlySalesLimit: 360,
+        retentionDays: 60,
+        staffLimit: 10,
         expiryDate: pastIso,
         endDate: pastIso,
         paymentStatus: 'free',
@@ -1375,13 +1395,22 @@ export const StoreRepo = {
     const store = await StoreRepo.getStore(storeId);
     if (!store) return null;
 
+    if (paymentId && store.subscription?.lastPaymentId === paymentId) {
+      return store;
+    }
+
     const now = new Date();
     const nowIso = now.toISOString();
     const payId = paymentId || `pay_${Date.now()}`;
+    const normalizedMonths = Math.max(1, Math.min(24, Math.floor(Number(months) || 1)));
+    const days = normalizedMonths === 12 ? 365 : normalizedMonths * 30;
+    const discounts: Record<number, number> = { 1: 0, 3: 100, 6: 300, 12: 700 };
+    const authoritativeAmount = Math.max(0, 399 * normalizedMonths - (discounts[normalizedMonths] || 0));
+
     const existingEnd = store.subscription?.expiryDate ? new Date(store.subscription.expiryDate).getTime() : 0;
     const isCurrentlyStandard = (store.subscription?.plan || '').toLowerCase() === 'standard' && existingEnd > now.getTime();
     const baseMs = isCurrentlyStandard ? existingEnd : now.getTime();
-    const newExpiry = new Date(baseMs + Math.max(1, months) * 30 * 86400000).toISOString();
+    const newExpiry = new Date(baseMs + days * 86400000).toISOString();
 
     const newSub: StoreSubscription = {
       plan: 'Standard',
@@ -1391,8 +1420,9 @@ export const StoreRepo = {
       startDate: isCurrentlyStandard && store.subscription?.startDate ? store.subscription.startDate : nowIso,
       endDate: newExpiry,
       expiryDate: newExpiry,
-      billingCycle: months >= 12 ? 'yearly' : 'monthly',
-      amount: 399 * Math.max(1, months),
+      billingCycle: normalizedMonths >= 12 ? 'yearly' : 'monthly',
+      amount: authoritativeAmount,
+      customLimits: false,
       staffLimit: 15,
       productLimit: 500,
       customerLimit: 300,
@@ -1401,6 +1431,9 @@ export const StoreRepo = {
       lastPaymentId: payId,
       transactionReference: transactionReference || payId,
       paymentStatus: 'approved',
+      downgradedAt: undefined,
+      downgradedFrom: undefined,
+      expiryWarningSentFor: undefined,
       createdAt: store.subscription?.createdAt || store.createdAt || nowIso,
       updatedAt: nowIso,
     };
@@ -1428,6 +1461,7 @@ export const StoreRepo = {
       status: 'active',
       subscriptionStatus: 'expired',
       amount: 0,
+      customLimits: false,
       staffLimit: 10,
       productLimit: 120,
       customerLimit: 30,
@@ -1571,7 +1605,14 @@ export const StoreRepo = {
       const products = await ProductsRepo.getAll(storeId);
       const customers = await CustomersRepo.getAll(storeId);
 
-      const totalSales = sales.reduce((sum, s) => sum + (s.status !== 'refunded' && s.status !== 'cancelled' ? s.total : 0), 0);
+      const totalSales = sales.reduce(
+        (sum, s) =>
+          sum +
+          (s.status !== 'refunded' && s.status !== 'cancelled'
+            ? Math.max(0, (s.total || 0) - (Number(s.refundedTotal) || 0))
+            : 0),
+        0
+      );
       const tz = store.timezone || 'Asia/Dhaka';
       const nowMonthKey = new Intl.DateTimeFormat('en-CA', {
         timeZone: tz,
@@ -1581,7 +1622,7 @@ export const StoreRepo = {
         .format(new Date())
         .slice(0, 7);
       const monthlySalesCount = sales.filter((s) => {
-        if (s.status !== 'completed') return false;
+        if (s.status !== 'completed' && s.status !== 'partially_refunded') return false;
         try {
           const k = new Intl.DateTimeFormat('en-CA', {
             timeZone: tz,
@@ -2240,11 +2281,11 @@ export const UsersRepo = {
   },
 
   async create(user: Omit<UserDoc, '_id' | 'createdAt'>): Promise<UserDoc> {
-    const pw = (user as any).passwordHash || (user as any).password || '';
+    const { password: _rawPassword, pin: _rawPin, ...restUser } = user as any;
+    const pwHash = restUser.passwordHash || '';
     const newDoc: UserDoc = {
-      ...user,
-      password: pw,
-      passwordHash: pw,
+      ...restUser,
+      passwordHash: pwHash,
       _id: `usr_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
       createdAt: new Date().toISOString(),
     };
@@ -2256,7 +2297,8 @@ export const UsersRepo = {
       saveLocalDb();
     }
     cache.invalidateUsers(user.storeId);
-    return normalizeDoc<UserDoc>(newDoc);
+    const { passwordHash: _ph, pinHash: _pnh, ...safeDoc } = newDoc as any;
+    return normalizeDoc<UserDoc>(safeDoc);
   },
 
   async update(storeId: string, id: string, updates: Partial<UserDoc>): Promise<UserDoc | null> {
@@ -2641,19 +2683,43 @@ export const SalesRepo = {
 
   async generateNextInvoiceNo(storeId: string): Promise<string> {
     const sales = await SalesRepo.getAll(storeId);
-    let maxNum = 1000;
+    let scanMax = 1000;
     for (const s of sales) {
       if (s.invoiceNo) {
-        const match = s.invoiceNo.match(/\d+/);
-        if (match) {
-          const n = parseInt(match[0], 10);
-          if (!isNaN(n) && n > maxNum) {
-            maxNum = n;
+        const trimmed = s.invoiceNo.trim();
+        if (/^\d{1,8}$/.test(trimmed)) {
+          const n = parseInt(trimmed, 10);
+          if (!isNaN(n) && n > scanMax) {
+            scanMax = n;
           }
         }
       }
     }
-    return (maxNum + 1).toString();
+
+    if (isUsingRemoteMongo && nativeDb) {
+      const counterId = `invoice_${storeId}`;
+      const countersCol = nativeDb.collection<any>('counters');
+      await countersCol.updateOne(
+        { _id: counterId },
+        { $max: { seq: scanMax } },
+        { upsert: true }
+      );
+      const res = await countersCol.findOneAndUpdate(
+        { _id: counterId },
+        { $inc: { seq: 1 } },
+        { returnDocument: 'after', upsert: true }
+      );
+      const nextSeq = res?.seq ?? (scanMax + 1);
+      return String(nextSeq);
+    }
+
+    if (!localDb.counters) localDb.counters = {};
+    const counterKey = `invoice_${storeId}`;
+    const currentSeq = Number(localDb.counters[counterKey]) || 1000;
+    const nextSeq = Math.max(1000, currentSeq, scanMax) + 1;
+    localDb.counters[counterKey] = nextSeq;
+    saveLocalDb();
+    return String(nextSeq);
   },
 
   async findById(storeId: string, id: string): Promise<SaleDoc | null> {
@@ -2742,7 +2808,8 @@ export const SalesRepo = {
     }
 
     // Auto-record in Due Book / Customer Ledger if paymentMethod is 'Due' or partial payment
-    const isDigital = sale.paymentMethod === 'bKash' || sale.paymentMethod === 'Nagad';
+    const isDigital =
+      sale.paymentMethod === 'bKash' || sale.paymentMethod === 'Nagad' || sale.paymentMethod === 'Card';
     const hasPartialReceived =
       typeof sale.amountReceived === 'number' && sale.amountReceived >= 0 && sale.amountReceived < sale.total;
     const dueAmount =
@@ -2762,7 +2829,7 @@ export const SalesRepo = {
       try {
         await CustomersRepo.addDueTransaction(sale.storeId, {
           customerName: sale.customerName || 'Customer',
-          customerPhone: sale.customerPhone || 'N/A',
+          customerPhone: sale.customerPhone || '',
           amount: dueAmount,
           invoiceNo: newDoc.invoiceNo,
           date: newDoc.createdAt,
@@ -2831,6 +2898,28 @@ export const SalesRepo = {
     const remainingDiscount = Math.max(0, Math.round(((sale.discountAmount || 0) - prevDiscountReversed) * 100) / 100);
     const remainingProfit = Math.round((remainingRefundableTotal - remainingTax - remainingCost) * 100) / 100;
 
+    // Reverse only remaining unpaid customer due if applicable
+    const wasDigital =
+      sale.paymentMethod === 'bKash' || sale.paymentMethod === 'Nagad' || sale.paymentMethod === 'Card';
+    const hasPartialReceived =
+      typeof sale.amountReceived === 'number' && sale.amountReceived >= 0 && sale.amountReceived < sale.total;
+    const originalUnpaidDue =
+      sale.paymentMethod === 'Due'
+        ? Math.max(0, sale.total - (hasPartialReceived ? sale.amountReceived! : 0))
+        : sale.exchangeFromInvoiceNo && hasPartialReceived
+        ? Math.max(0, sale.total - sale.amountReceived!)
+        : wasDigital
+        ? 0
+        : hasPartialReceived
+        ? Math.max(0, sale.total - sale.amountReceived!)
+        : 0;
+    const prevDueReversed = (sale.refundRecords || []).reduce(
+      (acc, r) => acc + (typeof r.dueReversed === 'number' ? r.dueReversed : (Number(r.returnAmount) || 0)),
+      0
+    );
+    const remainingOriginalDue = Math.max(0, Math.round((originalUnpaidDue - prevDueReversed) * 100) / 100);
+    const dueAmountToReverse = Math.min(remainingOriginalDue, remainingRefundableTotal);
+
     const recordId = `ref_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
     const fullRecord: SaleAdjustmentRecord = {
       id: recordId,
@@ -2845,6 +2934,7 @@ export const SalesRepo = {
       discountReversed: remainingDiscount,
       costRecovered: Math.round(remainingCost * 100) / 100,
       profitReversed: remainingProfit,
+      dueReversed: dueAmountToReverse,
       becameFullyRefunded: true,
     };
 
@@ -2884,22 +2974,6 @@ export const SalesRepo = {
     for (const item of itemsToReturn) {
       await ProductsRepo.incrementStock(storeId, item.productId, item.quantity);
     }
-
-    // Reverse only remaining unpaid customer due if applicable
-    const wasDigital = sale.paymentMethod === 'bKash' || sale.paymentMethod === 'Nagad';
-    const hasPartialReceived =
-      typeof sale.amountReceived === 'number' && sale.amountReceived >= 0 && sale.amountReceived < sale.total;
-    const originalUnpaidDue =
-      sale.paymentMethod === 'Due'
-        ? Math.max(0, sale.total - (hasPartialReceived ? sale.amountReceived! : 0))
-        : sale.exchangeFromInvoiceNo && hasPartialReceived
-        ? Math.max(0, sale.total - sale.amountReceived!)
-        : wasDigital
-        ? 0
-        : hasPartialReceived
-        ? Math.max(0, sale.total - sale.amountReceived!)
-        : 0;
-    const dueAmountToReverse = Math.min(originalUnpaidDue, remainingRefundableTotal);
 
     if (dueAmountToReverse > 0 && (sale.customerPhone || sale.customerName)) {
       try {
@@ -3059,6 +3133,28 @@ export const SalesRepo = {
       });
     }
 
+    // Reverse proportional unpaid customer due BEFORE persisting record
+    const wasDigital =
+      sale.paymentMethod === 'bKash' || sale.paymentMethod === 'Nagad' || sale.paymentMethod === 'Card';
+    const hasPartialReceived =
+      typeof sale.amountReceived === 'number' && sale.amountReceived >= 0 && sale.amountReceived < sale.total;
+    const originalUnpaidDue =
+      sale.paymentMethod === 'Due'
+        ? Math.max(0, sale.total - (hasPartialReceived ? sale.amountReceived! : 0))
+        : sale.exchangeFromInvoiceNo && hasPartialReceived
+        ? Math.max(0, sale.total - sale.amountReceived!)
+        : wasDigital
+        ? 0
+        : hasPartialReceived
+        ? Math.max(0, sale.total - sale.amountReceived!)
+        : 0;
+    const prevDueReversed = (sale.refundRecords || []).reduce(
+      (acc, r) => acc + (typeof r.dueReversed === 'number' ? r.dueReversed : (Number(r.returnAmount) || 0)),
+      0
+    );
+    const remainingOriginalDue = Math.max(0, Math.round((originalUnpaidDue - prevDueReversed) * 100) / 100);
+    const dueReversal = Math.min(remainingOriginalDue, returnAmount);
+
     const recordId = `pref_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
     const record: SaleAdjustmentRecord = {
       id: recordId,
@@ -3073,6 +3169,7 @@ export const SalesRepo = {
       discountReversed,
       costRecovered: Math.round(returnedCost * 100) / 100,
       profitReversed,
+      dueReversed: dueReversal,
       becameFullyRefunded,
     };
 
@@ -3113,26 +3210,6 @@ export const SalesRepo = {
     for (const entry of returnedEntries) {
       await ProductsRepo.incrementStock(storeId, entry.productId, entry.quantity);
     }
-
-    // Reverse proportional unpaid customer due if original sale had Due
-    const wasDigital = sale.paymentMethod === 'bKash' || sale.paymentMethod === 'Nagad';
-    const hasPartialReceived =
-      typeof sale.amountReceived === 'number' && sale.amountReceived >= 0 && sale.amountReceived < sale.total;
-    const originalUnpaidDue =
-      sale.paymentMethod === 'Due'
-        ? Math.max(0, sale.total - (hasPartialReceived ? sale.amountReceived! : 0))
-        : sale.exchangeFromInvoiceNo && hasPartialReceived
-        ? Math.max(0, sale.total - sale.amountReceived!)
-        : wasDigital
-        ? 0
-        : hasPartialReceived
-        ? Math.max(0, sale.total - sale.amountReceived!)
-        : 0;
-    const prevDueReversed = (sale.refundRecords || [])
-      .slice(0, -1)
-      .reduce((acc, r) => acc + (Number(r.returnAmount) || 0), 0);
-    const remainingOriginalDue = Math.max(0, originalUnpaidDue - prevDueReversed);
-    const dueReversal = Math.min(remainingOriginalDue, returnAmount);
 
     if (dueReversal > 0 && (sale.customerPhone || sale.customerName)) {
       try {
@@ -3338,7 +3415,8 @@ export const SalesRepo = {
     }
 
     // Reverse proportional unpaid customer due if original sale had Due
-    const wasDigital = sale.paymentMethod === 'bKash' || sale.paymentMethod === 'Nagad';
+    const wasDigital =
+      sale.paymentMethod === 'bKash' || sale.paymentMethod === 'Nagad' || sale.paymentMethod === 'Card';
     const hasPartialReceived =
       typeof sale.amountReceived === 'number' && sale.amountReceived >= 0 && sale.amountReceived < sale.total;
     const originalUnpaidDue =
@@ -3351,10 +3429,11 @@ export const SalesRepo = {
         : hasPartialReceived
         ? Math.max(0, sale.total - sale.amountReceived!)
         : 0;
-    const prevDueReversed = (sale.refundRecords || [])
-      .slice(0)
-      .reduce((acc, r) => acc + (Number(r.returnAmount) || 0), 0);
-    const remainingOriginalDue = Math.max(0, originalUnpaidDue - prevDueReversed);
+    const prevDueReversed = (sale.refundRecords || []).reduce(
+      (acc, r) => acc + (typeof r.dueReversed === 'number' ? r.dueReversed : (Number(r.returnAmount) || 0)),
+      0
+    );
+    const remainingOriginalDue = Math.max(0, Math.round((originalUnpaidDue - prevDueReversed) * 100) / 100);
     const dueReversal = Math.min(remainingOriginalDue, returnCredit);
 
     if (dueReversal > 0 && (sale.customerPhone || sale.customerName)) {
@@ -3381,7 +3460,7 @@ export const SalesRepo = {
         exchangePaymentMethod = 'Due';
         exchangeAmountReceived = paidCreditFromReturn;
       } else {
-        exchangePaymentMethod = paidCreditFromReturn > 0 && settlementMethod !== 'Cash' ? settlementMethod : settlementMethod;
+        exchangePaymentMethod = settlementMethod;
         exchangeAmountReceived = Math.round((paidCreditFromReturn + netDifference) * 100) / 100;
         // If original was Due and customer pays extra cash, unpaid portion (= dueReversal) should remain on Due
         if (dueReversal > 0) {
@@ -3437,6 +3516,7 @@ export const SalesRepo = {
       discountReversed,
       costRecovered: Math.round(returnedCost * 100) / 100,
       profitReversed,
+      dueReversed: dueReversal,
       becameFullyRefunded,
       exchangeItems: resolvedExchangeItems,
       exchangeSubtotal,
@@ -3512,34 +3592,55 @@ export const SalesRepo = {
 
   async cancel(storeId: string, id: string): Promise<SaleDoc | null> {
     let sale = await SalesRepo.findById(storeId, id);
-    if (!sale || sale.status === 'cancelled') return null;
+    if (!sale || sale.status === 'cancelled' || sale.status === 'refunded') return null;
 
     const wasCompleted = sale.status === 'completed';
+    const wasPartial = sale.status === 'partially_refunded';
 
     if (isUsingRemoteMongo && nativeDb) {
       await nativeDb.collection<any>('sales').updateOne({ ...buildIdQuery(id), ...buildStoreQuery(storeId) }, { $set: { status: 'cancelled' } });
       sale.status = 'cancelled';
     } else {
       const found = localDb.sales.find((s) => (s._id === id || (s as any).id === id) && s.storeId === storeId);
-      if (!found || found.status === 'cancelled') return null;
+      if (!found || found.status === 'cancelled' || found.status === 'refunded') return null;
       found.status = 'cancelled';
       saveLocalDb();
       sale = found;
     }
 
-    if (wasCompleted) {
+    if (wasCompleted || wasPartial) {
       for (const item of sale.items) {
-        await ProductsRepo.incrementStock(storeId, item.productId, item.quantity);
+        const prevReturned = Math.max(0, Number(item.returnedQuantity) || 0);
+        const remQty = Math.max(0, (Number(item.quantity) || 0) - prevReturned);
+        if (remQty > 0) {
+          await ProductsRepo.incrementStock(storeId, item.productId, remQty);
+        }
       }
-      const wasDigital = sale.paymentMethod === 'bKash' || sale.paymentMethod === 'Nagad';
-      const dueAmountToReverse =
+
+      const wasDigital =
+        sale.paymentMethod === 'bKash' || sale.paymentMethod === 'Nagad' || sale.paymentMethod === 'Card';
+      const hasPartialReceived =
+        typeof sale.amountReceived === 'number' && sale.amountReceived >= 0 && sale.amountReceived < sale.total;
+      const originalUnpaidDue =
         sale.paymentMethod === 'Due'
-          ? sale.total
+          ? Math.max(0, sale.total - (hasPartialReceived ? sale.amountReceived! : 0))
+          : sale.exchangeFromInvoiceNo && hasPartialReceived
+          ? Math.max(0, sale.total - sale.amountReceived!)
           : wasDigital
           ? 0
-          : typeof sale.amountReceived === 'number' && sale.amountReceived < sale.total
-          ? sale.total - sale.amountReceived
+          : hasPartialReceived
+          ? Math.max(0, sale.total - sale.amountReceived!)
           : 0;
+      const prevDueReversed = (sale.refundRecords || []).reduce(
+        (acc, r) => acc + (typeof r.dueReversed === 'number' ? r.dueReversed : (Number(r.returnAmount) || 0)),
+        0
+      );
+      const alreadyRefunded = Number(sale.refundedTotal) || 0;
+      const remainingTotal = Math.max(0, Math.round((sale.total - alreadyRefunded) * 100) / 100);
+      const dueAmountToReverse = Math.min(
+        Math.max(0, Math.round((originalUnpaidDue - prevDueReversed) * 100) / 100),
+        remainingTotal
+      );
 
       if (dueAmountToReverse > 0 && (sale.customerPhone || sale.customerName)) {
         try {
@@ -3560,11 +3661,45 @@ export const SalesRepo = {
     cache.invalidateProducts(storeId);
     cache.invalidateCustomers(storeId);
     const normalizedSale = normalizeDoc<SaleDoc>(sale);
+
     if (wasCompleted && saleLifecycleHooks.onSaleRefunded) {
       try {
         await saleLifecycleHooks.onSaleRefunded(normalizedSale);
       } catch (err) {
         console.warn('[SalesSummary] Failed to reverse cancelled sale summary:', err);
+      }
+    } else if (wasPartial && saleLifecycleHooks.onPartialSaleRefunded) {
+      try {
+        const alreadyRefunded = Number(normalizedSale.refundedTotal) || 0;
+        const remainingRevenue = Math.max(0, Math.round((normalizedSale.total - alreadyRefunded) * 100) / 100);
+        const prevTaxRev = (normalizedSale.refundRecords || []).reduce((acc, r) => acc + (Number(r.taxReversed) || 0), 0);
+        const prevDiscRev = (normalizedSale.refundRecords || []).reduce((acc, r) => acc + (Number(r.discountReversed) || 0), 0);
+        const remTax = Math.max(0, Math.round(((normalizedSale.taxAmount || 0) - prevTaxRev) * 100) / 100);
+        const remDiscount = Math.max(0, Math.round(((normalizedSale.discountAmount || 0) - prevDiscRev) * 100) / 100);
+        let remCost = 0;
+        let remItems = 0;
+        for (const item of normalizedSale.items || []) {
+          const prevRet = Math.max(0, Number(item.returnedQuantity) || 0);
+          const q = Math.max(0, (Number(item.quantity) || 0) - prevRet);
+          const unitCost = typeof item.costPrice === 'number' && item.costPrice >= 0 ? item.costPrice : 0;
+          remCost += unitCost * q;
+          remItems += q;
+        }
+        remCost = Math.round(remCost * 100) / 100;
+        const remProfit = Math.round((remainingRevenue - remTax - remCost) * 100) / 100;
+
+        await saleLifecycleHooks.onPartialSaleRefunded(normalizedSale, {
+          recordId: `cancel_${normalizedSale._id}`,
+          revenueReversed: remainingRevenue,
+          profitReversed: remProfit,
+          costRecovered: remCost,
+          taxReversed: remTax,
+          discountReversed: remDiscount,
+          itemsReturned: remItems,
+          becameFullyRefunded: true,
+        });
+      } catch (err) {
+        console.warn('[SalesSummary] Failed to reverse partially refunded cancelled sale summary:', err);
       }
     }
     return normalizedSale;
@@ -3608,17 +3743,22 @@ export const CustomersRepo = {
 
   async findByPhone(storeId: string, phone: string): Promise<CustomerDoc | null> {
     if (!storeId || !phone) return null;
-    const cleanPhone = phone.trim();
+    const cleanPhone = normalizeBdPhone(phone);
     if (!cleanPhone) return null;
+    const rawTrimmed = phone.trim();
     if (isUsingRemoteMongo && nativeDb) {
+      const orPhones = cleanPhone === rawTrimmed ? [{ phone: cleanPhone }] : [{ phone: cleanPhone }, { phone: rawTrimmed }];
       const doc = await nativeDb.collection<any>('customers').findOne({
         ...buildStoreQuery(storeId),
-        phone: cleanPhone,
+        $or: orPhones,
       });
-      return normalizeDoc<CustomerDoc>(doc);
+      if (doc) return normalizeDoc<CustomerDoc>(doc);
+      // Fallback scan for legacy differently formatted BD numbers
+      const all = await CustomersRepo.getAll(storeId);
+      return all.find((c) => normalizeBdPhone(c.phone) === cleanPhone) || null;
     }
     const doc = (localDb.customers || []).find(
-      (c) => c.storeId === storeId && c.phone === cleanPhone
+      (c) => c.storeId === storeId && (normalizeBdPhone(c.phone) === cleanPhone || c.phone === rawTrimmed)
     ) || null;
     return normalizeDoc<CustomerDoc>(doc);
   },
@@ -3627,35 +3767,56 @@ export const CustomersRepo = {
     storeId: string,
     data: { name: string; phone: string; address?: string; initialDue?: number }
   ): Promise<CustomerDoc> {
-    const cleanPhone = (data.phone || '').trim();
-    const cleanName = (data.name || '').trim();
-    const initialDue = Math.max(0, Number(data.initialDue) || 0);
+    const cleanPhone = normalizeBdPhone(data.phone);
+    const cleanName = (data.name || '').trim() || 'Customer';
+    const initialDue = Math.max(0, Math.round((Number(data.initialDue) || 0) * 100) / 100);
 
-    let customer = await CustomersRepo.findByPhone(storeId, cleanPhone);
+    let customer: CustomerDoc | null = null;
+    if (cleanPhone) {
+      customer = await CustomersRepo.findByPhone(storeId, cleanPhone);
+    } else if (cleanName !== 'Customer') {
+      const all = await CustomersRepo.getAll(storeId);
+      customer =
+        all.find((c) => !normalizeBdPhone(c.phone) && c.name.trim().toLowerCase() === cleanName.toLowerCase()) || null;
+    }
     const now = new Date().toISOString();
 
     if (customer) {
-      const newDue = initialDue > 0 ? (customer.totalDue || 0) + initialDue : customer.totalDue;
-      const transactions = customer.transactions || [];
-      if (initialDue > 0) {
+      const transactions = [...(customer.transactions || [])];
+      const hasRecentDuplicateInitialDue =
+        initialDue > 0 &&
+        transactions.some((tx) => {
+          if (tx.type !== 'due') return false;
+          if (Math.abs((Number(tx.amount) || 0) - initialDue) > 0.01) return false;
+          if (!((tx.note || '').includes('Initial') || (tx.note || '').includes('বকেয়া'))) return false;
+          const ageMs = Date.now() - new Date(tx.date).getTime();
+          return ageMs >= -5000 && ageMs <= 60000;
+        });
+
+      const appliedInitialDue = initialDue > 0 && !hasRecentDuplicateInitialDue ? initialDue : 0;
+      const newDue = appliedInitialDue > 0 ? Math.round(((customer.totalDue || 0) + appliedInitialDue) * 100) / 100 : customer.totalDue;
+      if (appliedInitialDue > 0) {
         transactions.unshift({
           _id: `tx_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
           customerId: customer._id,
           storeId,
           type: 'due',
-          amount: initialDue,
+          amount: appliedInitialDue,
           balanceAfter: newDue,
           date: now,
           note: 'পূর্বের বকেয়া (Initial Balance)',
         });
       }
 
+      const nextPhone = cleanPhone || normalizeBdPhone(customer.phone);
+
       if (isUsingRemoteMongo && nativeDb) {
         await nativeDb.collection<any>('customers').updateOne(
           { _id: customer._id },
           {
             $set: {
-              name: cleanName || customer.name,
+              name: cleanName !== 'Customer' ? cleanName : customer.name,
+              phone: nextPhone,
               address: data.address !== undefined ? data.address : customer.address,
               totalDue: newDue,
               updatedAt: now,
@@ -3666,7 +3827,8 @@ export const CustomersRepo = {
       } else {
         const found = (localDb.customers || []).find((c) => c._id === customer?._id);
         if (found) {
-          found.name = cleanName || found.name;
+          found.name = cleanName !== 'Customer' ? cleanName : found.name;
+          found.phone = nextPhone;
           if (data.address !== undefined) found.address = data.address;
           found.totalDue = newDue;
           found.updatedAt = now;
@@ -3737,19 +3899,21 @@ export const CustomersRepo = {
       offlineOpId?: string;
     }
   ): Promise<CustomerDoc> {
+    const cleanPhone = normalizeBdPhone(params.customerPhone);
     const customer = await CustomersRepo.createOrUpdate(storeId, {
       name: params.customerName,
-      phone: params.customerPhone,
+      phone: cleanPhone,
     });
 
+    const dueAmt = Math.max(0, Math.round((Number(params.amount) || 0) * 100) / 100);
     const now = params.date || new Date().toISOString();
-    const newDue = (customer.totalDue || 0) + params.amount;
+    const newDue = Math.round(((customer.totalDue || 0) + dueAmt) * 100) / 100;
     const newTx: CustomerTransactionDoc = {
       _id: `tx_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
       customerId: customer._id,
       storeId,
       type: 'due',
-      amount: params.amount,
+      amount: dueAmt,
       balanceAfter: newDue,
       date: now,
       invoiceNo: params.invoiceNo,
@@ -3800,19 +3964,28 @@ export const CustomersRepo = {
     const customer = await CustomersRepo.findById(storeId, customerId);
     if (!customer) throw new Error('Customer not found.');
 
-    const paymentAmount = Math.max(0, Number(params.amount) || 0);
+    const paymentAmount = Math.max(0, Math.round((Number(params.amount) || 0) * 100) / 100);
     if (paymentAmount <= 0) throw new Error('Payment amount must be greater than zero.');
 
+    const currentDue = Math.round((Number(customer.totalDue) || 0) * 100) / 100;
+    if (currentDue <= 0) {
+      throw new Error('কাস্টমারের কোনো বকেয়া নেই।');
+    }
+    if (paymentAmount > currentDue + 0.01) {
+      throw new Error(`জমার পরিমাণ বকেয়ার (৳ ${currentDue}) চেয়ে বেশি হতে পারবে না।`);
+    }
+
+    const appliedPayment = Math.min(currentDue, paymentAmount);
     const now = new Date().toISOString();
-    const newDue = Math.max(0, (customer.totalDue || 0) - paymentAmount);
-    const newPaid = (customer.totalPaid || 0) + paymentAmount;
+    const newDue = Math.max(0, Math.round((currentDue - appliedPayment) * 100) / 100);
+    const newPaid = Math.round(((customer.totalPaid || 0) + appliedPayment) * 100) / 100;
 
     const newTx: CustomerTransactionDoc = {
       _id: `tx_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
       customerId: customer._id,
       storeId,
       type: 'payment',
-      amount: paymentAmount,
+      amount: appliedPayment,
       balanceAfter: newDue,
       date: now,
       paymentMethod: params.paymentMethod || 'Cash',
@@ -3863,11 +4036,11 @@ export const CustomersRepo = {
       note?: string;
     }
   ): Promise<CustomerDoc | null> {
-    const cleanPhone = (params.customerPhone || '').trim();
+    const cleanPhone = normalizeBdPhone(params.customerPhone);
     if (!cleanPhone && !params.customerName) return null;
 
     let customer: CustomerDoc | null = null;
-    if (cleanPhone && cleanPhone !== 'N/A') {
+    if (cleanPhone) {
       customer = await CustomersRepo.findByPhone(storeId, cleanPhone);
     }
     if (!customer && params.customerName && params.customerName !== 'Customer') {
@@ -3877,11 +4050,11 @@ export const CustomersRepo = {
 
     if (!customer) return null;
 
-    const reverseAmount = Math.max(0, Number(params.amount) || 0);
+    const reverseAmount = Math.max(0, Math.round((Number(params.amount) || 0) * 100) / 100);
     if (reverseAmount <= 0) return customer;
 
     const now = new Date().toISOString();
-    const newDue = Math.max(0, (customer.totalDue || 0) - reverseAmount);
+    const newDue = Math.max(0, Math.round(((customer.totalDue || 0) - reverseAmount) * 100) / 100);
 
     const newTx: CustomerTransactionDoc = {
       _id: `tx_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
@@ -4177,9 +4350,18 @@ export const PaymentsRepo = {
     return normalizeDoc<PaymentDoc>(newDoc);
   },
 
-  async approve(id: string, adminUser?: { id: string; name: string }): Promise<{ payment: PaymentDoc | null; store: StoreDoc | null }> {
+  async approve(
+    id: string,
+    adminUser?: { id: string; name: string },
+    options?: { skipStoreActivation?: boolean }
+  ): Promise<{ payment: PaymentDoc | null; store: StoreDoc | null }> {
     const payment = await PaymentsRepo.getById(id);
     if (!payment) return { payment: null, store: null };
+
+    if (payment.status === 'approved') {
+      const existingStore = payment.storeId ? await StoreRepo.getStore(payment.storeId) : null;
+      return { payment, store: existingStore };
+    }
 
     const reviewedAt = new Date().toISOString();
     const approvedAt = reviewedAt;
@@ -4210,7 +4392,7 @@ export const PaymentsRepo = {
     }
 
     let updatedStore: StoreDoc | null = null;
-    if (payment.storeId) {
+    if (payment.storeId && !options?.skipStoreActivation) {
       const durationMonths = Number(payment.durationMonths) || (payment.billingCycle === 'yearly' ? 12 : 1);
       updatedStore = await StoreRepo.approvePayment(
         payment.storeId,

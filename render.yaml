@@ -1,11 +1,9 @@
 services:
-  # Backend API
   - type: web
     name: shopposbd
     runtime: node
     plan: free
-    rootDir: "Shop pos/backend"
-    buildCommand: npm install
+    buildCommand: npm install && npm run build
     startCommand: npm start
     healthCheckPath: /api/health
     envVars:
@@ -17,24 +15,7 @@ services:
         sync: false
       - key: MONGODB_DB_NAME
         value: bdp
+      - key: PUBLIC_APP_URL
+        sync: false
       - key: ALLOWED_ORIGINS
-        value: "*"
-
-  # Owner POS frontend
-  - type: web
-    name: shopposbd-frontend
-    runtime: static
-    plan: free
-    rootDir: "Shop pos/owner"
-    buildCommand: npm install && npm run build
-    staticPublishPath: dist
-    envVars:
-      - key: VITE_API_URL
-        fromService:
-          type: web
-          name: shopposbd
-          property: host
-    routes:
-      - type: rewrite
-        source: /*
-        destination: /index.html
+        sync: false

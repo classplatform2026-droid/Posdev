@@ -52,8 +52,10 @@ export function getGatewayCapabilities() {
   return {
     provider: hasSslCommerz ? 'sslcommerz' : provider || 'manual',
     liveGatewayConfigured: hasSslCommerz,
+    sslcommerzEnabled: hasSslCommerz,
+    manualPendingEnabled: true,
     webhookConfigured: hasWebhookSecret,
-    supportedMethods: hasSslCommerz ? ['Gateway', 'bKash'] : ['bKash'],
+    supportedMethods: hasSslCommerz ? ['SSLCommerz', 'Gateway', 'bKash'] : ['bKash'],
     lockedMethods: [...LOCKED_PAYMENT_METHODS],
     bkashAccountNumber: ACTIVE_BKASH_ACCOUNT,
     durationDiscounts: { ...STANDARD_DURATION_DISCOUNTS },
@@ -82,7 +84,8 @@ export async function initiateStandardUpgradePayment(
   const cleanTrxId = (input.transactionId || '').trim().toUpperCase();
 
   const capabilities = getGatewayCapabilities();
-  const wantsLiveGateway = rawMethod.toLowerCase() === 'gateway' && capabilities.liveGatewayConfigured;
+  const wantsLiveGateway =
+    ['gateway', 'sslcommerz'].includes(rawMethod.toLowerCase()) && capabilities.liveGatewayConfigured;
 
   if (!wantsLiveGateway && rawMethod.toLowerCase() !== 'bkash') {
     throw new Error(
@@ -345,19 +348,25 @@ export async function processVerifiedGatewayWebhook(params: {
     throw new Error(`Paid amount (${params.amount}) is less than required plan amount (${payment.amount}).`);
   }
 
-  const result = await PaymentsRepo.approve(payment._id, {
-    id: `webhook_${params.provider}`,
-    name: `Payment Gateway (${params.provider})`,
-  });
+  const result = await PaymentsRepo.approve(
+    payment._id,
+    {
+      id: `webhook_${params.provider}`,
+      name: `Payment Gateway (${params.provider})`,
+    },
+    { skipStoreActivation: true }
+  );
 
-  if (result.store) {
-    await activateStandardSubscription(result.store._id, {
-      months: Number(payment.durationMonths) || 1,
-      paymentId: payment._id,
-      transactionReference: params.gatewayTransactionId || payment.transactionReference || payment.transactionId,
-      actor: { id: `webhook_${params.provider}`, name: `Payment Gateway (${params.provider})` },
-    });
+  let activatedStore = result.store;
+  if (payment.storeId) {
+    activatedStore =
+      (await activateStandardSubscription(payment.storeId, {
+        months: Number(payment.durationMonths) || 1,
+        paymentId: payment._id,
+        transactionReference: params.gatewayTransactionId || payment.transactionReference || payment.transactionId,
+        actor: { id: `webhook_${params.provider}`, name: `Payment Gateway (${params.provider})` },
+      })) || result.store;
   }
 
-  return { idempotent: false, verified: true, ...result };
+  return { idempotent: false, verified: true, payment: result.payment, store: activatedStore };
 }

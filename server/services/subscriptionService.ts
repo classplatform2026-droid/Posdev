@@ -245,11 +245,12 @@ export async function resolveAndSyncStoreSubscription(
       subscriptionStatus: 'expired',
       billingCycle: 'monthly',
       amount: 0,
-      staffLimit: sub?.customLimits && sub?.staffLimit !== undefined ? sub.staffLimit : PLAN_CATALOG.plan_free.limits.staff,
-      productLimit: sub?.customLimits && sub?.productLimit !== undefined ? sub.productLimit : PLAN_CATALOG.plan_free.limits.products,
-      customerLimit: sub?.customLimits && sub?.customerLimit !== undefined ? sub.customerLimit : PLAN_CATALOG.plan_free.limits.customers,
-      monthlySalesLimit: sub?.customLimits && sub?.monthlySalesLimit !== undefined ? sub.monthlySalesLimit : PLAN_CATALOG.plan_free.limits.monthlySales,
-      retentionDays: sub?.customLimits && sub?.retentionDays !== undefined ? sub.retentionDays : PLAN_CATALOG.plan_free.limits.retentionDays,
+      customLimits: false,
+      staffLimit: PLAN_CATALOG.plan_free.limits.staff,
+      productLimit: PLAN_CATALOG.plan_free.limits.products,
+      customerLimit: PLAN_CATALOG.plan_free.limits.customers,
+      monthlySalesLimit: PLAN_CATALOG.plan_free.limits.monthlySales,
+      retentionDays: PLAN_CATALOG.plan_free.limits.retentionDays,
       paymentStatus: 'free',
       downgradedAt: nowIso,
       downgradedFrom: 'Standard',
@@ -407,7 +408,7 @@ export async function getMonthlyCompletedSalesCount(
   const { monthlyKey, timezone } = getMonthRangeInTimezone(timeZone, refDate);
   const sales = await SalesRepo.getAll(storeId);
   const count = sales.filter((sale) => {
-    if (sale.status !== 'completed') return false;
+    if (sale.status !== 'completed' && sale.status !== 'partially_refunded') return false;
     const saleParts = getDatePartsInTimezone(sale.createdAt, timezone);
     return saleParts.monthlyKey === monthlyKey;
   }).length;
@@ -453,7 +454,7 @@ export async function getSubscriptionSnapshot(storeId: string): Promise<Subscrip
       : isStandard
       ? 'active'
       : sub?.subscriptionStatus === 'expired'
-      ? 'active'
+      ? 'expired'
       : 'active';
 
   return {

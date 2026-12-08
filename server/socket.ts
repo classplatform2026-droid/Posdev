@@ -11,27 +11,28 @@ import {
   checkScanRateLimit,
   recordAndMatchScan,
 } from './services/scannerBridgeService.ts';
-
-const JWT_SECRET = process.env.JWT_SECRET || 'shoppos_production_jwt_secret_key_884920';
+import { getJwtSecret } from './jwtConfig.ts';
+import { isAllowedOrigin } from './corsConfig.ts';
 
 let io: SocketIOServer | null = null;
 
 export function initSocketIO(httpServer: HttpServer): SocketIOServer {
-  const allowedOriginsEnv = process.env.ALLOWED_ORIGINS;
-
   io = new SocketIOServer(httpServer, {
-    cors: {
-      origin: (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
-        if (!origin) return callback(null, true);
-        if (allowedOriginsEnv && allowedOriginsEnv !== '*') {
-          const list = allowedOriginsEnv.split(',').map((s) => s.trim());
-          if (list.includes(origin)) return callback(null, true);
-        }
-        return callback(null, true);
-      },
-      credentials: true,
-      methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
+    allowRequest: (req, callback) => {
+      const origin = req.headers.origin;
+      const reqHost = (req.headers['x-forwarded-host'] as string | undefined) || req.headers.host;
+      callback(null, isAllowedOrigin(origin, reqHost));
     },
+    cors: ((req: any, callback: any) => {
+      const origin = req?.headers?.origin;
+      const reqHost = (req?.headers?.['x-forwarded-host'] as string | undefined) || req?.headers?.host;
+      const allowed = isAllowedOrigin(origin, reqHost);
+      callback(null, {
+        origin: allowed && origin ? origin : false,
+        credentials: true,
+        methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
+      });
+    }) as any,
     transports: ['websocket', 'polling'],
   });
 
@@ -48,7 +49,7 @@ export function initSocketIO(httpServer: HttpServer): SocketIOServer {
         return next(new Error('Authentication required: No bearer token provided'));
       }
 
-      const decoded = jwt.verify(token, JWT_SECRET) as any;
+      const decoded = jwt.verify(token, getJwtSecret()) as any;
 
       // Scoped Mobile Scanner Companion Socket Authentication
       if (decoded?.purpose === 'scanner_companion') {

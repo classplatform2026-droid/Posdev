@@ -33,10 +33,11 @@ import {
   getActiveStorePairing,
   closePairingSession,
 } from '../services/scannerBridgeService.ts';
+import { getSafeAppBaseUrl } from '../corsConfig.ts';
 
 export const posRouter = Router();
 
-posRouter.get('/system/status', async (req: AuthRequest, res: Response) => {
+posRouter.get('/system/status', authenticateToken as any, async (req: AuthRequest, res: Response) => {
   const storeId = req.user?.storeId;
   const status = getDbStatus(storeId);
   return res.json({
@@ -45,23 +46,32 @@ posRouter.get('/system/status', async (req: AuthRequest, res: Response) => {
   });
 });
 
-posRouter.post('/system/cache-clear', authenticateToken as any, async (req: AuthRequest, res: Response) => {
-  const storeId = req.user?.storeId;
-  if (storeId) {
-    cache.invalidateStores(storeId);
-    cache.invalidateProducts(storeId);
-    cache.invalidateCategories(storeId);
-    cache.invalidateSales(storeId);
-    cache.invalidateUsers(storeId);
-  } else {
-    cache.clear();
+posRouter.post(
+  '/system/cache-clear',
+  authenticateToken as any,
+  requireRole(['SuperAdmin', 'Admin', 'Owner', 'Manager']) as any,
+  async (req: AuthRequest, res: Response) => {
+    const storeId = req.user?.storeId;
+    const isPlatformAdmin = req.user?.role === 'SuperAdmin' || req.user?.role === 'Admin';
+    if (storeId) {
+      cache.invalidateStores(storeId);
+      cache.invalidateProducts(storeId);
+      cache.invalidateCategories(storeId);
+      cache.invalidateSales(storeId);
+      cache.invalidateUsers(storeId);
+      cache.invalidateCustomers(storeId);
+    } else if (isPlatformAdmin) {
+      cache.clear();
+    } else {
+      return res.status(403).json({ error: 'Store context is required to clear cache.' });
+    }
+    return res.json({
+      success: true,
+      message: 'Store cache purged. Fresh data will reload directly from MongoDB.',
+      cache: cache.getStats(),
+    });
   }
-  return res.json({
-    success: true,
-    message: 'Store cache purged. Fresh data will reload directly from MongoDB.',
-    cache: cache.getStats(),
-  });
-});
+);
 
 async function resolveStoreId(req: AuthRequest): Promise<string> {
   if (req.user?.storeId && req.user.storeId.trim()) return req.user.storeId.trim();
@@ -233,7 +243,7 @@ posRouter.post(
       if (!storeId) return res.status(400).json({ error: 'No active store found.' });
 
       const { method, transactionId, senderPhone, durationMonths, notes } = req.body || {};
-      const originUrl = `${req.protocol}://${req.get('host')}`;
+      const originUrl = getSafeAppBaseUrl(req);
 
       const result = await initiateStandardUpgradePayment({
         storeId,
@@ -293,7 +303,8 @@ posRouter.post(
   requireActiveSubscription as any,
   async (req: AuthRequest, res: Response) => {
     try {
-      const storeId = req.user!.storeId;
+      const storeId = await resolveStoreId(req);
+      if (!storeId) return res.status(400).json({ error: 'Store context is required.' });
       const { name } = req.body;
       if (!name || !name.trim()) {
         return res.status(400).json({ error: 'Category name is required.' });
@@ -324,7 +335,8 @@ posRouter.delete(
   requireActiveSubscription as any,
   async (req: AuthRequest, res: Response) => {
     try {
-      const storeId = req.user!.storeId;
+      const storeId = await resolveStoreId(req);
+      if (!storeId) return res.status(400).json({ error: 'Store context is required.' });
       const catName = decodeURIComponent(req.params.name).trim();
 
       await CategoriesRepo.delete(storeId, catName);
@@ -362,7 +374,8 @@ posRouter.get('/products', authenticateToken as any, async (req: AuthRequest, re
 });
 
 posRouter.get('/products/:id', authenticateToken as any, async (req: AuthRequest, res: Response) => {
-  const storeId = req.user!.storeId;
+  const storeId = await resolveStoreId(req);
+  if (!storeId) return res.status(400).json({ error: 'Store context is required.' });
   const targetId = req.params.id;
   const product = await cache.getOrSet(`product:${storeId}:${targetId}`, () => ProductsRepo.findById(storeId, targetId), 60000);
   if (!product) {
@@ -378,7 +391,8 @@ posRouter.post(
   requireActiveSubscription as any,
   async (req: AuthRequest, res: Response) => {
     try {
-      const storeId = req.user!.storeId;
+      const storeId = await resolveStoreId(req);
+      if (!storeId) return res.status(400).json({ error: 'Store context is required.' });
 
       const limitCheck = await assertLimitAvailable(storeId, 'products');
       if (!limitCheck.allowed) {
@@ -409,21 +423,39 @@ posRouter.post(
         color,
       } = req.body;
 
-      if (!name || price === undefined) {
+      if (!name || !String(name).trim() || price === undefined) {
         return res.status(400).json({ error: 'Product name and price are required.' });
+      }
+
+      const parsedPrice = Number(price);
+      const parsedCost = costPrice === undefined ? 0 : Number(costPrice);
+      const parsedStock = stock === undefined ? 0 : Number(stock);
+      const parsedLowStock = lowStockThreshold === undefined ? 5 : Number(lowStockThreshold);
+
+      if (
+        !Number.isFinite(parsedPrice) ||
+        parsedPrice < 0 ||
+        !Number.isFinite(parsedCost) ||
+        parsedCost < 0 ||
+        !Number.isFinite(parsedStock) ||
+        parsedStock < 0 ||
+        !Number.isFinite(parsedLowStock) ||
+        parsedLowStock < 0
+      ) {
+        return res.status(400).json({ error: 'Price, cost price, stock, and low stock threshold must be valid non-negative numbers.' });
       }
 
       const newProduct = await ProductsRepo.create({
         storeId,
-        name: name.trim(),
+        name: String(name).trim(),
         sku: sku || `SKU-${Date.now().toString().slice(-4)}`,
         barcode: barcode || Date.now().toString().slice(-8),
         category: category || 'Grocery',
         storeType: storeType || 'grocery',
-        costPrice: Number(costPrice) || 0,
-        price: Number(price) || 0,
-        stock: Number(stock) || 0,
-        lowStockThreshold: Number(lowStockThreshold) || 5,
+        costPrice: parsedCost,
+        price: parsedPrice,
+        stock: parsedStock,
+        lowStockThreshold: parsedLowStock,
         unit: unit || 'Pcs',
         iconType: iconType || 'rice',
         color: color || '#3B82F6',
@@ -455,14 +487,36 @@ posRouter.put(
   requireActiveSubscription as any,
   async (req: AuthRequest, res: Response) => {
     try {
-      const storeId = req.user!.storeId;
+      const storeId = await resolveStoreId(req);
+      if (!storeId) return res.status(400).json({ error: 'Store context is required.' });
       const targetId = req.params.id;
       const existing = await ProductsRepo.findById(storeId, targetId);
       if (!existing) {
         return res.status(404).json({ error: 'Product not found in this store.' });
       }
 
-      const updated = await ProductsRepo.update(storeId, targetId, req.body);
+      const body = req.body || {};
+      const allowedUpdates: Record<string, any> = {};
+      if (typeof body.name === 'string' && body.name.trim()) allowedUpdates.name = body.name.trim();
+      if (typeof body.sku === 'string') allowedUpdates.sku = body.sku.trim();
+      if (typeof body.barcode === 'string') allowedUpdates.barcode = body.barcode.trim();
+      if (typeof body.category === 'string' && body.category.trim()) allowedUpdates.category = body.category.trim();
+      if (typeof body.storeType === 'string' && body.storeType.trim()) allowedUpdates.storeType = body.storeType.trim();
+      if (typeof body.unit === 'string' && body.unit.trim()) allowedUpdates.unit = body.unit.trim();
+      if (typeof body.iconType === 'string' && body.iconType.trim()) allowedUpdates.iconType = body.iconType.trim();
+      if (typeof body.color === 'string' && body.color.trim()) allowedUpdates.color = body.color.trim();
+
+      for (const numField of ['price', 'costPrice', 'stock', 'lowStockThreshold'] as const) {
+        if (body[numField] !== undefined) {
+          const n = Number(body[numField]);
+          if (!Number.isFinite(n) || n < 0) {
+            return res.status(400).json({ error: `${numField} must be a valid non-negative number.` });
+          }
+          allowedUpdates[numField] = n;
+        }
+      }
+
+      const updated = await ProductsRepo.update(storeId, targetId, allowedUpdates);
       cache.invalidateProducts(storeId);
       cache.del(`product:${storeId}:${targetId}`);
 
@@ -481,43 +535,59 @@ posRouter.put(
   }
 );
 
+const adjustProductStockHandler = async (req: AuthRequest, res: Response) => {
+  try {
+    const storeId = await resolveStoreId(req);
+    if (!storeId) return res.status(400).json({ error: 'Store context is required.' });
+    const targetId = req.params.id;
+    const { stock } = req.body || {};
+
+    if (stock === undefined) {
+      return res.status(400).json({ error: 'Stock number is required.' });
+    }
+
+    const parsedStock = Number(stock);
+    if (!Number.isFinite(parsedStock) || parsedStock < 0) {
+      return res.status(400).json({ error: 'Stock must be a valid non-negative number.' });
+    }
+
+    const existing = await ProductsRepo.findById(storeId, targetId);
+    if (!existing) {
+      return res.status(404).json({ error: 'Product not found in this store.' });
+    }
+
+    const updated = await ProductsRepo.adjustStock(storeId, targetId, parsedStock);
+    cache.invalidateProducts(storeId);
+    cache.del(`product:${storeId}:${targetId}`);
+
+    await AuditRepo.log({
+      storeId,
+      userId: req.user!._id,
+      userName: req.user!.name,
+      action: 'UPDATE_STOCK',
+      details: `Adjusted stock for "${existing.name}" from ${existing.stock} to ${parsedStock} in store ${storeId}`,
+    });
+
+    return res.json({ success: true, product: updated });
+  } catch {
+    return res.status(500).json({ error: 'Failed to adjust stock.' });
+  }
+};
+
 posRouter.patch(
   '/products/:id/stock',
   authenticateToken as any,
   requirePermission('products.stock') as any,
   requireActiveSubscription as any,
-  async (req: AuthRequest, res: Response) => {
-    try {
-      const storeId = req.user!.storeId;
-      const targetId = req.params.id;
-      const { stock } = req.body;
+  adjustProductStockHandler
+);
 
-      if (stock === undefined) {
-        return res.status(400).json({ error: 'Stock number is required.' });
-      }
-
-      const existing = await ProductsRepo.findById(storeId, targetId);
-      if (!existing) {
-        return res.status(404).json({ error: 'Product not found in this store.' });
-      }
-
-      const updated = await ProductsRepo.adjustStock(storeId, targetId, Number(stock));
-      cache.invalidateProducts(storeId);
-      cache.del(`product:${storeId}:${targetId}`);
-
-      await AuditRepo.log({
-        storeId,
-        userId: req.user!._id,
-        userName: req.user!.name,
-        action: 'UPDATE_STOCK',
-        details: `Adjusted stock for "${existing.name}" from ${existing.stock} to ${stock} in store ${storeId}`,
-      });
-
-      return res.json({ success: true, product: updated });
-    } catch {
-      return res.status(500).json({ error: 'Failed to adjust stock.' });
-    }
-  }
+posRouter.post(
+  '/products/:id/stock',
+  authenticateToken as any,
+  requirePermission('products.stock') as any,
+  requireActiveSubscription as any,
+  adjustProductStockHandler
 );
 
 posRouter.delete(
@@ -527,7 +597,8 @@ posRouter.delete(
   requireActiveSubscription as any,
   async (req: AuthRequest, res: Response) => {
     try {
-      const storeId = req.user!.storeId;
+      const storeId = await resolveStoreId(req);
+      if (!storeId) return res.status(400).json({ error: 'Store context is required.' });
       const targetId = req.params.id;
 
       const existing = await ProductsRepo.findById(storeId, targetId);
@@ -576,7 +647,8 @@ posRouter.get(
   requirePermission('sales.view') as any,
   async (req: AuthRequest, res: Response) => {
     try {
-      const storeId = req.user!.storeId;
+      const storeId = await resolveStoreId(req);
+      if (!storeId) return res.status(400).json({ error: 'Store context is required.' });
       const targetId = req.params.id;
       const sale = await cache.getOrSet(`sale:${storeId}:${targetId}`, () => SalesRepo.findById(storeId, targetId), 60000);
       if (!sale) {
@@ -596,7 +668,8 @@ posRouter.post(
   requireActiveSubscription as any,
   async (req: AuthRequest, res: Response) => {
     try {
-      const storeId = req.user!.storeId;
+      const storeId = await resolveStoreId(req);
+      if (!storeId) return res.status(400).json({ error: 'Store context is required.' });
       const {
         items,
         subtotal,
@@ -610,10 +683,37 @@ posRouter.post(
         changeGiven,
         customerName,
         customerPhone,
-      } = req.body;
+      } = req.body || {};
 
-      if (!items || items.length === 0) {
+      if (!Array.isArray(items) || items.length === 0) {
         return res.status(400).json({ error: 'Cart items are required.' });
+      }
+
+      for (const it of items) {
+        const qty = Number(it?.quantity);
+        const unitPrice = Number(it?.unitPrice);
+        if (!it?.productId || !Number.isFinite(qty) || qty <= 0 || !Number.isFinite(unitPrice) || unitPrice < 0) {
+          return res.status(400).json({ error: 'Each cart item must have a valid productId, positive quantity, and non-negative unitPrice.' });
+        }
+      }
+
+      const parsedSubtotal = Number(subtotal) || 0;
+      const parsedDiscountVal = Number(discountValue) || 0;
+      const parsedDiscountAmt = Number(discountAmount) || 0;
+      const parsedTaxAmt = Number(taxAmount) || 0;
+      const parsedTotal = Number(total);
+
+      if (
+        !Number.isFinite(parsedTotal) ||
+        parsedTotal < 0 ||
+        !Number.isFinite(parsedSubtotal) ||
+        parsedSubtotal < 0 ||
+        !Number.isFinite(parsedDiscountAmt) ||
+        parsedDiscountAmt < 0 ||
+        !Number.isFinite(parsedTaxAmt) ||
+        parsedTaxAmt < 0
+      ) {
+        return res.status(400).json({ error: 'Sale amounts must be valid non-negative numbers.' });
       }
 
       const saleStatus = req.body?.status === 'cancelled' ? 'cancelled' : 'completed';
@@ -635,14 +735,14 @@ posRouter.post(
         }
 
         // If Due sale would create a brand new customer, enforce customer limit BEFORE decrementing stock
-        const isDigital = paymentMethod === 'bKash' || paymentMethod === 'Nagad';
+        const isDigital = paymentMethod === 'bKash' || paymentMethod === 'Nagad' || paymentMethod === 'Card';
         const dueAmount =
           paymentMethod === 'Due'
-            ? Number(total) || 0
+            ? parsedTotal
             : isDigital
             ? 0
-            : typeof amountReceived === 'number' && Number(amountReceived) < Number(total)
-            ? Number(total) - Number(amountReceived)
+            : typeof amountReceived === 'number' && Number(amountReceived) < parsedTotal
+            ? parsedTotal - Number(amountReceived)
             : 0;
         if (dueAmount > 0 && (customerPhone || customerName)) {
           const cleanPhone = (customerPhone || '').trim();
@@ -672,12 +772,12 @@ posRouter.post(
         invoiceNo,
         createdAt: new Date().toISOString(),
         items,
-        subtotal: Number(subtotal) || 0,
+        subtotal: parsedSubtotal,
         discountType: discountType || 'flat',
-        discountValue: Number(discountValue) || 0,
-        discountAmount: Number(discountAmount) || 0,
-        taxAmount: Number(taxAmount) || 0,
-        total: Number(total) || 0,
+        discountValue: parsedDiscountVal,
+        discountAmount: parsedDiscountAmt,
+        taxAmount: parsedTaxAmt,
+        total: parsedTotal,
         paymentMethod: paymentMethod || 'Cash',
         amountReceived: amountReceived !== undefined ? Number(amountReceived) : undefined,
         changeGiven: changeGiven !== undefined ? Number(changeGiven) : undefined,
@@ -696,7 +796,7 @@ posRouter.post(
         userId: req.user!._id,
         userName: req.user!.name,
         action: saleStatus === 'cancelled' ? 'CANCEL_SALE' : 'COMPLETE_SALE',
-        details: `${saleStatus === 'cancelled' ? 'Recorded cancelled sale' : 'Completed sale'} invoice #${invoiceNo} for amount ৳ ${total} in store ${storeId}`,
+        details: `${saleStatus === 'cancelled' ? 'Recorded cancelled sale' : 'Completed sale'} invoice #${invoiceNo} for amount ৳ ${parsedTotal} in store ${storeId}`,
       });
 
       return res.status(201).json({ success: true, sale: newSale });
@@ -715,7 +815,8 @@ posRouter.post(
   requireActiveSubscription as any,
   async (req: AuthRequest, res: Response) => {
     try {
-      const storeId = req.user!.storeId;
+      const storeId = await resolveStoreId(req);
+      if (!storeId) return res.status(400).json({ error: 'Store context is required.' });
       const { sales } = req.body;
 
       if (!Array.isArray(sales) || sales.length === 0) {
@@ -759,7 +860,7 @@ posRouter.post(
           }
 
           // If Due sale would create a brand new customer, enforce customer limit
-          const isDigital = item.paymentMethod === 'bKash' || item.paymentMethod === 'Nagad';
+          const isDigital = item.paymentMethod === 'bKash' || item.paymentMethod === 'Nagad' || item.paymentMethod === 'Card';
           const totalNum = Number(item.total) || 0;
           const dueAmount =
             item.paymentMethod === 'Due'
@@ -1089,7 +1190,8 @@ posRouter.post(
   requireActiveSubscription as any,
   async (req: AuthRequest, res: Response) => {
     try {
-      const storeId = req.user!.storeId;
+      const storeId = await resolveStoreId(req);
+      if (!storeId) return res.status(400).json({ error: 'Store context is required.' });
       const targetId = req.params.id;
       const sale = await SalesRepo.findById(storeId, targetId);
       if (!sale) {
@@ -1134,7 +1236,8 @@ posRouter.post(
   requireActiveSubscription as any,
   async (req: AuthRequest, res: Response) => {
     try {
-      const storeId = req.user!.storeId;
+      const storeId = await resolveStoreId(req);
+      if (!storeId) return res.status(400).json({ error: 'Store context is required.' });
       const targetId = req.params.id;
       const sale = await SalesRepo.findById(storeId, targetId);
       if (!sale) {
@@ -1192,7 +1295,8 @@ posRouter.post(
   requireActiveSubscription as any,
   async (req: AuthRequest, res: Response) => {
     try {
-      const storeId = req.user!.storeId;
+      const storeId = await resolveStoreId(req);
+      if (!storeId) return res.status(400).json({ error: 'Store context is required.' });
       const targetId = req.params.id;
       const sale = await SalesRepo.findById(storeId, targetId);
       if (!sale) {
@@ -1279,7 +1383,8 @@ posRouter.post(
   requirePermission('sales.refund') as any,
   async (req: AuthRequest, res: Response) => {
     try {
-      const storeId = req.user!.storeId;
+      const storeId = await resolveStoreId(req);
+      if (!storeId) return res.status(400).json({ error: 'Store context is required.' });
       const targetId = req.params.id;
       const sale = await SalesRepo.findById(storeId, targetId);
       if (!sale) {
@@ -1288,10 +1393,19 @@ posRouter.post(
       if (sale.status === 'cancelled') {
         return res.status(400).json({ error: 'This sale is already cancelled.' });
       }
+      if (sale.status === 'refunded') {
+        return res.status(400).json({ error: 'Fully refunded sales cannot be cancelled.' });
+      }
 
       const cancelled = await SalesRepo.cancel(storeId, targetId);
+      if (!cancelled) {
+        return res.status(400).json({ error: 'Failed to cancel sale.' });
+      }
+
       cache.invalidateSales(storeId);
       cache.invalidateProducts(storeId);
+      cache.invalidateCustomers(storeId);
+      cache.del(`analytics:summary:${storeId}`);
 
       await AuditRepo.log({
         storeId,

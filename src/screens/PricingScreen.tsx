@@ -152,7 +152,7 @@ export const PricingScreen: React.FC = () => {
     const activeCustCount = customers.length;
     const now = new Date();
     const monthSalesCount = sales.filter((s) => {
-      if (s.status !== 'completed') return false;
+      if (s.status !== 'completed' && s.status !== 'partially_refunded') return false;
       const d = new Date(s.createdAt);
       return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
     }).length;

@@ -16,6 +16,7 @@ import {
 import {
   recordSaleCompleted,
   recordSaleRefunded,
+  recordPartialSaleRefunded,
   getStoreSummaries,
   getAppliedEventsForStore,
   computeSaleMetrics,
@@ -105,7 +106,10 @@ export async function runRetentionForStore(
 
   const now = options.now || new Date();
   const { store, planDef } = await resolveAndSyncStoreSubscription(rawStore, { persistDowngrade: true });
-  const retentionDays = planDef.limits.retentionDays;
+  const retentionDays =
+    store.subscription?.customLimits && typeof store.subscription?.retentionDays === 'number'
+      ? Math.max(1, store.subscription.retentionDays)
+      : planDef.limits.retentionDays;
   const cutoffDate = new Date(now.getTime() - retentionDays * 86400000);
   const cutoffIso = cutoffDate.toISOString();
   const tz = validateTimezone(store.timezone);
@@ -137,8 +141,79 @@ export async function runRetentionForStore(
     for (const sale of expiringSales) {
       if (sale.status === 'completed') {
         await recordSaleCompleted(sale, tz);
+      } else if (sale.status === 'partially_refunded') {
+        await recordSaleCompleted({ ...sale, status: 'completed' }, tz);
+        for (const r of sale.refundRecords || []) {
+          await recordPartialSaleRefunded(
+            sale,
+            {
+              recordId: r.id,
+              revenueReversed: Number(r.returnAmount) || 0,
+              profitReversed: Number(r.profitReversed) || 0,
+              costRecovered: Number(r.costRecovered) || 0,
+              taxReversed: Number(r.taxReversed) || 0,
+              discountReversed: Number(r.discountReversed) || 0,
+              itemsReturned: (r.returnedItems || []).reduce((acc, it) => acc + (Number(it.quantity) || 0), 0),
+              becameFullyRefunded: Boolean(r.becameFullyRefunded),
+            },
+            tz
+          );
+        }
       } else if (sale.status === 'refunded' || sale.status === 'cancelled') {
-        await recordSaleRefunded(sale, tz);
+        if (sale.refundRecords && sale.refundRecords.length > 0) {
+          await recordSaleCompleted({ ...sale, status: 'completed' }, tz);
+          for (const r of sale.refundRecords) {
+            await recordPartialSaleRefunded(
+              sale,
+              {
+                recordId: r.id,
+                revenueReversed: Number(r.returnAmount) || 0,
+                profitReversed: Number(r.profitReversed) || 0,
+                costRecovered: Number(r.costRecovered) || 0,
+                taxReversed: Number(r.taxReversed) || 0,
+                discountReversed: Number(r.discountReversed) || 0,
+                itemsReturned: (r.returnedItems || []).reduce((acc, it) => acc + (Number(it.quantity) || 0), 0),
+                becameFullyRefunded: Boolean(r.becameFullyRefunded),
+              },
+              tz
+            );
+          }
+          if (sale.status === 'cancelled') {
+            const alreadyRefunded = Number(sale.refundedTotal) || 0;
+            const remainingRevenue = Math.max(0, roundMoney((sale.total || 0) - alreadyRefunded));
+            const prevTaxRev = sale.refundRecords.reduce((acc, r) => acc + (Number(r.taxReversed) || 0), 0);
+            const prevDiscRev = sale.refundRecords.reduce((acc, r) => acc + (Number(r.discountReversed) || 0), 0);
+            const remTax = Math.max(0, roundMoney((sale.taxAmount || 0) - prevTaxRev));
+            const remDiscount = Math.max(0, roundMoney((sale.discountAmount || 0) - prevDiscRev));
+            let remCost = 0;
+            let remItems = 0;
+            for (const item of sale.items || []) {
+              const prevRet = Math.max(0, Number(item.returnedQuantity) || 0);
+              const q = Math.max(0, (Number(item.quantity) || 0) - prevRet);
+              const unitCost = typeof item.costPrice === 'number' && item.costPrice >= 0 ? item.costPrice : 0;
+              remCost += unitCost * q;
+              remItems += q;
+            }
+            remCost = roundMoney(remCost);
+            const remProfit = roundMoney(remainingRevenue - remTax - remCost);
+            await recordPartialSaleRefunded(
+              sale,
+              {
+                recordId: `cancel_${sale._id}`,
+                revenueReversed: remainingRevenue,
+                profitReversed: remProfit,
+                costRecovered: remCost,
+                taxReversed: remTax,
+                discountReversed: remDiscount,
+                itemsReturned: remItems,
+                becameFullyRefunded: true,
+              },
+              tz
+            );
+          }
+        } else {
+          await recordSaleRefunded(sale, tz);
+        }
       }
     }
 
@@ -179,24 +254,54 @@ export async function runRetentionForStore(
         touchedDailyKeys.add(keys.dailyKey);
         touchedMonthlyKeys.add(keys.monthlyKey);
         touchedYearlyKeys.add(keys.yearlyKey);
+      } else if (sale.status === 'partially_refunded') {
+        const completedEv = eventMap.get(`${storeId}:${sale._id}:completed`);
+        if (!completedEv) {
+          throw new Error(`Summary verification failed: missing completed event for partial sale ${sale._id}.`);
+        }
+        const records = sale.refundRecords || [];
+        for (const r of records) {
+          if (!eventMap.get(`${storeId}:${sale._id}:partial:${r.id}`)) {
+            throw new Error(`Summary verification failed: missing partial refund event ${r.id} for sale ${sale._id}.`);
+          }
+        }
+        const metrics = computeSaleMetrics(sale);
+        const refundedRev = records.reduce((acc, r) => acc + (Number(r.returnAmount) || 0), 0);
+        const profitRev = records.reduce((acc, r) => acc + (Number(r.profitReversed) || 0), 0);
+        const becameFull = records.some((r) => Boolean(r.becameFullyRefunded));
+        expiringRevenue += roundMoney(metrics.revenue - refundedRev);
+        expiringProfit += roundMoney(metrics.profit - profitRev);
+        expiringTransactions += becameFull ? 0 : 1;
+        touchedDailyKeys.add(keys.dailyKey);
+        touchedMonthlyKeys.add(keys.monthlyKey);
+        touchedYearlyKeys.add(keys.yearlyKey);
       } else if (sale.status === 'refunded') {
         const completedEv = eventMap.get(`${storeId}:${sale._id}:completed`);
         const refundedEv = eventMap.get(`${storeId}:${sale._id}:refunded`);
         if (completedEv && !refundedEv) {
-          throw new Error(`Summary verification failed: refunded sale ${sale._id} is missing its reversal summary event.`);
+          const records = sale.refundRecords || [];
+          const hasAllPartial =
+            records.length > 0 && records.every((r) => Boolean(eventMap.get(`${storeId}:${sale._id}:partial:${r.id}`)));
+          if (!hasAllPartial) {
+            throw new Error(`Summary verification failed: refunded sale ${sale._id} is missing its reversal summary event.`);
+          }
         }
         if (completedEv) {
           touchedDailyKeys.add(keys.dailyKey);
           touchedMonthlyKeys.add(keys.monthlyKey);
           touchedYearlyKeys.add(keys.yearlyKey);
         }
-      }
-      // 'cancelled' sales must NOT have a net positive applied event
-      if (sale.status === 'cancelled') {
+      } else if (sale.status === 'cancelled') {
         const completedEv = eventMap.get(`${storeId}:${sale._id}:completed`);
-        const refundedEv = eventMap.get(`${storeId}:${sale._id}:refunded`);
-        if (completedEv && !refundedEv) {
-          throw new Error(`Summary verification failed: cancelled sale ${sale._id} still counted in summary.`);
+        if (completedEv) {
+          const refundedEv = eventMap.get(`${storeId}:${sale._id}:refunded`);
+          const cancelPartialEv = eventMap.get(`${storeId}:${sale._id}:partial:cancel_${sale._id}`);
+          if (!refundedEv && !cancelPartialEv) {
+            throw new Error(`Summary verification failed: cancelled sale ${sale._id} still counted in summary.`);
+          }
+          touchedDailyKeys.add(keys.dailyKey);
+          touchedMonthlyKeys.add(keys.monthlyKey);
+          touchedYearlyKeys.add(keys.yearlyKey);
         }
       }
     }
@@ -211,7 +316,10 @@ export async function runRetentionForStore(
         const matchingEvents = appliedEvents.filter((e) => e.periodKeys[periodType] === periodKey);
         const expectedRevenue = matchingEvents.reduce((acc, e) => acc + (Number(e.amount) || 0), 0);
         const expectedProfit = matchingEvents.reduce((acc, e) => acc + (Number(e.profit) || 0), 0);
-        const expectedTx = matchingEvents.reduce((acc, e) => acc + (e.eventType === 'completed' ? 1 : -1), 0);
+        const expectedTx = matchingEvents.reduce(
+          (acc, e) => acc + (typeof e.transactionsDelta === 'number' ? e.transactionsDelta : e.eventType === 'completed' ? 1 : -1),
+          0
+        );
 
         if (
           Math.abs(summaryDoc.totalRevenue - expectedRevenue) > 0.05 ||

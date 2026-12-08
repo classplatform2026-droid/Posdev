@@ -1313,7 +1313,7 @@ export const ProductsScreen: React.FC = () => {
                 <div>
                   <p className="font-bold text-amber-900">Products & Inventory Limit Reached</p>
                   <p className="mt-0.5 leading-relaxed">
-                    স্টোরে সর্বোচ্চ ৫০০টি প্রোডাক্টের লিমিট পূর্ণ হয়েছে ({products.length}/{productLimit})। নতুন পণ্য যোগ করার পূর্বে অপ্রয়োজনীয় পণ্য ডিলিট করুন অথবা এডমিনের সাথে যোগাযোগ করুন।
+                    স্টোরে সর্বোচ্চ {productLimit}টি প্রোডাক্টের লিমিট পূর্ণ হয়েছে ({products.length}/{productLimit})। নতুন পণ্য যোগ করার পূর্বে অপ্রয়োজনীয় পণ্য ডিলিট করুন অথবা এডমিনের সাথে যোগাযোগ করুন।
                   </p>
                 </div>
               </div>

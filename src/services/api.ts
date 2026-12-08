@@ -223,6 +223,13 @@ async function request<T>(endpoint: string, options: RequestInit = {}, ttlMs = 0
       invalidateClientCache('/api/subscription');
       invalidateClientCache('/api/analytics/profit');
       invalidateClientCache('/api/store');
+    } else if (endpoint.startsWith('/api/offline')) {
+      invalidateClientCache('/api/sales');
+      invalidateClientCache('/api/products');
+      invalidateClientCache('/api/customers');
+      invalidateClientCache('/api/store');
+      invalidateClientCache('/api/subscription');
+      invalidateClientCache('/api/analytics');
     }
   }
 
@@ -515,7 +522,7 @@ export const api = {
 
   async adjustStock(id: string, stock: number): Promise<{ product: Product }> {
     const data = await request<{ product: any }>(`/api/products/${id}/stock`, {
-      method: 'POST',
+      method: 'PATCH',
       body: JSON.stringify({ stock }),
     });
     return {
@@ -536,6 +543,7 @@ export const api = {
     const data = await request<{ sales: any[] }>('/api/sales', {}, 15000);
     const normalized: Sale[] = data.sales.map((s) => ({
       id: s._id || s.id,
+      storeId: s.storeId,
       invoiceNo: s.invoiceNo,
       createdAt: s.createdAt,
       items: s.items,
@@ -548,10 +556,15 @@ export const api = {
       paymentMethod: s.paymentMethod,
       amountReceived: s.amountReceived,
       changeGiven: s.changeGiven,
+      cashierId: s.cashierId,
       cashierName: s.cashierName,
       customerName: s.customerName,
       customerPhone: s.customerPhone,
       status: s.status,
+      refundedTotal: s.refundedTotal,
+      refundRecords: s.refundRecords,
+      exchangeFromInvoiceNo: s.exchangeFromInvoiceNo,
+      exchangeCreditAmount: s.exchangeCreditAmount,
     }));
     return { sales: normalized };
   },
@@ -942,6 +955,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ text }),
     });
+  },
+
+  async pingHealth(): Promise<{ status: string }> {
+    return request<{ status: string }>('/api/health', {}, 0);
   },
 
   async getDbStatus(): Promise<DbStatusResponse> {

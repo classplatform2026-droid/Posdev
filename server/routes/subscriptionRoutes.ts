@@ -16,6 +16,7 @@ import {
   verifyWebhookSignature,
   processVerifiedGatewayWebhook,
 } from '../services/paymentAdapter.ts';
+import { getSafeAppBaseUrl } from '../corsConfig.ts';
 
 export const subscriptionRouter = Router();
 
@@ -85,7 +86,7 @@ subscriptionRouter.post(
       }
 
       const { method, transactionId, senderPhone, durationMonths, notes } = req.body || {};
-      const originUrl = `${req.protocol}://${req.get('host')}`;
+      const originUrl = getSafeAppBaseUrl(req);
 
       const result = await initiateStandardUpgradePayment({
         storeId,
@@ -145,7 +146,7 @@ subscriptionRouter.post('/payments/webhook/:provider', async (req: Request, res:
     }
 
     const signature = (req.headers['x-webhook-signature'] || req.headers['x-signature'] || '') as string;
-    const rawBody = JSON.stringify(req.body || {});
+    const rawBody = typeof (req as any).rawBody === 'string' ? (req as any).rawBody : JSON.stringify(req.body || {});
     if (!verifyWebhookSignature(rawBody, signature)) {
       return res.status(401).json({ error: 'Invalid webhook signature.', code: 'INVALID_SIGNATURE' });
     }

@@ -11,6 +11,8 @@ import {
   ProductsRepo,
   CustomersRepo,
   SalesRepo,
+  UsersRepo,
+  PaymentsRepo,
   buildStoreQuery,
 } from '../server/db.ts';
 import { cache } from '../server/cache.ts';
@@ -209,7 +211,13 @@ describe('POS Pricing, Subscription Limits, Permanent Summary & Retention Suite'
       }
     }
     const app = express();
-    app.use(express.json());
+    app.use(
+      express.json({
+        verify: (req: any, _res, buf) => {
+          req.rawBody = buf.toString('utf8');
+        },
+      })
+    );
     app.use('/api/auth', authRouter);
     app.use('/api/admin', adminRouter);
     app.use('/api', subscriptionRouter);
@@ -793,5 +801,258 @@ describe('POS Pricing, Subscription Limits, Permanent Summary & Retention Suite'
       assert.equal(bkashRes.body.payment.durationMonths, c.months);
       assert.equal(bkashRes.body.payment.amount, c.expectedAmount);
     }
+  });
+
+  test('15. Partial refund -> cancel remaining reverses full remaining due and reconciles retention/summaries', async () => {
+    const { store, token } = await createTestShop({ name: 'Refund Cancel Recon Shop', plan: 'Standard' });
+    const [prod] = await bulkSeedProducts(store._id, 1, 'rcr');
+    const customerPhone = '01755001122';
+
+    // Create a Due sale of 2 units @ 100 = 200
+    const saleRes = await apiJson('/api/sales', token, {
+      method: 'POST',
+      body: JSON.stringify({
+        items: [{ productId: prod._id, productName: prod.name, quantity: 2, unitPrice: 100, totalPrice: 200 }],
+        subtotal: 200,
+        discountType: 'flat',
+        discountValue: 0,
+        discountAmount: 0,
+        taxAmount: 0,
+        total: 200,
+        paymentMethod: 'Due',
+        amountReceived: 0,
+        changeGiven: 0,
+        customerName: 'Due Buyer',
+        customerPhone,
+      }),
+    });
+    assert.equal(saleRes.status, 201);
+    const saleId = saleRes.body.sale._id;
+
+    let customer = await CustomersRepo.findByPhone(store._id, customerPhone);
+    assert.ok(customer);
+    assert.equal(customer!.totalDue, 200);
+
+    // Partial refund 1 unit (100)
+    const partRes = await apiJson(`/api/sales/${saleId}/partial-refund`, token, {
+      method: 'POST',
+      body: JSON.stringify({
+        returnedItems: [{ productId: prod._id, quantity: 1 }],
+        note: 'Partial return 1',
+      }),
+    });
+    assert.equal(partRes.status, 200);
+    assert.equal(partRes.body.sale.status, 'partially_refunded');
+
+    customer = await CustomersRepo.findByPhone(store._id, customerPhone);
+    assert.equal(customer!.totalDue, 100);
+
+    // Cancel remaining partially refunded sale -> should restore remaining stock & reverse remaining 100 due
+    const cancelRes = await apiJson(`/api/sales/${saleId}/cancel`, token, { method: 'POST' });
+    assert.equal(cancelRes.status, 200);
+    assert.equal(cancelRes.body.sale.status, 'cancelled');
+
+    customer = await CustomersRepo.findByPhone(store._id, customerPhone);
+    assert.equal(customer!.totalDue, 0);
+
+    const updatedProd = await ProductsRepo.findById(store._id, prod._id);
+    assert.equal(updatedProd!.stock, 500);
+
+    // Analytics must show 0 revenue / 0 net transactions
+    const analytics = await getDashboardAnalytics(store._id);
+    assert.equal(analytics.allTime.totalTransactions, 0);
+    assert.equal(analytics.allTime.totalRevenue, 0);
+  });
+
+  test('16. Sequential numeric invoice numbers ignore OFF-* offline IDs and never reset', async () => {
+    const { store } = await createTestShop({ name: 'Invoice Seq Shop', plan: 'Standard' });
+    const [prod] = await bulkSeedProducts(store._id, 1, 'inv');
+
+    await SalesRepo.create({
+      storeId: store._id,
+      invoiceNo: 'OFF-99999999',
+      createdAt: new Date().toISOString(),
+      items: [{ productId: prod._id, productName: prod.name, quantity: 1, unitPrice: 100, totalPrice: 100, costPrice: 60 }],
+      subtotal: 100,
+      discountType: 'flat',
+      discountValue: 0,
+      discountAmount: 0,
+      taxAmount: 0,
+      total: 100,
+      paymentMethod: 'Cash',
+      cashierName: 'Owner',
+      status: 'completed',
+    });
+
+    const first = await SalesRepo.generateNextInvoiceNo(store._id);
+    const second = await SalesRepo.generateNextInvoiceNo(store._id);
+    assert.match(first, /^\d{1,8}$/);
+    assert.match(second, /^\d{1,8}$/);
+    assert.equal(Number(second), Number(first) + 1);
+  });
+
+  test('17. /api/system/status requires JWT and PUT /products protects storeId & rejects invalid prices', async () => {
+    const unauthStatus = await apiJson('/api/system/status');
+    assert.equal(unauthStatus.status, 401);
+
+    const { store, token } = await createTestShop({ name: 'Product Guard Shop', plan: 'Standard' });
+    const [prod] = await bulkSeedProducts(store._id, 1, 'pg');
+
+    const badCreate = await apiJson('/api/products', token, {
+      method: 'POST',
+      body: JSON.stringify({ name: 'Bad Price', price: -50, stock: 5 }),
+    });
+    assert.equal(badCreate.status, 400);
+
+    const massAssignPut = await apiJson(`/api/products/${prod._id}`, token, {
+      method: 'PUT',
+      body: JSON.stringify({
+        name: 'Updated Safe Name',
+        storeId: 'evil_other_store',
+        isArchived: true,
+        price: 120,
+      }),
+    });
+    assert.equal(massAssignPut.status, 200);
+    assert.equal(massAssignPut.body.product.storeId, store._id);
+    assert.equal(massAssignPut.body.product.isArchived, false);
+    assert.equal(massAssignPut.body.product.price, 120);
+  });
+
+  test('18. Expired custom-limits subscription restores Free plan limits and clears customLimits', async () => {
+    const { store } = await createTestShop({ name: 'Custom Limits Expire Shop', plan: 'Standard' });
+    await StoreRepo.updateStore(store._id, {
+      subscription: {
+        ...store.subscription,
+        plan: 'Standard',
+        planId: 'plan_standard',
+        status: 'active',
+        subscriptionStatus: 'active',
+        productLimit: 999,
+        customerLimit: 888,
+        retentionDays: 200,
+        customLimits: true,
+        expiryDate: new Date(Date.now() - 86400000).toISOString(),
+      },
+    });
+
+    const expiredStore = await StoreRepo.expireSubscription(store._id);
+    assert.ok(expiredStore);
+    assert.equal(expiredStore!.subscription.plan, 'Free');
+    assert.equal(expiredStore!.subscription.customLimits, false);
+    assert.equal(expiredStore!.subscription.productLimit, 120);
+    assert.equal(expiredStore!.subscription.customerLimit, 30);
+    assert.equal(expiredStore!.subscription.retentionDays, 60);
+  });
+
+  test('19. Payment approval is idempotent and rawBody webhook signature verification succeeds with valid secret', async () => {
+    const { store } = await createTestShop({ name: 'Pay Idemp Shop', plan: 'Free' });
+    const payment = await PaymentsRepo.create({
+      storeId: store._id,
+      storeName: store.name,
+      ownerName: 'Owner',
+      ownerPhone: store.phone,
+      planName: 'Standard',
+      plan: 'Standard',
+      billingCycle: 'monthly',
+      durationMonths: 3,
+      transactionId: `TRX-IDEMP-${Date.now()}`,
+      amount: 1097,
+      method: 'bKash',
+      status: 'pending',
+      submittedAt: new Date().toISOString(),
+    });
+
+    const firstApprove = await PaymentsRepo.approve(payment._id, { id: 'adm1', name: 'Admin' });
+    const expiryAfterFirst = firstApprove.store?.subscription.expiryDate;
+    assert.ok(expiryAfterFirst);
+
+    const secondApprove = await PaymentsRepo.approve(payment._id, { id: 'adm1', name: 'Admin' });
+    assert.equal(secondApprove.store?.subscription.expiryDate, expiryAfterFirst);
+
+    // Webhook HTTP check with valid HMAC over raw body
+    const trxWh = `TRX-WH-${Date.now()}`;
+    await PaymentsRepo.create({
+      storeId: store._id,
+      storeName: store.name,
+      ownerName: 'Owner',
+      ownerPhone: store.phone,
+      planName: 'Standard',
+      plan: 'Standard',
+      billingCycle: 'monthly',
+      durationMonths: 1,
+      transactionId: trxWh,
+      transactionReference: trxWh,
+      amount: 399,
+      method: 'bKash',
+      status: 'pending',
+      submittedAt: new Date().toISOString(),
+    });
+    const prevSecret = process.env.PAYMENT_GATEWAY_WEBHOOK_SECRET;
+    process.env.PAYMENT_GATEWAY_WEBHOOK_SECRET = 'webhook_raw_secret';
+    try {
+      const bodyStr = JSON.stringify({
+        transactionReference: trxWh,
+        amount: 399,
+        status: 'VALID',
+      });
+      const sig = crypto.createHmac('sha256', 'webhook_raw_secret').update(bodyStr).digest('hex');
+      const okWebhook = await apiJson('/api/payments/webhook/sslcommerz', undefined, {
+        method: 'POST',
+        headers: { 'x-webhook-signature': sig },
+        body: bodyStr,
+      });
+      assert.equal(okWebhook.status, 200);
+      assert.equal(okWebhook.body.verified, true);
+    } finally {
+      if (prevSecret === undefined) delete process.env.PAYMENT_GATEWAY_WEBHOOK_SECRET;
+      else process.env.PAYMENT_GATEWAY_WEBHOOK_SECRET = prevSecret;
+    }
+  });
+
+  test('20. DELETE /api/admin/stores/:id requires valid administrator password', async () => {
+    const { store } = await createTestShop({ name: 'Admin Delete Guard Shop', plan: 'Free' });
+    const adminUser = await UsersRepo.findByEmail('admin@shoppos.com');
+    assert.ok(adminUser);
+    const adminToken = generateToken(adminUser!);
+
+    const missingPw = await apiJson(`/api/admin/stores/${store._id}`, adminToken, {
+      method: 'DELETE',
+      body: JSON.stringify({}),
+    });
+    assert.equal(missingPw.status, 400);
+
+    const wrongPw = await apiJson(`/api/admin/stores/${store._id}`, adminToken, {
+      method: 'DELETE',
+      body: JSON.stringify({ adminPassword: 'definitely_wrong_password' }),
+    });
+    assert.equal(wrongPw.status, 403);
+  });
+
+  test('21. UsersRepo.create never persists plaintext password/pin and omits hashes from response', async () => {
+    const { store } = await createTestShop({ name: 'User Sanitize Shop', plan: 'Standard' });
+    const created: any = await UsersRepo.create({
+      storeId: store._id,
+      name: 'Safe Staff',
+      email: `safe_staff_${Date.now()}@shoppos-test.local`,
+      phone: '01812345678',
+      role: 'Cashier',
+      passwordHash: '$2b$10$abcdefghijklmnopqrstuv',
+      pinHash: '$2b$10$zyxwvutsrqponmlkjihgfe',
+      status: 'active',
+      password: 'plaintext_should_not_persist',
+      pin: '9999',
+    } as any);
+
+    assert.equal(created.password, undefined);
+    assert.equal(created.pin, undefined);
+    assert.equal(created.passwordHash, undefined);
+    assert.equal(created.pinHash, undefined);
+
+    const loaded: any = await UsersRepo.findById(created._id);
+    assert.ok(loaded);
+    assert.equal(loaded.password, undefined);
+    assert.equal(loaded.pin, undefined);
+    assert.equal(loaded.passwordHash, '$2b$10$abcdefghijklmnopqrstuv');
   });
 });

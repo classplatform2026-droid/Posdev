@@ -16,6 +16,8 @@ import { runSubscriptionMigrations } from './server/migrations.ts';
 import { processAllExpiredSubscriptions } from './server/services/subscriptionService.ts';
 import { runRetentionSweep } from './server/services/retentionService.ts';
 
+import { isAllowedOrigin } from './server/corsConfig.ts';
+
 async function startServer() {
   console.log('[ShopPOS Server] Initializing MongoDB persistence & collections...');
   await initDatabase();
@@ -30,30 +32,20 @@ async function startServer() {
 
   const PORT = parseInt(process.env.PORT || '3000', 10);
   const isProd = process.env.NODE_ENV === 'production';
-  const allowedOriginsEnv = process.env.ALLOWED_ORIGINS;
 
-  const originHandler = (
-    origin: string | undefined,
-    callback: (err: Error | null, allow?: boolean) => void
-  ) => {
-    if (!origin) return callback(null, true);
-    if (allowedOriginsEnv && allowedOriginsEnv !== '*') {
-      const list = allowedOriginsEnv.split(',').map((s) => s.trim());
-      if (list.includes(origin)) {
-        return callback(null, true);
-      }
-    }
-    return callback(null, true);
-  };
-
-  // Universal preflight handler
   app.use((req, res, next) => {
     const origin = req.headers.origin;
+    const reqHost = (req.headers['x-forwarded-host'] as string | undefined) || req.headers.host;
+    if (origin && !isAllowedOrigin(origin, reqHost)) {
+      if (req.method === 'OPTIONS') {
+        return res.status(403).json({ error: 'Origin not allowed by CORS policy.' });
+      }
+      return next();
+    }
     if (origin) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Access-Control-Allow-Credentials', 'true');
-    } else {
-      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Vary', 'Origin');
     }
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, PATCH, OPTIONS');
     res.setHeader(
@@ -69,11 +61,16 @@ async function startServer() {
   });
 
   app.use(
-    cors({
-      origin: true,
-      credentials: true,
-      methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-      allowedHeaders: ['Content-Type, Authorization, X-Requested-With, Accept, Origin, Cache-Control, Pragma'].join(',').split(',').map((s) => s.trim()),
+    cors((req, callback) => {
+      const origin = req.headers.origin;
+      const reqHost = (req.headers['x-forwarded-host'] as string | undefined) || req.headers.host;
+      const allowed = isAllowedOrigin(origin, reqHost);
+      callback(null, {
+        origin: allowed && origin ? origin : false,
+        credentials: true,
+        methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
+        allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'Origin', 'Cache-Control', 'Pragma'],
+      });
     })
   );
 
@@ -84,7 +81,12 @@ async function startServer() {
     next();
   });
 
-  app.use(express.json({ limit: '10mb' }));
+  const captureRawBody = (req: express.Request, _res: express.Response, buf: Buffer) => {
+    (req as any).rawBody = buf.toString('utf8');
+  };
+
+  app.use(express.json({ limit: '10mb', verify: captureRawBody }));
+  app.use(express.urlencoded({ extended: true, limit: '10mb', verify: captureRawBody }));
 
   app.get('/api/health', (_req, res) => {
     res.json({

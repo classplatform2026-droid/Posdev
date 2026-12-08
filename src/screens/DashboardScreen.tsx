@@ -418,7 +418,7 @@ export const DashboardScreen: React.FC = () => {
       matching: Sale[],
       isHighlight: boolean
     ): ChartPoint => {
-      const salesSum = matching.reduce((acc, s) => acc + (s.total || 0), 0);
+      const salesSum = matching.reduce((acc, s) => acc + getSaleNetTotal(s), 0);
       const profitSum = Math.round(matching.reduce((acc, s) => acc + calcSaleProfit(s), 0));
       return {
         id,
@@ -646,7 +646,7 @@ export const DashboardScreen: React.FC = () => {
       Card: { total: 0, count: 0, color: '#0EA5E9', dotClass: 'bg-sky-500' },
     };
 
-    if (summaryBucketForFilter && summaryBucketForFilter.totalRevenue >= filteredSales.reduce((a, s) => a + (s.total || 0), 0)) {
+    if (summaryBucketForFilter && summaryBucketForFilter.totalRevenue >= filteredSales.reduce((a, s) => a + getSaleNetTotal(s), 0)) {
       Object.entries(summaryBucketForFilter.paymentBreakdown || {}).forEach(([method, total]) => {
         const m = method || 'Cash';
         if (!stats[m]) {
@@ -661,7 +661,7 @@ export const DashboardScreen: React.FC = () => {
         if (!stats[m]) {
           stats[m] = { total: 0, count: 0, color: '#64748B', dotClass: 'bg-slate-500' };
         }
-        stats[m].total += s.total || 0;
+        stats[m].total += getSaleNetTotal(s);
         stats[m].count += 1;
       });
     }
@@ -706,10 +706,14 @@ export const DashboardScreen: React.FC = () => {
     const countMap = new Map<string, { qty: number; revenue: number }>();
     filteredSales.forEach((sale) => {
       sale.items?.forEach((item) => {
+        const origQty = item.quantity || 1;
+        const activeQty = Math.max(0, origQty - (item.returnedQuantity || 0));
+        if (activeQty <= 0) return;
+        const activeRevenue = (activeQty / origQty) * (item.totalPrice || item.unitPrice * origQty);
         const existing = countMap.get(item.productId) || { qty: 0, revenue: 0 };
         countMap.set(item.productId, {
-          qty: existing.qty + (item.quantity || 1),
-          revenue: existing.revenue + (item.totalPrice || item.unitPrice * (item.quantity || 1)),
+          qty: existing.qty + activeQty,
+          revenue: existing.revenue + activeRevenue,
         });
       });
     });
@@ -1371,15 +1375,31 @@ export const DashboardScreen: React.FC = () => {
                   <div className="flex items-center gap-3 shrink-0">
                     <div className="text-right">
                       <span className="text-xs sm:text-sm font-mono tabular-nums font-bold text-slate-900 block">
-                        {storeInfo.currency} {sale.total.toLocaleString()}
+                        {storeInfo.currency} {getSaleNetTotal(sale).toLocaleString()}
                       </span>
-                      <span
-                        className={`text-[10px] font-semibold ${
-                          sale.status === 'refunded' ? 'text-rose-600' : 'text-emerald-600'
-                        }`}
-                      >
-                        {sale.status === 'refunded' ? 'রিফান্ড' : 'পরিশোধিত'}
-                      </span>
+                      {(() => {
+                        const isPartialPay =
+                          sale.paymentMethod !== 'Due' &&
+                          typeof sale.amountReceived === 'number' &&
+                          sale.amountReceived < getSaleNetTotal(sale);
+                        const label =
+                          sale.status === 'refunded'
+                            ? 'রিফান্ড'
+                            : sale.status === 'partially_refunded'
+                            ? 'আংশিক রিফান্ড'
+                            : sale.paymentMethod === 'Due'
+                            ? 'বাকি'
+                            : isPartialPay
+                            ? 'আংশিক পরিশোধ'
+                            : 'পরিশোধিত';
+                        const cls =
+                          sale.status === 'refunded' || sale.paymentMethod === 'Due'
+                            ? 'text-rose-600'
+                            : sale.status === 'partially_refunded' || isPartialPay
+                            ? 'text-amber-600'
+                            : 'text-emerald-600';
+                        return <span className={`text-[10px] font-semibold ${cls}`}>{label}</span>;
+                      })()}
                     </div>
                     <ExternalLink className="w-3.5 h-3.5 text-slate-300 group-hover:text-blue-600 transition-colors" />
                   </div>

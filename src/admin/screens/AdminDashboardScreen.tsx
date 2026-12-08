@@ -17,6 +17,7 @@ import { api } from '../../services/api';
 interface AdminDashboardScreenProps {
   searchQuery?: string;
   onNavigateToShops: (shopId?: string) => void;
+  onCreateShop?: () => void;
   onNavigateToBilling: (subTab?: 'payments' | 'plans') => void;
   onNavigateToSupport: () => void;
   onNavigateToRequests?: () => void;
@@ -28,6 +29,7 @@ interface AdminDashboardScreenProps {
 export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
   searchQuery = '',
   onNavigateToShops,
+  onCreateShop,
   onNavigateToBilling,
   onNavigateToSupport,
   onNavigateToRequests,
@@ -105,7 +107,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => onNavigateToShops()}
+            onClick={() => (onCreateShop ? onCreateShop() : onNavigateToShops())}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
@@ -199,28 +201,34 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
           </p>
         </button>
 
-        <button
-          type="button"
-          onClick={() =>
-            (stats.pendingAccountRequests || 0) > 0 && onNavigateToRequests
-              ? onNavigateToRequests()
-              : pendingPayments.length > 0
-                ? onNavigateToBilling('payments')
-                : onNavigateToSupport()
-          }
-          className="p-4 sm:p-5 text-left hover:bg-slate-50/70 transition-colors cursor-pointer"
-        >
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Needs Attention</span>
-            <Clock className="w-4 h-4 text-amber-600" />
-          </div>
-          <div className="mt-2 text-2xl font-bold text-slate-900 font-mono tabular-nums">
-            {pendingPayments.length + (stats.openTickets || 0) + (stats.pendingAccountRequests || 0)}
-          </div>
-          <p className="mt-1 text-[11px] text-slate-500 font-mono tabular-nums">
-            {stats.pendingAccountRequests || 0} requests · {pendingPayments.length} payments · {stats.openTickets || 0} tickets
-          </p>
-        </button>
+        {(() => {
+          const pendingPaymentsCount =
+            typeof stats.pendingPayments === 'number' ? stats.pendingPayments : pendingPayments.length;
+          return (
+            <button
+              type="button"
+              onClick={() =>
+                (stats.pendingAccountRequests || 0) > 0 && onNavigateToRequests
+                  ? onNavigateToRequests()
+                  : pendingPaymentsCount > 0
+                    ? onNavigateToBilling('payments')
+                    : onNavigateToSupport()
+              }
+              className="p-4 sm:p-5 text-left hover:bg-slate-50/70 transition-colors cursor-pointer"
+            >
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>Needs Attention</span>
+                <Clock className="w-4 h-4 text-amber-600" />
+              </div>
+              <div className="mt-2 text-2xl font-bold text-slate-900 font-mono tabular-nums">
+                {pendingPaymentsCount + (stats.openTickets || 0) + (stats.pendingAccountRequests || 0)}
+              </div>
+              <p className="mt-1 text-[11px] text-slate-500 font-mono tabular-nums">
+                {stats.pendingAccountRequests || 0} requests · {pendingPaymentsCount} payments · {stats.openTickets || 0} tickets
+              </p>
+            </button>
+          );
+        })()}
       </div>
 
       {/* Main Split Queues */}
