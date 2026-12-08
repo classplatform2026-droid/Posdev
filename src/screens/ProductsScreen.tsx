@@ -24,11 +24,13 @@ import {
   Crown,
 } from 'lucide-react';
 import { usePos } from '../context/PosContext';
+import { useScannerBridge } from '../context/ScannerBridgeContext';
 import { ProductThumb } from '../components/ProductThumb';
 import { Product } from '../types';
 import { PRODUCT_ICON_OPTIONS, ProductIconOption } from '../data/productIcons';
 import { BarcodeScannerModal } from '../components/BarcodeScannerModal';
 import { BarcodePrintModal } from '../components/BarcodePrintModal';
+import { playSound } from '../utils/sound';
 
 const COMMON_UNITS = ['Pcs', 'Kg', 'Gram', 'Ltr', 'Packet', 'Box', 'Dozen', 'Pair'];
 
@@ -114,6 +116,18 @@ export const ProductsScreen: React.FC = () => {
     title: string;
     message: string;
   } | null>(null);
+  const [liveScanNotice, setLiveScanNotice] = useState<{
+    code: string;
+    sourceLabel: string;
+    previousCode: string;
+  } | null>(null);
+
+  const {
+    registerTargetHandler,
+    pendingNewProductBarcode,
+    setPendingNewProductBarcode,
+    isPhoneConnected,
+  } = useScannerBridge();
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -242,8 +256,69 @@ export const ProductsScreen: React.FC = () => {
     setFormIconType('box');
     setFormColor('#64748B');
     setShowMoreOptions(false);
+    setLiveScanNotice(null);
     setAddEditModalOpen(true);
   };
+
+  // Pre-open Add Product Modal when coming from POS "নতুন পণ্য হিসেবে যোগ করুন"
+  React.useEffect(() => {
+    if (!pendingNewProductBarcode) return;
+    const codeToPrefill = pendingNewProductBarcode;
+    setPendingNewProductBarcode(null);
+
+    if (isLimitReached) {
+      setUpgradePromptModal({
+        title: 'Product Catalog Limit Reached',
+        message: `You are using ${activeProductCount} of ${productLimit} allowed active products on your ${subscriptionSnapshot?.planName || 'Free'} plan. Upgrade to Standard (৳399/month) to manage up to 500 products.`,
+      });
+      return;
+    }
+
+    setEditingProduct(null);
+    setFormName('');
+    setFormCategory(productCategoryOptions[0] || 'Grocery');
+    setFormPrice('100');
+    setFormStock('20');
+    setFormCostPrice('70');
+    setFormUnit('Pcs');
+    setFormBarcode(codeToPrefill);
+    setFormThreshold('5');
+    setFormIconType('box');
+    setFormColor('#64748B');
+    setShowMoreOptions(false);
+    setLiveScanNotice({
+      code: codeToPrefill,
+      sourceLabel: 'POS স্ক্যান থেকে বসানো হয়েছে',
+      previousCode: '',
+    });
+    setAddEditModalOpen(true);
+  }, [
+    pendingNewProductBarcode,
+    setPendingNewProductBarcode,
+    isLimitReached,
+    activeProductCount,
+    productLimit,
+    subscriptionSnapshot?.planName,
+    productCategoryOptions,
+  ]);
+
+  // Capture live scans from Connected Mobile or USB Keyboard-Wedge while Add/Edit Product Modal is open
+  React.useEffect(() => {
+    if (!addEditModalOpen || scannerModalOpen) return;
+    return registerTargetHandler('product_form', (ev) => {
+      playSound('beep');
+      setFormBarcode((prev) => {
+        const previousCode = prev && prev !== ev.barcode ? prev : '';
+        setLiveScanNotice({
+          code: ev.barcode,
+          sourceLabel: ev.source === 'mobile_bridge' ? `মোবাইল (${ev.deviceLabel})` : 'USB স্ক্যানার',
+          previousCode,
+        });
+        return ev.barcode;
+      });
+      showToast(`বারকোড স্ক্যান হয়েছে: ${ev.barcode}`);
+    });
+  }, [addEditModalOpen, scannerModalOpen, registerTargetHandler]);
 
   const handleOpenBarcodePrint = (product: Product) => {
     if (!barcodePrintingAllowed) {
@@ -269,6 +344,7 @@ export const ProductsScreen: React.FC = () => {
     setFormIconType(product.iconType || 'box');
     setFormColor(product.color || '#64748B');
     setShowMoreOptions(false);
+    setLiveScanNotice(null);
     setAddEditModalOpen(true);
   };
 
@@ -1470,7 +1546,7 @@ export const ProductsScreen: React.FC = () => {
                       className="text-[11px] font-semibold text-blue-600 hover:text-blue-700 flex items-center gap-1 cursor-pointer transition-colors"
                     >
                       <ScanBarcode className="w-3.5 h-3.5 text-blue-600" />
-                      <span>স্ক্যান</span>
+                      <span>{isPhoneConnected ? 'ফোন সংযুক্ত · স্ক্যান' : 'স্ক্যান / মোবাইল ব্রিজ'}</span>
                     </button>
                   </div>
                   <div className="relative flex items-center">
@@ -1479,19 +1555,43 @@ export const ProductsScreen: React.FC = () => {
                       type="text"
                       value={formBarcode}
                       onChange={(e) => setFormBarcode(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                        }
+                      }}
                       placeholder="বারকোড বা স্ক্যান করুন..."
                       className="w-full pl-9 pr-9 py-2 bg-slate-50 focus:bg-white border border-slate-200 rounded-xl text-xs sm:text-sm font-mono focus:outline-none focus:ring-1 focus:ring-blue-500"
                     />
                     <button
                       type="button"
                       onClick={() => setScannerModalOpen(true)}
-                      aria-label="ক্যামেরা বারকোড স্ক্যানার"
-                      title="ক্যামেরা বারকোড স্ক্যানার"
+                      aria-label="বারকোড স্ক্যানার ও মোবাইল ব্রিজ"
+                      title="বারকোড স্ক্যানার ও মোবাইল ব্রিজ"
                       className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
                     >
                       <ScanBarcode className="w-4 h-4" />
                     </button>
                   </div>
+                  {liveScanNotice && (
+                    <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1">
+                      <span className="truncate">
+                        {liveScanNotice.sourceLabel}: <strong className="font-mono">{liveScanNotice.code}</strong>
+                      </span>
+                      {liveScanNotice.previousCode && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFormBarcode(liveScanNotice.previousCode);
+                            setLiveScanNotice(null);
+                          }}
+                          className="font-bold text-emerald-800 hover:underline shrink-0 cursor-pointer"
+                        >
+                          পূর্বের কোড ফেরান
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
 

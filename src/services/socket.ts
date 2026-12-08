@@ -131,6 +131,18 @@ export function connectSocket(token: string) {
     notifyListeners('ADMIN_NOTICE', data);
   });
 
+  socket.on('SCANNER_BARCODE_RECEIVED', (data: any) => {
+    notifyListeners('SCANNER_BARCODE_RECEIVED', data);
+  });
+
+  socket.on('SCANNER_DEVICE_CONNECTED', (data: any) => {
+    notifyListeners('SCANNER_DEVICE_CONNECTED', data);
+  });
+
+  socket.on('SCANNER_DEVICE_DISCONNECTED', (data: any) => {
+    notifyListeners('SCANNER_DEVICE_DISCONNECTED', data);
+  });
+
   return socket;
 }
 
@@ -140,6 +152,49 @@ export function disconnectSocket() {
     socket = null;
     currentToken = null;
   }
+}
+
+export interface CompanionSocketCallbacks {
+  onConnect?: () => void;
+  onDisconnect?: (reason: string) => void;
+  onConnectError?: (message: string) => void;
+  onSessionClosed?: (message: string) => void;
+}
+
+export function connectCompanionSocket(
+  scannerToken: string,
+  callbacks: CompanionSocketCallbacks
+): Socket {
+  const baseUrl = getApiBaseUrl();
+  const url = baseUrl || (typeof window !== 'undefined' ? window.location.origin : '');
+
+  const companionSocket = io(url, {
+    auth: { token: scannerToken },
+    transports: ['websocket', 'polling'],
+    reconnection: true,
+    reconnectionAttempts: Infinity,
+    reconnectionDelay: 1000,
+    reconnectionDelayMax: 4000,
+    timeout: 10000,
+  });
+
+  companionSocket.on('connect', () => {
+    callbacks.onConnect?.();
+  });
+
+  companionSocket.on('disconnect', (reason) => {
+    callbacks.onDisconnect?.(reason);
+  });
+
+  companionSocket.on('connect_error', (err) => {
+    callbacks.onConnectError?.(err.message);
+  });
+
+  companionSocket.on('SCANNER_SESSION_CLOSED', (data: { message?: string }) => {
+    callbacks.onSessionClosed?.(data?.message || 'পিসি থেকে সেশন বন্ধ করা হয়েছে।');
+  });
+
+  return companionSocket;
 }
 
 export function subscribeToRealtimeEvent(event: string, callback: RealtimeEventCallback): () => void {

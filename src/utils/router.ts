@@ -6,7 +6,7 @@ export type AdminBillingSubTab = 'payments' | 'plans';
 export type AdminSettingsSubTab = 'platform' | 'profile' | 'audit';
 
 export interface ParsedRoute {
-  zone: 'public' | 'store' | 'admin';
+  zone: 'public' | 'store' | 'admin' | 'scanner';
   pathname: string;
   authView: 'landing' | 'login';
   storeScreen: ScreenType;
@@ -15,6 +15,7 @@ export interface ParsedRoute {
   adminBillingTab: AdminBillingSubTab;
   adminSettingsTab: AdminSettingsSubTab;
   adminItemId: string | null;
+  scannerCode: string | null;
 }
 
 export const STORE_SCREEN_PATHS: Record<ScreenType, string> = {
@@ -95,7 +96,15 @@ export function parseRoute(
     adminBillingTab: 'payments',
     adminSettingsTab: 'platform',
     adminItemId: null,
+    scannerCode: null,
   };
+
+  if (lower === '/scan') {
+    const rawCode = (params.get('code') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
+    result.zone = 'scanner';
+    result.scannerCode = rawCode || null;
+    return result;
+  }
 
   if (lower === '/login') {
     result.zone = 'public';
@@ -217,6 +226,9 @@ export function getAdminPath(
 
 export function getDocumentTitleForPath(pathname?: string): string {
   const parsed = parseRoute(pathname);
+  if (parsed.zone === 'scanner') {
+    return 'মোবাইল বারকোড স্ক্যানার | ShopPOS';
+  }
   if (parsed.zone === 'public') {
     return parsed.authView === 'login'
       ? 'লগইন | ShopPOS - Cloud POS'

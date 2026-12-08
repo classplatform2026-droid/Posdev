@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Lock, ArrowRight, WifiOff, RefreshCw, X, AlertTriangle } from 'lucide-react';
 import { PosProvider, usePos, ScreenType } from './context/PosContext';
+import { ScannerBridgeProvider } from './context/ScannerBridgeContext';
 import { Sidebar } from './components/Sidebar';
 import { TopHeader } from './components/TopHeader';
 import { MobileBottomNav } from './components/MobileBottomNav';
@@ -16,6 +17,7 @@ import { PricingScreen } from './screens/PricingScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
 import { LoginScreen } from './screens/LoginScreen';
 import { LandingScreen } from './screens/LandingScreen';
+import { MobileScannerScreen } from './screens/MobileScannerScreen';
 import { AdminLayout } from './admin/AdminLayout';
 import { ShopMasterLoader } from './components/ShopMasterLoader';
 import { InstallPwaModal } from './components/InstallPwaModal';
@@ -58,17 +60,28 @@ const MainLayout: React.FC = () => {
       setOfflineBannerDismissed(false);
     }
   }, [isOnline]);
+  const [scannerRouteState, setScannerRouteState] = useState<{
+    active: boolean;
+    code: string | null;
+  }>(() => {
+    const parsed = parseRoute();
+    return { active: parsed.zone === 'scanner', code: parsed.scannerCode };
+  });
   const [adminViewMode, setAdminViewModeState] = useState<'admin' | 'pos'>(() => {
     const parsed = parseRoute();
     return parsed.zone === 'store' ? 'pos' : 'admin';
   });
-  const [loaderMounted, setLoaderMounted] = useState(true);
+  const [loaderMounted, setLoaderMounted] = useState(() => parseRoute().zone !== 'scanner');
   const [authView, setAuthViewState] = useState<'landing' | 'login'>(() => {
     const parsed = parseRoute();
-    return parsed.zone !== 'public' || parsed.authView === 'login' ? 'login' : 'landing';
+    return (parsed.zone !== 'public' && parsed.zone !== 'scanner') || parsed.authView === 'login'
+      ? 'login'
+      : 'landing';
   });
   const pendingDeepLinkRef = useRef<string | null>(
-    typeof window !== 'undefined' && parseRoute().zone !== 'public'
+    typeof window !== 'undefined' &&
+      parseRoute().zone !== 'public' &&
+      parseRoute().zone !== 'scanner'
       ? `${window.location.pathname}${window.location.search}`
       : null
   );
@@ -82,11 +95,17 @@ const MainLayout: React.FC = () => {
 
   // Keep URL synchronized on auth state changes, deep-link restores, and session notices
   useEffect(() => {
+    const parsedNow = parseRoute();
+    if (parsedNow.zone === 'scanner') {
+      setScannerRouteState({ active: true, code: parsedNow.scannerCode });
+      document.title = getDocumentTitleForPath(window.location.pathname);
+      return;
+    }
+
     if (!currentUser) {
-      const parsed = parseRoute();
       if (suspendedAlertMessage || sessionNoticeMessage) {
         navigateAuthView('login', true);
-      } else if (parsed.zone !== 'public') {
+      } else if (parsedNow.zone !== 'public') {
         pendingDeepLinkRef.current = `${window.location.pathname}${window.location.search}`;
         navigateAuthView('login', true);
       } else {
@@ -144,6 +163,13 @@ const MainLayout: React.FC = () => {
   useEffect(() => {
     const handlePopState = () => {
       const parsed = parseRoute();
+      if (parsed.zone === 'scanner') {
+        setScannerRouteState({ active: true, code: parsed.scannerCode });
+        document.title = getDocumentTitleForPath(window.location.pathname);
+        return;
+      }
+      setScannerRouteState({ active: false, code: null });
+
       if (!currentUser) {
         if (parsed.zone === 'public') {
           setAuthViewState(parsed.authView);
@@ -203,6 +229,10 @@ const MainLayout: React.FC = () => {
   };
 
   const renderContent = () => {
+    if (scannerRouteState.active) {
+      return <MobileScannerScreen initialCode={scannerRouteState.code} />;
+    }
+
     if (!currentUser) {
       if (suspendedAlertMessage || sessionNoticeMessage || authView === 'login') {
         return <LoginScreen onBackToLanding={() => navigateAuthView('landing')} />;
@@ -501,7 +531,9 @@ export default function App() {
   return (
     <GlobalErrorBoundary>
       <PosProvider>
-        <MainLayout />
+        <ScannerBridgeProvider>
+          <MainLayout />
+        </ScannerBridgeProvider>
       </PosProvider>
     </GlobalErrorBoundary>
   );

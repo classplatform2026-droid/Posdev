@@ -22,6 +22,7 @@ import {
   Clock,
 } from 'lucide-react';
 import { usePos } from '../context/PosContext';
+import { useScannerBridge } from '../context/ScannerBridgeContext';
 import { playSound } from '../utils/sound';
 import { ShopMasterLogo } from './ShopMasterLogo';
 import { api, invalidateClientCache } from '../services/api';
@@ -59,6 +60,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     isSyncing,
     syncOfflineNow,
   } = usePos();
+  const { isPhoneConnected, connectedDeviceLabel } = useScannerBridge();
 
   const storageScope = storeInfo?.id || currentUser?.storeId || currentUser?.id || 'default';
   const readStorageKey = `shoppos_read_notifications_${storageScope}`;
@@ -671,11 +673,22 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             <button
               type="button"
               onClick={onBarcodeScanClick}
-              aria-label="বারকোড স্ক্যানার"
-              title="বারকোড ও QR স্ক্যানার"
-              className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
+              aria-label="বারকোড স্ক্যানার ও মোবাইল ব্রিজ"
+              title={
+                isPhoneConnected
+                  ? `মোবাইল স্ক্যানার সংযুক্ত (${connectedDeviceLabel || 'Mobile'}) — ক্লিক করে দেখুন`
+                  : 'বারকোড স্ক্যানার, মোবাইল ব্রিজ ও USB গাইড'
+              }
+              className={`absolute right-1.5 top-1/2 -translate-y-1/2 px-2 py-1 rounded-lg transition-colors cursor-pointer flex items-center gap-1.5 ${
+                isPhoneConnected
+                  ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200'
+                  : 'text-slate-500 hover:text-blue-600 hover:bg-blue-50'
+              }`}
             >
               <ScanBarcode className="w-4 h-4" />
+              {isPhoneConnected && (
+                <span className="text-[11px] font-bold hidden lg:inline">মোবাইল যুক্ত</span>
+              )}
             </button>
           )}
         </div>

@@ -1450,4 +1450,111 @@ export const api = {
       method: 'DELETE',
     });
   },
+
+  // Mobile Companion Scanner Pairing & Fallback APIs
+  async getScannerPairing(): Promise<{
+    success: boolean;
+    pairing: {
+      pairId: string;
+      pairCode: string;
+      storeId: string;
+      storeName: string;
+      deviceLabel: string;
+      status: 'waiting' | 'paired' | 'closed';
+      createdAt: string;
+      expiresAt: string;
+      lastScanAt?: string;
+      scanCount: number;
+    } | null;
+  }> {
+    return request<any>('/api/scanner/pairing');
+  },
+
+  async createScannerPairing(rotate = false): Promise<{
+    success: boolean;
+    pairing: {
+      pairId: string;
+      pairCode: string;
+      storeId: string;
+      storeName: string;
+      deviceLabel: string;
+      status: 'waiting' | 'paired' | 'closed';
+      createdAt: string;
+      expiresAt: string;
+      lastScanAt?: string;
+      scanCount: number;
+    };
+  }> {
+    return request<any>('/api/scanner/pairing', {
+      method: 'POST',
+      body: JSON.stringify({ rotate }),
+    });
+  },
+
+  async disconnectScannerPairing(pairId: string): Promise<{ success: boolean }> {
+    return request<any>(`/api/scanner/pairing/${encodeURIComponent(pairId)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async joinCompanionScanner(
+    code: string,
+    deviceLabel?: string
+  ): Promise<{
+    success: boolean;
+    scannerToken: string;
+    pairId: string;
+    pairCode: string;
+    storeId: string;
+    storeName: string;
+    deviceLabel: string;
+    expiresAt: string;
+  }> {
+    return request<any>('/api/public/scanner/join', {
+      method: 'POST',
+      body: JSON.stringify({ code, deviceLabel }),
+    });
+  },
+
+  async sendCompanionScan(
+    scannerToken: string,
+    barcode: string
+  ): Promise<{
+    success: boolean;
+    barcode: string;
+    matchedProduct: {
+      id: string;
+      name: string;
+      sku: string;
+      barcode: string;
+      price: number;
+      stock: number;
+      unit: string;
+    } | null;
+    timestamp: string;
+  }> {
+    const res = await fetch(resolveApiUrl('/api/public/scanner/scan'), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${scannerToken}`,
+      },
+      body: JSON.stringify({ barcode }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || 'Failed to send scanned barcode.');
+    }
+    return data;
+  },
+
+  async disconnectCompanionScanner(scannerToken: string): Promise<void> {
+    await fetch(resolveApiUrl('/api/public/scanner/disconnect'), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${scannerToken}`,
+      },
+    }).catch(() => {});
+  },
 };

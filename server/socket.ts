@@ -2,6 +2,15 @@ import type { Server as HttpServer } from 'http';
 import { Server as SocketIOServer, type Socket } from 'socket.io';
 import jwt from 'jsonwebtoken';
 import { UsersRepo, StoreRepo, type StoreSubscription } from './db.ts';
+import {
+  verifyScannerToken,
+  markSessionPaired,
+  markSessionWaiting,
+  getPairingById,
+  getActiveStorePairing,
+  checkScanRateLimit,
+  recordAndMatchScan,
+} from './services/scannerBridgeService.ts';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'shoppos_production_jwt_secret_key_884920';
 
@@ -40,6 +49,21 @@ export function initSocketIO(httpServer: HttpServer): SocketIOServer {
       }
 
       const decoded = jwt.verify(token, JWT_SECRET) as any;
+
+      // Scoped Mobile Scanner Companion Socket Authentication
+      if (decoded?.purpose === 'scanner_companion') {
+        const verified = verifyScannerToken(token);
+        if (!verified) {
+          return next(new Error('Scanner pairing session expired or closed'));
+        }
+        socket.data.isScanner = true;
+        socket.data.pairId = verified.session.pairId;
+        socket.data.storeId = verified.session.storeId;
+        socket.data.deviceLabel = verified.session.deviceLabel || 'Mobile Scanner';
+        socket.data.isAdmin = false;
+        return next();
+      }
+
       const userId = decoded.id || decoded.userId || decoded.sub;
       if (!userId) {
         return next(new Error('Invalid token: User ID missing'));
@@ -62,6 +86,7 @@ export function initSocketIO(httpServer: HttpServer): SocketIOServer {
         }
       }
 
+      socket.data.isScanner = false;
       socket.data.user = user;
       socket.data.storeId = user.storeId || 'platform';
       socket.data.isAdmin = isPlatformAdmin;
@@ -73,6 +98,93 @@ export function initSocketIO(httpServer: HttpServer): SocketIOServer {
 
   io.on('connection', (socket: Socket) => {
     const storeId = socket.data.storeId;
+
+    // 1. Mobile Companion Scanner Socket Lifecycle
+    if (socket.data.isScanner) {
+      const pairId = socket.data.pairId as string;
+      const deviceLabel = (socket.data.deviceLabel as string) || 'Mobile Scanner';
+      const sessionRoom = `scanner_session_${pairId}`;
+      socket.join(sessionRoom);
+
+      const session = markSessionPaired(pairId, deviceLabel);
+      const connectedAt = new Date().toISOString();
+
+      socket.emit('CONNECTED_TO_SCANNER', {
+        pairId,
+        storeId,
+        storeName: session?.storeName || 'ShopPOS',
+        deviceLabel,
+        connectedAt,
+      });
+
+      emitScannerDeviceConnected(storeId, {
+        pairId,
+        deviceLabel,
+        connectedAt,
+      });
+
+      socket.on('scanner:barcode', async (data: { barcode?: string } | string, ack?: (res: any) => void) => {
+        try {
+          const activeSession = getPairingById(pairId);
+          if (!activeSession || activeSession.status === 'closed') {
+            ack?.({ success: false, error: 'পিসি পেয়ারিং সেশন বন্ধ হয়ে গেছে।' });
+            return;
+          }
+
+          if (!checkScanRateLimit(pairId)) {
+            ack?.({ success: false, error: 'খুব দ্রুত অনেক স্ক্যান হয়েছে, একটু অপেক্ষা করুন।' });
+            return;
+          }
+
+          const rawBarcode = typeof data === 'string' ? data : data?.barcode;
+          const result = await recordAndMatchScan(activeSession, rawBarcode);
+          if (!result) {
+            ack?.({ success: false, error: 'সঠিক বারকোড পাওয়া যায়নি।' });
+            return;
+          }
+
+          emitScannerBarcodeToStore(storeId, {
+            pairId,
+            barcode: result.barcode,
+            source: 'mobile_bridge',
+            deviceLabel: activeSession.deviceLabel,
+            matchedProduct: result.matchedProduct,
+            timestamp: result.timestamp,
+          });
+
+          ack?.({
+            success: true,
+            barcode: result.barcode,
+            matchedProduct: result.matchedProduct,
+            timestamp: result.timestamp,
+          });
+        } catch (err: any) {
+          ack?.({ success: false, error: err?.message || 'Scan failed.' });
+        }
+      });
+
+      socket.on('disconnect', (reason) => {
+        console.log(`[Socket.IO] Scanner disconnected: ${socket.id} (${reason})`);
+        setTimeout(async () => {
+          if (!io) return;
+          try {
+            const remaining = await io.in(sessionRoom).fetchSockets();
+            if (remaining.length === 0) {
+              markSessionWaiting(pairId);
+              emitToStore(storeId, 'SCANNER_DEVICE_DISCONNECTED', {
+                pairId,
+                deviceLabel,
+                reason: 'disconnected',
+              });
+            }
+          } catch {}
+        }, 250);
+      });
+
+      return;
+    }
+
+    // 2. Authenticated Store / Admin User Socket Lifecycle
     const isPlatformAdmin = socket.data.isAdmin;
     const userId = socket.data.user?._id;
 
@@ -102,6 +214,17 @@ export function initSocketIO(httpServer: HttpServer): SocketIOServer {
         room,
         connectedAt: new Date().toISOString(),
       });
+
+      const activePairing = getActiveStorePairing(storeId);
+      if (activePairing && activePairing.status === 'paired') {
+        socket.emit('SCANNER_DEVICE_CONNECTED', {
+          event: 'SCANNER_DEVICE_CONNECTED',
+          storeId,
+          pairId: activePairing.pairId,
+          deviceLabel: activePairing.deviceLabel,
+          connectedAt: activePairing.createdAt,
+        });
+      }
     }
 
     socket.on('disconnect', (reason) => {
@@ -321,4 +444,51 @@ export function emitAdminNotice(targetStoreId: string, notice: any) {
     emitToAdmin('ADMIN_NOTICE', { storeId: targetStoreId, notice });
   }
 }
+
+export function emitScannerDeviceConnected(
+  storeId: string,
+  payload: { pairId: string; deviceLabel: string; connectedAt: string }
+) {
+  emitToStore(storeId, 'SCANNER_DEVICE_CONNECTED', payload);
+}
+
+export function emitScannerBarcodeToStore(
+  storeId: string,
+  payload: {
+    pairId: string;
+    barcode: string;
+    source: 'mobile_bridge';
+    deviceLabel: string;
+    matchedProduct: any;
+    timestamp: string;
+  }
+) {
+  emitToStore(storeId, 'SCANNER_BARCODE_RECEIVED', payload);
+}
+
+export function emitScannerDeviceDisconnected(
+  pairId: string,
+  storeId: string,
+  disconnectSockets = false
+) {
+  emitToStore(storeId, 'SCANNER_DEVICE_DISCONNECTED', {
+    pairId,
+    reason: 'closed',
+  });
+  if (!io) return;
+  const sessionRoom = `scanner_session_${pairId}`;
+  io.to(sessionRoom).emit('SCANNER_SESSION_CLOSED', {
+    pairId,
+    message: 'পিসি থেকে স্ক্যানার সেশন বিচ্ছিন্ন করা হয়েছে।',
+  });
+  if (disconnectSockets) {
+    setTimeout(() => {
+      if (!io) return;
+      io.in(sessionRoom).fetchSockets().then((sockets) => {
+        sockets.forEach((s) => s.disconnect(true));
+      }).catch(() => {});
+    }, 150);
+  }
+}
+
 

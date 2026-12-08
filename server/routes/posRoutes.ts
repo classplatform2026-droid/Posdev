@@ -20,7 +20,7 @@ import {
   type AuthRequest,
 } from '../auth.ts';
 import { cache } from '../cache.ts';
-import { emitToAdmin, emitToStore, emitTicketUpdated } from '../socket.ts';
+import { emitToAdmin, emitToStore, emitTicketUpdated, emitScannerDeviceDisconnected } from '../socket.ts';
 import {
   PLAN_CATALOG,
   assertLimitAvailable,
@@ -28,6 +28,11 @@ import {
   validateTimezone,
 } from '../services/subscriptionService.ts';
 import { initiateStandardUpgradePayment } from '../services/paymentAdapter.ts';
+import {
+  createOrGetStorePairing,
+  getActiveStorePairing,
+  closePairingSession,
+} from '../services/scannerBridgeService.ts';
 
 export const posRouter = Router();
 
@@ -1588,6 +1593,53 @@ posRouter.post('/notices/:noticeId/read', authenticateToken as any, async (req: 
   }
 });
 
+// ==================== MOBILE COMPANION SCANNER PAIRING ROUTES ====================
 
+// GET /api/scanner/pairing - Fetch active store scanner pairing session (if any)
+posRouter.get('/scanner/pairing', authenticateToken as any, async (req: AuthRequest, res: Response) => {
+  try {
+    const storeId = await resolveStoreId(req);
+    if (!storeId) return res.status(400).json({ error: 'Valid store context is required.' });
+    const pairing = getActiveStorePairing(storeId);
+    return res.json({ success: true, pairing });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || 'Failed to fetch scanner pairing.' });
+  }
+});
 
+// POST /api/scanner/pairing - Create or rotate a pairing session for this store
+posRouter.post('/scanner/pairing', authenticateToken as any, async (req: AuthRequest, res: Response) => {
+  try {
+    const storeId = await resolveStoreId(req);
+    if (!storeId) return res.status(400).json({ error: 'Valid store context is required.' });
+    const rotate = Boolean(req.body?.rotate);
+    const old = rotate ? getActiveStorePairing(storeId) : null;
+    const pairing = await createOrGetStorePairing(storeId, req.user?._id || 'staff', { rotate });
+    if (old && old.pairId !== pairing.pairId) {
+      emitScannerDeviceDisconnected(old.pairId, storeId, true);
+    }
+    return res.status(201).json({ success: true, pairing });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || 'Failed to create scanner pairing.' });
+  }
+});
 
+// DELETE /api/scanner/pairing/:pairId - Close pairing session and disconnect mobile companion
+posRouter.delete('/scanner/pairing/:pairId', authenticateToken as any, async (req: AuthRequest, res: Response) => {
+  try {
+    const storeId = await resolveStoreId(req);
+    if (!storeId) return res.status(400).json({ error: 'Valid store context is required.' });
+    const pairId = typeof req.params.pairId === 'string' ? req.params.pairId.trim() : '';
+    if (!pairId || pairId.includes('$') || pairId.includes('.')) {
+      return res.status(400).json({ error: 'Invalid pairing ID.' });
+    }
+    const closed = closePairingSession(pairId, storeId);
+    if (!closed) {
+      return res.status(404).json({ error: 'Active pairing session not found.' });
+    }
+    emitScannerDeviceDisconnected(pairId, storeId, true);
+    return res.json({ success: true });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || 'Failed to disconnect scanner pairing.' });
+  }
+});

@@ -2,7 +2,20 @@ import { Router, type Request, type Response } from 'express';
 import { PlatformSettingsRepo, PlansRepo, AccountRequestsRepo } from '../db.ts';
 import { PLAN_CATALOG } from '../services/subscriptionService.ts';
 import { cache } from '../cache.ts';
-import { emitToAdmin } from '../socket.ts';
+import {
+  emitToAdmin,
+  emitScannerBarcodeToStore,
+  emitScannerDeviceConnected,
+  emitToStore,
+} from '../socket.ts';
+import {
+  checkJoinIpRateLimit,
+  checkScanRateLimit,
+  joinPairingByCode,
+  verifyScannerToken,
+  recordAndMatchScan,
+  markSessionWaiting,
+} from '../services/scannerBridgeService.ts';
 
 export const publicRouter = Router();
 
@@ -124,3 +137,115 @@ publicRouter.post('/demo-request', async (req: Request, res: Response) => {
     return res.status(500).json({ error: 'অনুরোধ জমা দিতে সমস্যা হয়েছে। অনুগ্রহ করে WhatsApp-এ মেসেজ দিন।' });
   }
 });
+
+// ==================== COMPANION MOBILE SCANNER ENDPOINTS ====================
+
+publicRouter.post('/scanner/join', async (req: Request, res: Response) => {
+  try {
+    const clientIp = req.ip || req.socket.remoteAddress || '127.0.0.1';
+    if (!checkJoinIpRateLimit(clientIp)) {
+      return res.status(429).json({
+        error: 'অনেকবার চেষ্টা করা হয়েছে। অনুগ্রহ করে কয়েক মিনিট পর আবার চেষ্টা করুন।',
+      });
+    }
+
+    const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+    const deviceLabel = typeof req.body?.deviceLabel === 'string' ? req.body.deviceLabel.trim() : undefined;
+
+    if (!code) {
+      return res.status(400).json({ error: '৬ অক্ষরের পেয়ারিং কোড দিন।' });
+    }
+
+    const joined = joinPairingByCode(code, deviceLabel);
+    if (!joined) {
+      return res.status(404).json({
+        error: 'পেয়ারিং কোডটি সঠিক নয় অথবা মেয়াদ শেষ হয়ে গেছে। পিসি থেকে নতুন QR/কোড নিন।',
+      });
+    }
+
+    const { session, scannerToken } = joined;
+    emitScannerDeviceConnected(session.storeId, {
+      pairId: session.pairId,
+      deviceLabel: session.deviceLabel,
+      connectedAt: new Date().toISOString(),
+    });
+
+    return res.json({
+      success: true,
+      scannerToken,
+      pairId: session.pairId,
+      pairCode: session.pairCode,
+      storeId: session.storeId,
+      storeName: session.storeName,
+      deviceLabel: session.deviceLabel,
+      expiresAt: session.expiresAt,
+    });
+  } catch {
+    return res.status(500).json({ error: 'পিসির সাথে সংযোগ করতে সমস্যা হয়েছে।' });
+  }
+});
+
+publicRouter.post('/scanner/scan', async (req: Request, res: Response) => {
+  try {
+    const authHeader = req.headers['authorization'];
+    const token = authHeader && authHeader.startsWith('Bearer ') ? authHeader.split(' ')[1] : null;
+    if (!token) {
+      return res.status(401).json({ error: 'Scanner token missing.' });
+    }
+
+    const verified = verifyScannerToken(token);
+    if (!verified) {
+      return res.status(401).json({ error: 'পেয়ারিং সেশনের মেয়াদ শেষ হয়েছে। আবার QR স্ক্যান করুন।' });
+    }
+
+    if (!checkScanRateLimit(verified.session.pairId)) {
+      return res.status(429).json({ error: 'খুব দ্রুত অনেক স্ক্যান হয়েছে, একটু অপেক্ষা করুন।' });
+    }
+
+    const result = await recordAndMatchScan(verified.session, req.body?.barcode);
+    if (!result) {
+      return res.status(400).json({ error: 'সঠিক বারকোড পাঠান।' });
+    }
+
+    emitScannerBarcodeToStore(verified.session.storeId, {
+      pairId: verified.session.pairId,
+      barcode: result.barcode,
+      source: 'mobile_bridge',
+      deviceLabel: verified.session.deviceLabel,
+      matchedProduct: result.matchedProduct,
+      timestamp: result.timestamp,
+    });
+
+    return res.json({
+      success: true,
+      barcode: result.barcode,
+      matchedProduct: result.matchedProduct,
+      timestamp: result.timestamp,
+    });
+  } catch {
+    return res.status(500).json({ error: 'বারকোড পাঠাতে সমস্যা হয়েছে।' });
+  }
+});
+
+publicRouter.post('/scanner/disconnect', async (req: Request, res: Response) => {
+  try {
+    const authHeader = req.headers['authorization'];
+    const token = authHeader && authHeader.startsWith('Bearer ') ? authHeader.split(' ')[1] : null;
+    if (!token) return res.json({ success: true });
+
+    const verified = verifyScannerToken(token);
+    if (!verified) return res.json({ success: true });
+
+    markSessionWaiting(verified.session.pairId);
+    emitToStore(verified.session.storeId, 'SCANNER_DEVICE_DISCONNECTED', {
+      pairId: verified.session.pairId,
+      deviceLabel: verified.session.deviceLabel,
+      reason: 'mobile_left',
+    });
+
+    return res.json({ success: true });
+  } catch {
+    return res.json({ success: true });
+  }
+});
+

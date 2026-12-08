@@ -15,10 +15,14 @@ import {
   User,
   Edit2,
   Sparkles,
+  Smartphone,
 } from 'lucide-react';
 import { usePos } from '../context/PosContext';
+import { useScannerBridge, ScanSource } from '../context/ScannerBridgeContext';
 import { ProductThumb } from '../components/ProductThumb';
-import { CartItem } from '../types';
+import { ScannedProductConfirmModal } from '../components/ScannedProductConfirmModal';
+import { CartItem, Product } from '../types';
+import { playSound } from '../utils/sound';
 
 interface PosScreenProps {
   searchQuery?: string;
@@ -59,6 +63,12 @@ export const PosScreen: React.FC<PosScreenProps> = ({
     subscriptionSnapshot,
     setActiveScreen,
   } = usePos();
+  const {
+    registerTargetHandler,
+    isPhoneConnected,
+    connectedDeviceLabel,
+    setPendingNewProductBarcode,
+  } = useScannerBridge();
 
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [internalSearch, setInternalSearch] = useState('');
@@ -76,6 +86,34 @@ export const PosScreen: React.FC<PosScreenProps> = ({
   // Cart-only Price Override Modal
   const [editingCartItem, setEditingCartItem] = useState<CartItem | null>(null);
   const [tempCartPrice, setTempCartPrice] = useState('');
+
+  // Live Scanned Product Confirmation Popup State
+  const [pendingScan, setPendingScan] = useState<{
+    barcode: string;
+    product: Product | null;
+    source: ScanSource;
+    deviceLabel: string;
+  } | null>(null);
+
+  React.useEffect(() => {
+    return registerTargetHandler('pos_checkout', (ev) => {
+      const code = ev.barcode.trim().toLowerCase();
+      if (!code) return;
+      const matched =
+        products.find(
+          (p) =>
+            (p.barcode && p.barcode.toLowerCase() === code) ||
+            (p.sku && p.sku.toLowerCase() === code)
+        ) || null;
+      playSound('beep');
+      setPendingScan({
+        barcode: ev.barcode,
+        product: matched,
+        source: ev.source,
+        deviceLabel: ev.deviceLabel,
+      });
+    });
+  }, [registerTargetHandler, products]);
 
   const matchedCustomer = useMemo(() => {
     const p = customerPhone.trim();
@@ -670,20 +708,51 @@ export const PosScreen: React.FC<PosScreenProps> = ({
           )}
         </div>
 
-        <div className="px-4 sm:px-6 py-2.5 bg-white border-b border-slate-200/60 overflow-x-auto flex items-center gap-2 shrink-0">
-          {categories.map((cat) => (
+        <div className="px-4 sm:px-6 py-2.5 bg-white border-b border-slate-200/60 flex items-center justify-between gap-3 shrink-0">
+          <div className="overflow-x-auto flex items-center gap-2 min-w-0">
+            {categories.map((cat) => (
+              <button
+                key={cat}
+                onClick={() => setSelectedCategory(cat)}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
+                  selectedCategory === cat
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200/80'
+                }`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+
+          {onOpenBarcodeModal && isFeatureEnabled('feat_barcode_scanner') && (
             <button
-              key={cat}
-              onClick={() => setSelectedCategory(cat)}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
-                selectedCategory === cat
-                  ? 'bg-blue-600 text-white shadow-xs'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200/80'
+              type="button"
+              onClick={onOpenBarcodeModal}
+              title={
+                isPhoneConnected
+                  ? `মোবাইল স্ক্যানার সংযুক্ত (${connectedDeviceLabel || 'Mobile'})`
+                  : 'মোবাইল ফোন বা USB স্ক্যানার কানেক্ট করুন'
+              }
+              className={`hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors shrink-0 cursor-pointer ${
+                isPhoneConnected
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                  : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-blue-50 hover:text-blue-700 hover:border-blue-200'
               }`}
             >
-              {cat}
+              {isPhoneConnected ? (
+                <>
+                  <Smartphone className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>ফোন স্ক্যানার যুক্ত</span>
+                </>
+              ) : (
+                <>
+                  <ScanBarcode className="w-3.5 h-3.5" />
+                  <span>ফোন / USB স্ক্যানার</span>
+                </>
+              )}
             </button>
-          ))}
+          )}
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 pb-24 md:pb-6">
@@ -971,6 +1040,28 @@ export const PosScreen: React.FC<PosScreenProps> = ({
             </form>
           </div>
         </div>
+      )}
+
+      {/* LIVE SCANNED PRODUCT CONFIRMATION MODAL (MOBILE BRIDGE & USB WEDGE) */}
+      {pendingScan && (
+        <ScannedProductConfirmModal
+          barcode={pendingScan.barcode}
+          product={pendingScan.product}
+          source={pendingScan.source}
+          deviceLabel={pendingScan.deviceLabel}
+          currency={storeInfo.currency}
+          onConfirmAdd={(product, quantity) => {
+            addToCart(product, quantity);
+            playSound('beep');
+            setPendingScan(null);
+          }}
+          onCreateNewProduct={(code) => {
+            setPendingScan(null);
+            setPendingNewProductBarcode(code);
+            setActiveScreen('products');
+          }}
+          onClose={() => setPendingScan(null)}
+        />
       )}
     </div>
   );
