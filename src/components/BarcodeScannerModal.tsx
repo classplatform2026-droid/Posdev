@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
-  Camera,
   CameraOff,
   ScanBarcode,
   X,
@@ -12,13 +11,9 @@ import {
   Search,
   Zap,
   ZapOff,
-  Smartphone,
-  Usb,
   Copy,
   RefreshCw,
   CheckCircle2,
-  Unplug,
-  Globe,
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
@@ -41,7 +36,6 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   onClose,
   onScanCode,
   title,
-  subtitle,
 }) => {
   const { products, addToCart, storeInfo } = usePos();
   const {
@@ -68,28 +62,23 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     return 'camera';
   });
 
-  // QR Code Data URL state
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [copiedLink, setCopiedLink] = useState(false);
+  const [showHostInput, setShowHostInput] = useState(false);
 
-  // USB Guide live test state
   const [usbTestScan, setUsbTestScan] = useState<{
     barcode: string;
     source: string;
-    timestamp: string;
   } | null>(null);
 
-  // Manual entry inside Local Camera tab
   const [showManualInput, setShowManualInput] = useState(false);
   const [manualCode, setManualCode] = useState('');
 
-  // Camera scanning states
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [isScanning, setIsScanning] = useState(false);
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
   const [torchOn, setTorchOn] = useState(false);
 
-  // Scanned item state (Local Camera tab)
   const [scannedCode, setScannedCode] = useState<string | null>(null);
   const [scannedProduct, setScannedProduct] = useState<Product | null>(null);
   const [scanQuantity, setScanQuantity] = useState<number>(1);
@@ -101,14 +90,20 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   const isComponentMounted = useRef<boolean>(true);
   const pairingUrl = getPairingUrl();
 
-  // Ensure pairing exists when Mobile Bridge tab is opened
+  useEffect(() => {
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [onClose]);
+
   useEffect(() => {
     if (activeTab === 'bridge' && !pairing && !isCreatingPairing) {
       ensurePairing(false);
     }
   }, [activeTab, pairing, isCreatingPairing, ensurePairing]);
 
-  // Generate QR image whenever pairingUrl changes
   useEffect(() => {
     if (!pairingUrl) {
       setQrDataUrl('');
@@ -116,7 +111,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     }
     let cancelled = false;
     QRCode.toDataURL(pairingUrl, {
-      width: 220,
+      width: 200,
       margin: 1,
       color: { dark: '#0f172a', light: '#ffffff' },
     })
@@ -131,7 +126,6 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     };
   }, [pairingUrl]);
 
-  // Register live USB test target while USB Guide tab is open
   useEffect(() => {
     if (activeTab !== 'usb_guide') return;
     return registerTargetHandler('usb_test', (ev) => {
@@ -139,12 +133,10 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
       setUsbTestScan({
         barcode: ev.barcode,
         source: ev.source,
-        timestamp: ev.timestamp,
       });
     });
   }, [activeTab, registerTargetHandler]);
 
-  // If modal was opened specifically for a form field (`onScanCode` provided), accept bridge scans directly
   useEffect(() => {
     if (!onScanCode) return;
     return registerTargetHandler('product_form', (ev) => {
@@ -154,7 +146,6 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     });
   }, [onScanCode, onClose, registerTargetHandler]);
 
-  // Match product by barcode or SKU
   const findProductByCode = (rawCode: string): Product | null => {
     const trimmed = rawCode.trim().toLowerCase();
     if (!trimmed) return null;
@@ -167,7 +158,6 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     );
   };
 
-  // Process detected barcode (Local Camera tab)
   const handleBarcodeDetected = (decodedText: string) => {
     const now = Date.now();
     if (decodedText === scannedCode && now - lastScannedTime < 1500) {
@@ -185,7 +175,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
           onScanCode(decodedText);
           onClose();
         }
-      }, 300);
+      }, 280);
       return;
     }
 
@@ -251,9 +241,10 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
         qrbox: (viewfinderWidth: number, viewfinderHeight: number) => {
           const w = viewfinderWidth && viewfinderWidth > 50 ? viewfinderWidth : 320;
           const h = viewfinderHeight && viewfinderHeight > 50 ? viewfinderHeight : 240;
-          const width = Math.max(180, Math.floor(w * 0.9));
-          const height = Math.max(120, Math.floor(h * 0.82));
-          return { width, height };
+          return {
+            width: Math.max(180, Math.floor(w * 0.9)),
+            height: Math.max(120, Math.floor(h * 0.82)),
+          };
         },
       };
 
@@ -262,9 +253,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
           { facingMode },
           config,
           (decodedText) => {
-            if (isComponentMounted.current) {
-              handleBarcodeDetected(decodedText);
-            }
+            if (isComponentMounted.current) handleBarcodeDetected(decodedText);
           },
           () => {}
         );
@@ -273,21 +262,15 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
         if (cameras && cameras.length > 0) {
           const selectedCam =
             facingMode === 'environment'
-              ? cameras.find(
-                  (c) =>
-                    c.label.toLowerCase().includes('back') ||
-                    c.label.toLowerCase().includes('rear') ||
-                    c.label.toLowerCase().includes('environment')
-                ) || cameras[cameras.length - 1]
+              ? cameras.find((c) => /back|rear|environment/i.test(c.label)) ||
+                cameras[cameras.length - 1]
               : cameras[0];
 
           await html5QrCode.start(
             selectedCam.id,
             config,
             (decodedText) => {
-              if (isComponentMounted.current) {
-                handleBarcodeDetected(decodedText);
-              }
+              if (isComponentMounted.current) handleBarcodeDetected(decodedText);
             },
             () => {}
           );
@@ -296,19 +279,17 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
         }
       }
 
-      if (isComponentMounted.current) {
-        setIsScanning(true);
-      }
+      if (isComponentMounted.current) setIsScanning(true);
     } catch (err: any) {
       if (isComponentMounted.current) {
         setIsScanning(false);
         const errMsg = err?.message || '';
         if (errMsg.includes('NotAllowedError') || errMsg.includes('Permission')) {
-          setCameraError('ক্যামেরা পারমিশন অনুমতি দিন (Browser Settings > Allow Camera)।');
+          setCameraError('ক্যামেরা পারমিশন দিন (Browser Settings > Allow Camera)।');
         } else if (errMsg.includes('NotFoundError') || errMsg.includes('no camera')) {
-          setCameraError('ডিভাইসে কোনো সক্রিয় ক্যামেরা পাওয়া যায়নি।');
+          setCameraError('কোনো ক্যামেরা পাওয়া যায়নি। মোবাইল ট্যাব ব্যবহার করুন।');
         } else {
-          setCameraError('ক্যামেরা চালু করতে সমস্যা হয়েছে। মোবাইল ব্রিজ বা ম্যানুয়াল কোড ব্যবহার করুন।');
+          setCameraError('ক্যামেরা চালু হয়নি। মোবাইল ট্যাব বা ম্যানুয়াল কোড ব্যবহার করুন।');
         }
       }
     }
@@ -322,7 +303,6 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     };
   }, []);
 
-  // Only run local camera while the Local Camera tab is selected
   useEffect(() => {
     if (activeTab !== 'camera') {
       stopCamera();
@@ -337,30 +317,21 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     };
   }, [activeTab, facingMode]);
 
-  const handleToggleCamera = () => {
-    setTorchOn(false);
-    setFacingMode((prev) => (prev === 'environment' ? 'user' : 'environment'));
-  };
-
   const handleToggleTorch = async () => {
     const scanner = scannerRef.current;
     if (!scanner) return;
     try {
       const next = !torchOn;
-      await scanner.applyVideoConstraints({
-        advanced: [{ torch: next } as any],
-      });
+      await scanner.applyVideoConstraints({ advanced: [{ torch: next } as any] });
       setTorchOn(next);
     } catch {}
   };
 
   const handleAddToCart = () => {
     if (!scannedProduct || scannedProduct.stock <= 0) return;
-
     addToCart(scannedProduct, scanQuantity);
     playSound('beep');
     setAddedSuccess(true);
-
     setTimeout(() => {
       if (isComponentMounted.current) {
         setScannedProduct(null);
@@ -368,7 +339,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
         setAddedSuccess(false);
         setScanQuantity(1);
       }
-    }, 1100);
+    }, 1000);
   };
 
   const handleManualSubmit = (e: React.FormEvent) => {
@@ -389,30 +360,30 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     try {
       await navigator.clipboard.writeText(pairingUrl);
       setCopiedLink(true);
-      setTimeout(() => setCopiedLink(false), 2000);
+      setTimeout(() => setCopiedLink(false), 1800);
     } catch {}
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-lg overflow-hidden flex flex-col max-h-[92vh] animate-in zoom-in-95 duration-150">
-        {/* Header */}
-        <div className="px-4 py-3 bg-white border-b border-slate-100 flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
-              <ScanBarcode className="w-4 h-4" />
-            </div>
-            <div className="min-w-0">
-              <h3 className="font-bold text-sm text-slate-900 truncate">
-                {title || 'বারকোড স্ক্যানার ও মোবাইল ব্রিজ'}
-              </h3>
-              <p className="text-[11px] text-slate-500 truncate">
-                {subtitle ||
-                  (onScanCode
-                    ? 'মোবাইল বা ক্যামেরা দিয়ে স্ক্যান করে বারকোড ইনপুট দিন'
-                    : 'ফোন বা USB স্ক্যানার কানেক্ট করে লাইভ বিক্রি করুন')}
-              </p>
-            </div>
+    <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in duration-150"
+    >
+      <div className="bg-white rounded-2xl shadow-lg border border-slate-200 w-full max-w-md overflow-hidden flex flex-col max-h-[90vh] animate-in zoom-in-95 duration-150">
+        {/* Minimal Header */}
+        <div className="px-4 py-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <ScanBarcode className="w-4 h-4 text-blue-600 shrink-0" />
+            <h3 className="font-semibold text-sm text-slate-900 truncate">
+              {title || 'বারকোড স্ক্যানার'}
+            </h3>
+            {isPhoneConnected && (
+              <span className="text-xs text-emerald-700 font-medium truncate">
+                · মোবাইল যুক্ত
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
@@ -422,19 +393,20 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
                   type="button"
                   onClick={handleToggleTorch}
                   className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                    torchOn
-                      ? 'text-amber-500 bg-amber-50 border border-amber-200'
-                      : 'text-slate-400 hover:text-slate-700 hover:bg-slate-100'
+                    torchOn ? 'text-amber-600 bg-amber-50' : 'text-slate-400 hover:text-slate-700'
                   }`}
-                  title={torchOn ? 'ফ্ল্যাশলাইট বন্ধ করুন' : 'ফ্ল্যাশলাইট চালু করুন'}
+                  title={torchOn ? 'ফ্ল্যাশ বন্ধ' : 'ফ্ল্যাশ চালু'}
                 >
-                  {torchOn ? <Zap className="w-4 h-4 fill-amber-500" /> : <ZapOff className="w-4 h-4" />}
+                  {torchOn ? <Zap className="w-4 h-4" /> : <ZapOff className="w-4 h-4" />}
                 </button>
                 <button
                   type="button"
-                  onClick={handleToggleCamera}
-                  className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
-                  title="ক্যামেরা পরিবর্তন করুন"
+                  onClick={() => {
+                    setTorchOn(false);
+                    setFacingMode((prev) => (prev === 'environment' ? 'user' : 'environment'));
+                  }}
+                  className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg transition-colors cursor-pointer"
+                  title="ক্যামেরা পরিবর্তন"
                 >
                   <RotateCcw className="w-4 h-4" />
                 </button>
@@ -443,152 +415,122 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
             <button
               type="button"
               onClick={onClose}
+              aria-label="বন্ধ করুন"
               className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
-              title="Close"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        {/* 3-Tab Switcher */}
-        <div className="px-4 pt-3 pb-1 bg-white border-b border-slate-100 shrink-0">
-          <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-xl">
-            <button
-              type="button"
-              onClick={() => setActiveTab('bridge')}
-              className={`py-1.5 px-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                activeTab === 'bridge'
-                  ? 'bg-white text-blue-600 shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Smartphone className="w-3.5 h-3.5" />
-              <span>ফোন কানেক্ট</span>
-              {isPhoneConnected && (
-                <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('camera')}
-              className={`py-1.5 px-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                activeTab === 'camera'
-                  ? 'bg-white text-blue-600 shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Camera className="w-3.5 h-3.5" />
-              <span>লোকাল ক্যামেরা</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('usb_guide')}
-              className={`py-1.5 px-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                activeTab === 'usb_guide'
-                  ? 'bg-white text-blue-600 shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Usb className="w-3.5 h-3.5" />
-              <span>USB কেবল গাইড</span>
-            </button>
-          </div>
+        {/* Minimal Underline Tabs */}
+        <div className="px-4 border-b border-slate-200 flex items-center gap-6 shrink-0">
+          <button
+            type="button"
+            onClick={() => setActiveTab('bridge')}
+            className={`pb-2.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              activeTab === 'bridge'
+                ? 'border-blue-600 text-slate-900'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            মোবাইল ব্রিজ
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('camera')}
+            className={`pb-2.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              activeTab === 'camera'
+                ? 'border-blue-600 text-slate-900'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            ক্যামেরা
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('usb_guide')}
+            className={`pb-2.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              activeTab === 'usb_guide'
+                ? 'border-blue-600 text-slate-900'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            USB গাইড
+          </button>
         </div>
 
-        {/* Tab Body */}
-        <div className="p-4 overflow-y-auto space-y-3.5 flex-1">
-          {/* ==================== TAB 1: MOBILE BRIDGE ==================== */}
+        {/* Content */}
+        <div className="p-4 sm:p-5 overflow-y-auto flex-1">
+          {/* TAB 1: MOBILE BRIDGE */}
           {activeTab === 'bridge' && (
-            <div className="space-y-3.5">
-              {/* Connection Status Banner */}
-              <div
-                className={`p-3 rounded-xl border flex items-center justify-between gap-3 ${
-                  isPhoneConnected
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                    : 'bg-slate-50 border-slate-200 text-slate-700'
-                }`}
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div
-                    className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-                      isPhoneConnected
-                        ? 'bg-emerald-600 text-white'
-                        : 'bg-white border border-slate-200 text-slate-500'
-                    }`}
-                  >
-                    {isPhoneConnected ? (
-                      <CheckCircle2 className="w-4 h-4" />
-                    ) : (
-                      <Smartphone className="w-4 h-4" />
-                    )}
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold truncate">
-                      {isPhoneConnected
-                        ? `মোবাইল সংযুক্ত: ${connectedDeviceLabel || 'Mobile Camera'}`
-                        : 'মোবাইল সংযোগের অপেক্ষায়...'}
-                    </p>
-                    <p className="text-[11px] opacity-80 truncate">
-                      {isPhoneConnected
-                        ? 'ফোন থেকে স্ক্যান করলেই সরাসরি পিসিতে পপআপ আসবে'
-                        : 'নিচের QR কোড ফোন ক্যামেরা দিয়ে স্ক্যান করুন অথবা কোড দিন'}
-                    </p>
-                  </div>
-                </div>
+            <div className="space-y-4">
+              {/* Quiet Status Line */}
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span
+                  className={`flex items-center gap-1.5 font-medium truncate ${
+                    isPhoneConnected ? 'text-emerald-700' : 'text-slate-500'
+                  }`}
+                >
+                  {isPhoneConnected ? (
+                    <>
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      <span className="truncate">
+                        সংযুক্ত: {connectedDeviceLabel || 'Mobile'}
+                      </span>
+                    </>
+                  ) : (
+                    <span>ফোন দিয়ে QR স্ক্যান করুন অথবা নিচের কোড দিন</span>
+                  )}
+                </span>
 
                 {isPhoneConnected && pairing && (
                   <button
                     type="button"
                     onClick={disconnectPairing}
-                    className="px-2.5 py-1.5 rounded-lg bg-white border border-emerald-300 hover:bg-rose-50 hover:border-rose-300 hover:text-rose-700 text-xs font-semibold flex items-center gap-1 shrink-0 transition-colors cursor-pointer"
+                    className="text-xs font-semibold text-rose-600 hover:text-rose-700 shrink-0 cursor-pointer"
                   >
-                    <Unplug className="w-3.5 h-3.5" />
-                    <span>বিচ্ছিন্ন</span>
+                    বিচ্ছিন্ন করুন
                   </button>
                 )}
               </div>
 
               {pairingError && (
-                <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700 flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0" />
+                <p className="text-xs text-rose-600 flex items-center gap-1.5">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                   <span>{pairingError}</span>
-                </div>
+                </p>
               )}
 
-              {/* QR & Pairing Code Card */}
-              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row items-center gap-4">
-                <div className="w-40 h-40 rounded-xl bg-white border border-slate-200 p-2 flex items-center justify-center shrink-0">
+              {/* Clean QR + Code Split */}
+              <div className="flex flex-col sm:flex-row items-center gap-5 py-1">
+                <div className="w-36 h-36 rounded-xl border border-slate-200 p-2 bg-white flex items-center justify-center shrink-0">
                   {qrDataUrl ? (
                     <img
                       src={qrDataUrl}
-                      alt="মোবাইল স্ক্যানার পেয়ারিং QR কোড"
+                      alt="মোবাইল পেয়ারিং QR কোড"
                       className="w-full h-full object-contain"
                     />
                   ) : (
-                    <div className="text-xs text-slate-400 text-center">
-                      {isCreatingPairing ? 'QR তৈরি হচ্ছে...' : 'QR পাওয়া যায়নি'}
-                    </div>
+                    <span className="text-xs text-slate-400">
+                      {isCreatingPairing ? 'তৈরি হচ্ছে...' : 'QR নেই'}
+                    </span>
                   )}
                 </div>
 
                 <div className="flex-1 w-full space-y-3 text-center sm:text-left">
                   <div>
-                    <span className="text-[11px] font-semibold text-slate-500 block">
-                      ৬ অক্ষরের পেয়ারিং কোড
-                    </span>
+                    <span className="text-[11px] text-slate-500 block">পেয়ারিং কোড</span>
                     <div className="mt-1 flex items-center justify-center sm:justify-start gap-2">
-                      <span className="px-3 py-1.5 bg-white border border-slate-200 rounded-xl font-mono tabular-nums text-lg font-bold tracking-[0.2em] text-slate-900">
+                      <span className="font-mono tabular-nums text-2xl font-bold tracking-[0.18em] text-slate-900">
                         {pairing?.pairCode || '------'}
                       </span>
                       <button
                         type="button"
                         onClick={() => ensurePairing(true)}
                         disabled={isCreatingPairing}
-                        title="নতুন কোড তৈরি করুন"
-                        className="p-2 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl text-slate-600 transition-colors cursor-pointer disabled:opacity-50"
+                        title="নতুন কোড"
+                        className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
                       >
                         <RefreshCw
                           className={`w-4 h-4 ${isCreatingPairing ? 'animate-spin' : ''}`}
@@ -597,162 +539,145 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
                     </div>
                   </div>
 
-                  <p className="text-[11px] text-slate-500 leading-relaxed">
-                    ফোন ও পিসি এক <strong>USB Tethering</strong> অথবা যেকোনো ইন্টারনেট সংযোগে থাকলে
-                    ফোনে <span className="font-mono text-slate-700">/scan</span> ওপেন করে কোড দিলেই যুক্ত হবে।
-                  </p>
-
-                  <div className="flex flex-wrap gap-2 justify-center sm:justify-start">
+                  <div className="flex items-center justify-center sm:justify-start gap-4 text-xs">
                     <button
                       type="button"
                       onClick={handleCopyPairingLink}
                       disabled={!pairingUrl}
-                      className="px-3 py-1.5 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                      className="font-medium text-blue-600 hover:text-blue-700 flex items-center gap-1 cursor-pointer disabled:opacity-50"
                     >
                       {copiedLink ? (
                         <>
                           <Check className="w-3.5 h-3.5 text-emerald-600" />
-                          <span className="text-emerald-700">লিংক কপি হয়েছে</span>
+                          <span className="text-emerald-700">কপি হয়েছে</span>
                         </>
                       ) : (
                         <>
                           <Copy className="w-3.5 h-3.5" />
-                          <span>স্ক্যানার লিংক কপি</span>
+                          <span>লিংক কপি</span>
                         </>
                       )}
                     </button>
+
+                    {isLocalhostOrigin && (
+                      <button
+                        type="button"
+                        onClick={() => setShowHostInput((v) => !v)}
+                        className="font-medium text-slate-500 hover:text-slate-800 cursor-pointer"
+                      >
+                        {customLanHost ? `IP: ${customLanHost}` : 'পিসির IP দিন'}
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
 
-              {/* Localhost IP helper when running locally on PC */}
-              {isLocalhostOrigin && (
-                <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl space-y-2">
-                  <div className="flex items-start gap-2 text-xs text-amber-900">
-                    <Globe className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                    <div>
-                      <p className="font-bold">পিসি localhost-এ চলছে</p>
-                      <p className="text-[11px] text-amber-800 mt-0.5">
-                        মোবাইল থেকে <span className="font-mono">localhost</span> খুলবে না। USB Tethering বা
-                        Wi-Fi দিয়ে চালালে নিচে আপনার পিসির IPv4 ঠিকানা লিখুন (যেমন{' '}
-                        <span className="font-mono">192.168.42.10</span>):
-                      </p>
-                    </div>
-                  </div>
+              {isLocalhostOrigin && (showHostInput || !customLanHost) && (
+                <div className="pt-2 border-t border-slate-100 space-y-1.5">
+                  <label className="text-[11px] text-slate-500 block">
+                    পিসি localhost-এ চললে মোবাইল থেকে যুক্ত হতে পিসির IPv4 দিন (যেমন 192.168.42.10):
+                  </label>
                   <input
                     type="text"
                     value={customLanHost}
                     onChange={(e) => setCustomLanHost(e.target.value)}
-                    placeholder="উদাহরণ: 192.168.42.10 বা 192.168.0.105"
-                    className="w-full px-3 py-1.5 bg-white border border-amber-300 rounded-lg text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
+                    placeholder="192.168.42.10"
+                    className="w-full px-3 py-1.5 bg-slate-50 focus:bg-white border border-slate-200 rounded-lg text-xs font-mono text-slate-800 focus:outline-none focus:border-blue-500"
                   />
                 </div>
               )}
 
-              {/* Latest received scan preview */}
               {lastScan && (
-                <div className="p-2.5 bg-blue-50/70 border border-blue-200 rounded-xl flex items-center justify-between text-xs">
-                  <span className="text-blue-900 font-medium truncate">
-                    সর্বশেষ প্রাপ্ত স্ক্যান ({lastScan.deviceLabel})
-                  </span>
-                  <span className="font-mono font-bold text-blue-700 shrink-0">
-                    {lastScan.barcode}
-                  </span>
+                <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600">
+                  <span>সর্বশেষ স্ক্যান</span>
+                  <span className="font-mono font-semibold text-slate-900">{lastScan.barcode}</span>
                 </div>
               )}
             </div>
           )}
 
-          {/* ==================== TAB 2: LOCAL CAMERA ==================== */}
+          {/* TAB 2: LOCAL CAMERA */}
           {activeTab === 'camera' && (
             <div className="space-y-3">
-              <div className="relative rounded-2xl overflow-hidden bg-slate-950 min-h-[240px] sm:min-h-[270px] flex items-center justify-center border border-slate-200">
+              <div className="relative rounded-xl overflow-hidden bg-slate-950 min-h-[230px] flex items-center justify-center border border-slate-200">
                 <div id="barcode-camera-reader" className="w-full h-full object-cover" />
 
                 {isScanning && !cameraError && (
-                  <div className="absolute inset-0 pointer-events-none flex flex-col items-center justify-center p-3">
-                    <div className="w-[88%] max-w-sm h-36 sm:h-40 border-2 border-blue-400/90 rounded-2xl relative shadow-lg shadow-blue-500/10">
-                      <div className="w-full h-0.5 bg-red-500/80 absolute top-1/2 -translate-y-1/2 animate-pulse shadow-sm shadow-red-500" />
-                    </div>
-                    <span className="mt-2.5 text-[10px] text-white/90 bg-black/60 px-3 py-1 rounded-full font-medium backdrop-blur-xs">
-                      বারকোড ফ্রেমের ভেতরে ধরুন
-                    </span>
+                  <div className="absolute inset-0 pointer-events-none flex items-center justify-center p-4">
+                    <div className="w-[86%] h-36 border border-white/70 rounded-xl" />
                   </div>
                 )}
 
                 {cameraError && (
                   <div className="absolute inset-0 bg-slate-900/90 flex flex-col items-center justify-center p-4 text-center text-white space-y-2.5">
-                    <CameraOff className="w-8 h-8 text-rose-400" />
+                    <CameraOff className="w-7 h-7 text-slate-400" />
                     <p className="text-xs text-slate-300 max-w-xs">{cameraError}</p>
-                    <div className="flex flex-wrap gap-2 justify-center">
+                    <div className="flex gap-2">
                       <button
                         type="button"
                         onClick={startCamera}
-                        className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+                        className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-medium cursor-pointer"
                       >
-                        আবার চেষ্টা করুন
+                        পুনরায় চেষ্টা
                       </button>
                       <button
                         type="button"
                         onClick={() => setActiveTab('bridge')}
-                        className="px-3 py-1.5 bg-white text-slate-900 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+                        className="px-3 py-1.5 bg-white text-slate-900 rounded-lg text-xs font-medium cursor-pointer"
                       >
-                        মোবাইল কানেক্ট করুন
+                        মোবাইল ব্রিজ
                       </button>
                     </div>
                   </div>
                 )}
               </div>
 
-              {/* Manual Entry toggle */}
-              <div className="pt-1">
-                {!showManualInput ? (
+              {!showManualInput ? (
+                <button
+                  type="button"
+                  onClick={() => setShowManualInput(true)}
+                  className="text-xs font-medium text-blue-600 hover:text-blue-700 flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Search className="w-3.5 h-3.5" />
+                  <span>ম্যানুয়ালি কোড লিখুন</span>
+                </button>
+              ) : (
+                <form onSubmit={handleManualSubmit} className="flex gap-2">
+                  <input
+                    type="text"
+                    autoFocus
+                    value={manualCode}
+                    onChange={(e) => setManualCode(e.target.value)}
+                    placeholder="বারকোড বা SKU..."
+                    className="flex-1 px-3 py-1.5 bg-slate-50 text-xs rounded-lg border border-slate-200 focus:outline-none focus:border-blue-500 font-mono"
+                  />
+                  <button
+                    type="submit"
+                    className="px-3 py-1.5 bg-slate-900 text-white rounded-lg text-xs font-medium cursor-pointer"
+                  >
+                    খুঁজুন
+                  </button>
                   <button
                     type="button"
-                    onClick={() => setShowManualInput(true)}
-                    className="text-[11px] font-semibold text-blue-600 hover:text-blue-700 flex items-center gap-1 cursor-pointer transition-colors"
+                    onClick={() => setShowManualInput(false)}
+                    className="p-1.5 text-slate-400 hover:text-slate-600 cursor-pointer"
                   >
-                    <Search className="w-3 h-3" />
-                    <span>ম্যানুয়ালি বারকোড বা SKU লিখুন</span>
+                    <X className="w-3.5 h-3.5" />
                   </button>
-                ) : (
-                  <form onSubmit={handleManualSubmit} className="flex gap-2">
-                    <input
-                      type="text"
-                      autoFocus
-                      value={manualCode}
-                      onChange={(e) => setManualCode(e.target.value)}
-                      placeholder="বারকোড বা SKU নম্বর লিখুন..."
-                      className="flex-1 px-3 py-2 bg-slate-50 text-xs rounded-lg border border-slate-200 focus:outline-none focus:ring-1 focus:ring-blue-500 font-mono"
-                    />
-                    <button
-                      type="submit"
-                      className="px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer"
-                    >
-                      খুঁজুন
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowManualInput(false)}
-                      className="p-2 text-slate-400 hover:text-slate-600 cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </form>
-                )}
-              </div>
+                </form>
+              )}
 
               {notFoundCode && !scannedProduct && (
-                <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700 flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-500" />
+                <p className="text-xs text-rose-600 flex items-center gap-1.5">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                   <span>
-                    বারকোড <strong className="font-mono">{notFoundCode}</strong> দিয়ে কোনো পণ্য পাওয়া যায়নি।
+                    <strong className="font-mono">{notFoundCode}</strong> দিয়ে পণ্য পাওয়া যায়নি
                   </span>
-                </div>
+                </p>
               )}
 
               {scannedProduct && (
-                <div className="p-3.5 bg-blue-50/50 border border-blue-200 rounded-xl space-y-3">
+                <div className="pt-3 border-t border-slate-200 space-y-2.5">
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2.5 min-w-0">
                       <ProductThumb
@@ -763,41 +688,35 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
                         size="sm"
                       />
                       <div className="min-w-0">
-                        <h4 className="font-bold text-slate-900 text-xs sm:text-sm truncate">
+                        <h4 className="font-semibold text-slate-900 text-xs truncate">
                           {scannedProduct.name}
                         </h4>
                         <p className="text-[11px] text-slate-500 font-mono">
-                          {scannedProduct.barcode || scannedProduct.sku}
+                          {scannedProduct.barcode || scannedProduct.sku} · স্টক {scannedProduct.stock}
                         </p>
                       </div>
                     </div>
-
-                    <div className="text-right shrink-0">
-                      <span className="font-bold text-slate-900 text-sm font-mono tabular-nums">
-                        {storeInfo.currency} {scannedProduct.price}
-                      </span>
-                      <p className="text-[10px] text-slate-500">
-                        স্টক: {scannedProduct.stock} {scannedProduct.unit || 'টি'}
-                      </p>
-                    </div>
+                    <span className="font-mono tabular-nums font-bold text-sm text-slate-900 shrink-0">
+                      {storeInfo.currency} {scannedProduct.price}
+                    </span>
                   </div>
 
-                  <div className="flex items-center gap-2 pt-1 border-t border-blue-100">
-                    <div className="flex items-center bg-white border border-slate-200 rounded-lg p-0.5 shrink-0">
+                  <div className="flex items-center gap-2">
+                    <div className="flex items-center border border-slate-200 rounded-lg">
                       <button
                         type="button"
                         onClick={() => setScanQuantity((q) => Math.max(1, q - 1))}
-                        className="w-7 h-7 rounded text-slate-600 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer"
+                        className="w-7 h-7 text-slate-600 hover:bg-slate-50 flex items-center justify-center cursor-pointer"
                       >
                         <Minus className="w-3 h-3" />
                       </button>
-                      <span className="w-7 text-center font-bold text-xs text-slate-800 font-mono">
+                      <span className="w-7 text-center font-mono text-xs font-semibold">
                         {scanQuantity}
                       </span>
                       <button
                         type="button"
                         onClick={() => setScanQuantity((q) => Math.min(scannedProduct.stock, q + 1))}
-                        className="w-7 h-7 rounded text-slate-600 hover:bg-slate-100 flex items-center justify-center font-bold text-xs cursor-pointer"
+                        className="w-7 h-7 text-slate-600 hover:bg-slate-50 flex items-center justify-center cursor-pointer"
                       >
                         <Plus className="w-3 h-3" />
                       </button>
@@ -807,24 +726,21 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
                       type="button"
                       disabled={scannedProduct.stock <= 0 || addedSuccess}
                       onClick={handleAddToCart}
-                      className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                      className={`flex-1 py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${
                         addedSuccess
                           ? 'bg-emerald-600 text-white'
-                          : 'bg-blue-600 hover:bg-blue-700 text-white shadow-xs'
+                          : 'bg-blue-600 hover:bg-blue-700 text-white'
                       }`}
                     >
                       {addedSuccess ? (
                         <>
-                          <Check className="w-4 h-4" />
-                          <span>কার্টে যোগ হয়েছে!</span>
+                          <Check className="w-3.5 h-3.5" />
+                          <span>যোগ হয়েছে</span>
                         </>
                       ) : (
-                        <>
-                          <Plus className="w-4 h-4" />
-                          <span>
-                            কার্টে যোগ করুন ({storeInfo.currency} {scannedProduct.price * scanQuantity})
-                          </span>
-                        </>
+                        <span>
+                          কার্টে যোগ ({storeInfo.currency} {scannedProduct.price * scanQuantity})
+                        </span>
                       )}
                     </button>
                   </div>
@@ -833,115 +749,61 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
             </div>
           )}
 
-          {/* ==================== TAB 3: USB CABLE GUIDE ==================== */}
+          {/* TAB 3: USB CABLE GUIDE */}
           {activeTab === 'usb_guide' && (
-            <div className="space-y-3.5">
-              {/* Global USB Keyboard-Wedge Toggle */}
-              <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-xs font-bold text-slate-900">
-                    USB Keyboard-Wedge অটো-লিসেনার
-                  </p>
-                  <p className="text-[11px] text-slate-500">
-                    হার্ডওয়্যার USB স্ক্যানার বা মোবাইল USB Keyboard অ্যাপ থেকে স্ক্যান স্বয়ংক্রিয়ভাবে ধরবে
+            <div className="divide-y divide-slate-100 text-xs">
+              <div className="pb-3.5 flex items-center justify-between gap-3">
+                <div>
+                  <p className="font-semibold text-slate-900">USB Keyboard অটো-স্ক্যান</p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    USB স্ক্যানার বা ফোনের Keyboard অ্যাপ থেকে স্ক্যান ধরবে
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setUsbWedgeEnabled(!usbWedgeEnabled)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors shrink-0 cursor-pointer ${
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors shrink-0 cursor-pointer ${
                     usbWedgeEnabled
                       ? 'bg-emerald-600 text-white border-emerald-600'
-                      : 'bg-white text-slate-600 border-slate-300'
+                      : 'bg-white text-slate-600 border-slate-200'
                   }`}
                 >
-                  {usbWedgeEnabled ? 'চালু আছে' : 'বন্ধ আছে'}
+                  {usbWedgeEnabled ? 'চালু' : 'বন্ধ'}
                 </button>
               </div>
 
-              {/* Method 1: USB Tethering */}
-              <div className="p-3.5 bg-white border border-slate-200 rounded-xl space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <h4 className="text-xs font-bold text-slate-900">
-                    পদ্ধতি ১: USB কেবল + ফোনের ক্যামেরা (কোনো থার্ড-পার্টি অ্যাপ ছাড়া)
-                  </h4>
+              <div className="py-3.5 space-y-2 text-slate-600 leading-relaxed">
+                <p>
+                  <strong className="text-slate-900">১. USB Tethering (অ্যাপ ছাড়া):</strong> কেবল দিয়ে
+                  ফোন কানেক্ট করে ফোনের <strong>USB Tethering</strong> চালু করুন, তারপর{' '}
                   <button
                     type="button"
                     onClick={() => setActiveTab('bridge')}
-                    className="text-[11px] font-bold text-blue-600 hover:underline shrink-0 cursor-pointer"
+                    className="text-blue-600 font-semibold hover:underline cursor-pointer"
                   >
-                    QR দেখুন →
-                  </button>
-                </div>
-                <ol className="text-xs text-slate-600 space-y-1 list-decimal list-inside leading-relaxed">
-                  <li>USB ডাটা কেবল দিয়ে মোবাইল ও পিসি সংযুক্ত করুন।</li>
-                  <li>
-                    মোবাইলের <strong>Settings &gt; Hotspot &amp; Tethering &gt; USB Tethering</strong> চালু করুন।
-                  </li>
-                  <li>
-                    <strong>ফোন কানেক্ট</strong> ট্যাবের QR কোড মোবাইল ক্যামেরায় স্ক্যান করুন — ফোনই পিসির লাইভ স্ক্যানার হয়ে যাবে!
-                  </li>
-                </ol>
+                    মোবাইল ব্রিজ
+                  </button>{' '}
+                  ট্যাবের QR স্ক্যান করুন।
+                </p>
+                <p>
+                  <strong className="text-slate-900">২. USB HID / স্ক্যানার:</strong> পিসিতে USB
+                  স্ক্যানার বা ফোনে USB Keyboard-Wedge অ্যাপ লাগালেই POS ও পণ্য ফর্মে সরাসরি কাজ করবে।
+                </p>
               </div>
 
-              {/* Method 2: USB Keyboard-Wedge App / Hardware USB */}
-              <div className="p-3.5 bg-white border border-slate-200 rounded-xl space-y-2">
-                <h4 className="text-xs font-bold text-slate-900">
-                  পদ্ধতি ২: USB Keyboard-Wedge অ্যাপ বা আসল USB স্ক্যানার
-                </h4>
-                <ol className="text-xs text-slate-600 space-y-1 list-decimal list-inside leading-relaxed">
-                  <li>
-                    পিসিতে USB বারকোড স্ক্যানার লাগান অথবা মোবাইলে USB HID/Keyboard-Wedge স্ক্যানার অ্যাপ কানেক্ট করুন।
-                  </li>
-                  <li>
-                    যেকোনো বারকোড স্ক্যান করলেই <span className="font-mono">POS Checkout</span> ও{' '}
-                    <span className="font-mono">পণ্য যোগ/সম্পাদনা</span> ফর্মে স্বয়ংক্রিয়ভাবে পপআপ আসবে।
-                  </li>
-                </ol>
-              </div>
-
-              {/* Live Test Box */}
-              <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-slate-800">USB / মোবাইল লাইভ টেস্ট বক্স</span>
-                  <span className="text-[11px] text-slate-500">এখনই একটি বারকোড স্ক্যান করে দেখুন</span>
-                </div>
+              <div className="pt-3.5 flex items-center justify-between gap-2">
+                <span className="text-slate-500">লাইভ টেস্ট</span>
                 {usbTestScan ? (
-                  <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-lg flex items-center justify-between text-xs text-emerald-900">
-                    <span className="flex items-center gap-1.5 font-semibold">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                      স্ক্যান পাওয়া গেছে ({usbTestScan.source === 'mobile_bridge' ? 'মোবাইল' : 'USB'})
-                    </span>
-                    <span className="font-mono font-bold">{usbTestScan.barcode}</span>
-                  </div>
+                  <span className="font-mono font-semibold text-emerald-700 flex items-center gap-1.5">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    {usbTestScan.barcode}
+                  </span>
                 ) : (
-                  <div className="p-3 bg-white border border-dashed border-slate-300 rounded-lg text-center text-xs text-slate-400">
-                    কোনো স্ক্যানের জন্য অপেক্ষা করছে...
-                  </div>
+                  <span className="text-slate-400">স্ক্যান করলে এখানে দেখাবে...</span>
                 )}
               </div>
             </div>
           )}
-        </div>
-
-        {/* Footer */}
-        <div className="px-4 py-2.5 bg-slate-50 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
-          <span>
-            {activeTab === 'bridge'
-              ? 'কানেক্ট থাকলে এই উইন্ডো বন্ধ করলেও লাইভ স্ক্যান চালু থাকবে'
-              : activeTab === 'usb_guide'
-              ? 'USB স্ক্যানার ও মোবাইল ব্রিজ একসাথে কাজ করে'
-              : onScanCode
-              ? 'বারকোড রিড হলে স্বয়ংক্রিয়ভাবে ফর্মে সেট হবে'
-              : 'পণ্য স্ক্যান হলে বিস্তারিত দেখে কার্টে যোগ করুন'}
-          </span>
-          <button
-            type="button"
-            onClick={onClose}
-            className="text-slate-700 hover:text-slate-900 font-semibold cursor-pointer"
-          >
-            বন্ধ করুন
-          </button>
         </div>
       </div>
     </div>
