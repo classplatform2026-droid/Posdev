@@ -9,6 +9,7 @@ import {
   getOfflineOperationsQueue,
   getOfflineSalesQueue,
 } from './offlineQueue';
+import { buildSimpleExcelSheet, buildXlsxWorkbookBytes, ExcelSheetData } from '../utils/excelExport';
 
 export type BackupPermissionState =
   | 'connected'
@@ -19,6 +20,11 @@ export type BackupPermissionState =
 
 export type BackupTrigger = 'manual' | 'auto';
 export type BackupDeliveryMode = 'folder' | 'download';
+
+export interface BackupFormatSelection {
+  json: boolean;
+  excel: boolean;
+}
 
 export interface BackupStats {
   productsCount: number;
@@ -41,6 +47,7 @@ export interface BackupLogEntry {
 
 export interface LocalBackupConfig {
   autoBackupEnabled: boolean;
+  backupFormats: BackupFormatSelection;
   folderName: string | null;
   lastBackupAt: string | null;
   lastBackupTrigger: BackupTrigger | null;
@@ -94,11 +101,25 @@ export function getLocalDateSlug(date = new Date()): string {
   return `${y}-${m}-${d}`;
 }
 
-export function getBackupFileNames(date = new Date()): { datedFile: string; latestFile: string } {
-  return {
-    datedFile: `shoppos-backup-${getLocalDateSlug(date)}.json`,
-    latestFile: 'shoppos-backup-latest.json',
-  };
+function normalizeFormats(formats?: Partial<BackupFormatSelection>): BackupFormatSelection {
+  const json = Boolean(formats?.json);
+  const excel = Boolean(formats?.excel);
+  if (!json && !excel) {
+    return { json: true, excel: false };
+  }
+  return { json, excel };
+}
+
+export function getDailyBackupFileNames(
+  date = new Date(),
+  formats?: Partial<BackupFormatSelection>
+): { jsonFile: string | null; excelFile: string | null; activeFiles: string[] } {
+  const slug = getLocalDateSlug(date);
+  const norm = normalizeFormats(formats);
+  const jsonFile = norm.json ? `shoppos-backup-${slug}.json` : null;
+  const excelFile = norm.excel ? `shoppos-backup-${slug}.xlsx` : null;
+  const activeFiles = [jsonFile, excelFile].filter(Boolean) as string[];
+  return { jsonFile, excelFile, activeFiles };
 }
 
 export function isFileSystemAccessSupported(): boolean {
@@ -115,12 +136,13 @@ function isLikelyIframeRestrictionError(err: any): boolean {
     name === 'SecurityError' ||
     msg.includes('cross origin sub frames') ||
     msg.includes('cross-origin') ||
-    msg.includes('user activation') === false && msg.includes('sub frame')
+    msg.includes('sub frame')
   );
 }
 
 const DEFAULT_CONFIG: LocalBackupConfig = {
   autoBackupEnabled: true,
+  backupFormats: { json: true, excel: false },
   folderName: null,
   lastBackupAt: null,
   lastBackupTrigger: null,
@@ -134,16 +156,17 @@ const DEFAULT_CONFIG: LocalBackupConfig = {
 export function getLocalBackupConfig(scope?: string): LocalBackupConfig {
   try {
     const raw = localStorage.getItem(getConfigKey(scope));
-    if (!raw) return { ...DEFAULT_CONFIG };
+    if (!raw) return { ...DEFAULT_CONFIG, backupFormats: { ...DEFAULT_CONFIG.backupFormats } };
     const parsed = JSON.parse(raw);
     return {
       ...DEFAULT_CONFIG,
       ...parsed,
+      backupFormats: normalizeFormats(parsed?.backupFormats),
       lastBackupFiles: Array.isArray(parsed?.lastBackupFiles) ? parsed.lastBackupFiles : [],
       recentLogs: Array.isArray(parsed?.recentLogs) ? parsed.recentLogs : [],
     };
   } catch {
-    return { ...DEFAULT_CONFIG };
+    return { ...DEFAULT_CONFIG, backupFormats: { ...DEFAULT_CONFIG.backupFormats } };
   }
 }
 
@@ -157,7 +180,9 @@ function saveLocalBackupConfig(config: LocalBackupConfig, scope?: string) {
 
 function emitBackupChanged(scope?: string) {
   if (typeof window === 'undefined') return;
-  window.dispatchEvent(new CustomEvent(BACKUP_CHANGED_EVENT, { detail: { scope: scope || getActiveOfflineScope() } }));
+  window.dispatchEvent(
+    new CustomEvent(BACKUP_CHANGED_EVENT, { detail: { scope: scope || getActiveOfflineScope() } })
+  );
 }
 
 export function subscribeToLocalBackupChanges(listener: () => void): () => void {
@@ -340,12 +365,12 @@ export function buildFullBackupBundle(input?: Partial<LocalBackupSnapshotInput>)
   };
 
   const jsonContent = JSON.stringify(bundle, null, 2);
-  const sizeBytes = new Blob([jsonContent]).size;
+  const jsonSizeBytes = new Blob([jsonContent]).size;
 
   return {
     bundle,
     jsonContent,
-    sizeBytes,
+    sizeBytes: jsonSizeBytes,
     now,
     stats: {
       productsCount: products.length,
@@ -353,20 +378,207 @@ export function buildFullBackupBundle(input?: Partial<LocalBackupSnapshotInput>)
       customersCount: customers.length,
       categoriesCount: categories.length,
       pendingOfflineCount,
-      fileSizeBytes: sizeBytes,
+      fileSizeBytes: jsonSizeBytes,
     } as BackupStats,
   };
 }
 
-async function writeFileToDirectory(dirHandle: any, fileName: string, content: string): Promise<void> {
+export function buildExcelBackupBytes(
+  bundle: ReturnType<typeof buildFullBackupBundle>['bundle']
+): Uint8Array {
+  const { storeInfo, categories, products, sales, customers, offlineQueues } = bundle.data;
+  type SimpleRow = Array<string | number | boolean | null | undefined>;
+
+  const summaryRows: SimpleRow[] = [
+    ['Store Name', storeInfo?.name || bundle.storeName || 'ShopPOS'],
+    ['Branch', storeInfo?.branch || ''],
+    ['Phone', storeInfo?.phone || ''],
+    ['Address', storeInfo?.address || ''],
+    ['Currency', storeInfo?.currency || '৳'],
+    ['Tax Rate (%)', Number(storeInfo?.taxRate || 0)],
+    ['Backup Date', bundle.localDate],
+    ['Backup Timestamp (ISO)', bundle.createdAt],
+    ['Offline Mode', bundle.offlineMode ? 'Yes' : 'No'],
+    ['Total Products', products.length],
+    ['Total Sales', sales.length],
+    ['Total Due Book Customers', customers.length],
+    ['Total Categories', categories.length],
+    ['Pending Offline Queue', bundle.summary.pendingOfflineCount],
+    ['Categories List', categories.join(', ')],
+  ];
+
+  const productRows: SimpleRow[] = products.map((p) => [
+    p.id,
+    p.name,
+    p.category,
+    p.barcode || '',
+    Number(p.price || 0),
+    Number(p.costPrice ?? 0),
+    Number(p.stock || 0),
+    p.unit || '',
+    Number(p.lowStockThreshold ?? 0),
+  ]);
+
+  const saleRows: SimpleRow[] = sales.map((s) => {
+    const itemsSummary = (s.items || [])
+      .map((it) => `${it.productName} x${it.quantity} (${it.totalPrice})`)
+      .join('; ');
+    return [
+      s.invoiceNo,
+      s.createdAt,
+      s.customerName || '',
+      s.customerPhone || '',
+      s.paymentMethod,
+      Number(s.subtotal || 0),
+      Number(s.discountAmount || 0),
+      Number(s.taxAmount || 0),
+      Number(s.total || 0),
+      s.status,
+      Number(s.refundedTotal || 0),
+      s.cashierName || '',
+      s.isOfflineQueued ? 'Yes' : 'No',
+      itemsSummary,
+    ];
+  });
+
+  const dueBookRows: SimpleRow[] = customers.map((c) => [
+    c.id,
+    c.name,
+    c.phone,
+    c.address || '',
+    Number(c.totalDue || 0),
+    Number(c.totalPaid || 0),
+    c.lastTransactionDate || '',
+    c.createdAt,
+  ]);
+
+  const ledgerRows: SimpleRow[] = [];
+  customers.forEach((c) => {
+    (c.transactions || []).forEach((tx) => {
+      ledgerRows.push([
+        c.name,
+        c.phone,
+        tx.type === 'due' ? 'Due Added' : 'Payment Received',
+        Number(tx.amount || 0),
+        Number(tx.balanceAfter || 0),
+        tx.paymentMethod || '',
+        tx.invoiceNo || '',
+        tx.date,
+        tx.note || '',
+      ]);
+    });
+  });
+
+  const offlineQueueRows: SimpleRow[] = [
+    ...(offlineQueues?.sales || []).map((qs) => [
+      'Offline Sale',
+      qs.invoiceNo,
+      qs.createdAt,
+      Number(qs.total || 0),
+      qs.paymentMethod,
+      qs.customerName || '',
+      JSON.stringify(qs.items || []),
+    ]),
+    ...(offlineQueues?.operations || []).map((qo) => [
+      `Op: ${qo.type}`,
+      qo.opId,
+      qo.createdAt,
+      Number(qo.payload?.amount ?? qo.payload?.stock ?? 0),
+      qo.payload?.paymentMethod || '',
+      qo.payload?.customerName || qo.payload?.name || '',
+      JSON.stringify(qo.payload || {}),
+    ]),
+  ];
+
+  const sheets: ExcelSheetData[] = [
+    buildSimpleExcelSheet('Summary', ['Field', 'Value'], summaryRows, 'FF1E3A8A'),
+    buildSimpleExcelSheet(
+      'Products',
+      [
+        'Product ID',
+        'Name',
+        'Category',
+        'Barcode',
+        'Selling Price',
+        'Cost Price',
+        'Stock',
+        'Unit',
+        'Low Stock Threshold',
+      ],
+      productRows,
+      'FF2563EB'
+    ),
+    buildSimpleExcelSheet(
+      'Sales',
+      [
+        'Invoice No',
+        'Date',
+        'Customer Name',
+        'Customer Phone',
+        'Payment Method',
+        'Subtotal',
+        'Discount',
+        'Tax',
+        'Total',
+        'Status',
+        'Refunded Total',
+        'Cashier',
+        'Offline Queued',
+        'Items',
+      ],
+      saleRows,
+      'FF047857'
+    ),
+    buildSimpleExcelSheet(
+      'Due Book',
+      [
+        'Customer ID',
+        'Name',
+        'Phone',
+        'Address',
+        'Current Due',
+        'Total Paid',
+        'Last Activity',
+        'Created At',
+      ],
+      dueBookRows,
+      'FF6D28D9'
+    ),
+    buildSimpleExcelSheet(
+      'Due Ledger',
+      [
+        'Customer Name',
+        'Phone',
+        'Type',
+        'Amount',
+        'Balance After',
+        'Payment Method',
+        'Invoice No',
+        'Date',
+        'Note',
+      ],
+      ledgerRows,
+      'FF0F766E'
+    ),
+    buildSimpleExcelSheet(
+      'Offline Queue',
+      ['Kind', 'Ref ID', 'Created At', 'Amount/Value', 'Method', 'Customer', 'Details'],
+      offlineQueueRows,
+      'FFD97706'
+    ),
+  ];
+
+  return buildXlsxWorkbookBytes(sheets, storeInfo?.currency || '৳');
+}
+
+async function writeBlobToDirectory(dirHandle: any, fileName: string, blob: Blob): Promise<void> {
   const fileHandle = await dirHandle.getFileHandle(fileName, { create: true });
   const writable = await fileHandle.createWritable();
-  await writable.write(content);
+  await writable.write(blob);
   await writable.close();
 }
 
-function triggerBrowserJsonDownload(fileName: string, jsonContent: string): void {
-  const blob = new Blob([jsonContent], { type: 'application/json;charset=utf-8;' });
+function triggerBrowserBlobDownload(fileName: string, blob: Blob): void {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
@@ -374,7 +586,7 @@ function triggerBrowserJsonDownload(fileName: string, jsonContent: string): void
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
 function recordBackupResult(params: {
@@ -426,9 +638,11 @@ export async function runLocalBackup(options: {
   trigger: BackupTrigger;
   snapshot?: Partial<LocalBackupSnapshotInput>;
   allowDownloadFallback?: boolean;
+  formatsOverride?: Partial<BackupFormatSelection>;
 }): Promise<{ ok: boolean; mode?: BackupDeliveryMode; files?: string[]; message?: string }> {
   const scope = (options.snapshot?.scope || '').trim() || getActiveOfflineScope();
   const config = getLocalBackupConfig(scope);
+  const activeFormats = normalizeFormats(options.formatsOverride || config.backupFormats);
 
   if (options.trigger === 'auto' && !config.autoBackupEnabled) {
     return { ok: false, message: 'অটো-ব্যাকআপ বন্ধ আছে' };
@@ -443,7 +657,35 @@ export async function runLocalBackup(options: {
 
   try {
     const { jsonContent, stats, now, bundle } = buildFullBackupBundle(options.snapshot);
-    const { datedFile, latestFile } = getBackupFileNames(now);
+    const { jsonFile, excelFile } = getDailyBackupFileNames(now, activeFormats);
+
+    const filesToOutput: Array<{ name: string; blob: Blob }> = [];
+    let totalBytes = 0;
+
+    if (jsonFile) {
+      const jsonBlob = new Blob([jsonContent], { type: 'application/json;charset=utf-8;' });
+      filesToOutput.push({ name: jsonFile, blob: jsonBlob });
+      totalBytes += jsonBlob.size;
+    }
+
+    if (excelFile) {
+      const xlsxBytes = buildExcelBackupBytes(bundle);
+      const xlsxBuffer = xlsxBytes.buffer.slice(
+        xlsxBytes.byteOffset,
+        xlsxBytes.byteOffset + xlsxBytes.byteLength
+      ) as ArrayBuffer;
+      const xlsxBlob = new Blob([xlsxBuffer], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      });
+      filesToOutput.push({ name: excelFile, blob: xlsxBlob });
+      totalBytes += xlsxBlob.size;
+    }
+
+    const updatedStats: BackupStats = {
+      ...stats,
+      fileSizeBytes: totalBytes,
+    };
+    const fileNames = filesToOutput.map((f) => f.name);
 
     if (isFileSystemAccessSupported() && !iframeBlockedRuntime) {
       const record = await getDirectoryHandleRecord(scope);
@@ -466,24 +708,25 @@ export async function runLocalBackup(options: {
 
         if (permission === 'granted') {
           try {
-            await writeFileToDirectory(record.handle, datedFile, jsonContent);
-            await writeFileToDirectory(record.handle, latestFile, jsonContent);
+            for (const f of filesToOutput) {
+              await writeBlobToDirectory(record.handle, f.name, f.blob);
+            }
             const folderName = record.folderName || record.handle.name || config.folderName;
             recordBackupResult({
               scope,
               folderName,
               trigger: options.trigger,
               mode: 'folder',
-              files: [datedFile, latestFile],
-              stats,
+              files: fileNames,
+              stats: updatedStats,
               now,
               offlineMode: bundle.offlineMode,
             });
             return {
               ok: true,
               mode: 'folder',
-              files: [datedFile, latestFile],
-              message: `"${folderName}" ফোল্ডারে ব্যাকআপ সংরক্ষিত হয়েছে`,
+              files: fileNames,
+              message: `"${folderName}" ফোল্ডারে আজকের ব্যাকআপ (${fileNames.join(', ')}) সংরক্ষিত হয়েছে`,
             };
           } catch (writeErr: any) {
             const msg = writeErr?.message || 'ফোল্ডারে ব্যাকআপ ফাইল লেখা যায়নি';
@@ -505,24 +748,28 @@ export async function runLocalBackup(options: {
       return { ok: false, message: 'এই ব্রাউজারে ফোল্ডার অটো-ব্যাকআপ সমর্থিত নয়' };
     }
 
-    // Manual Download Fallback (when no folder configured, unsupported browser, or iframe blocked)
+    // Manual Download Fallback (or direct manual download)
     if (options.allowDownloadFallback) {
-      triggerBrowserJsonDownload(datedFile, jsonContent);
+      filesToOutput.forEach((f, idx) => {
+        setTimeout(() => {
+          triggerBrowserBlobDownload(f.name, f.blob);
+        }, idx * 180);
+      });
       recordBackupResult({
         scope,
         folderName: config.folderName,
         trigger: options.trigger,
         mode: 'download',
-        files: [datedFile],
-        stats,
+        files: fileNames,
+        stats: updatedStats,
         now,
         offlineMode: bundle.offlineMode,
       });
       return {
         ok: true,
         mode: 'download',
-        files: [datedFile],
-        message: 'ব্যাকআপ ফাইলটি আপনার ডিভাইসে ডাউনলোড হয়েছে',
+        files: fileNames,
+        message: `ব্যাকআপ ফাইল (${fileNames.join(', ')}) আপনার ডিভাইসে ডাউনলোড হয়েছে`,
       };
     }
 
@@ -531,6 +778,65 @@ export async function runLocalBackup(options: {
     activeBackupInProgress = false;
     emitBackupChanged(scope);
   }
+}
+
+export async function downloadBackupFiles(options: {
+  snapshot?: Partial<LocalBackupSnapshotInput>;
+  formats?: Partial<BackupFormatSelection>;
+}): Promise<{ ok: boolean; files: string[]; message: string }> {
+  const scope = (options.snapshot?.scope || '').trim() || getActiveOfflineScope();
+  const config = getLocalBackupConfig(scope);
+  const activeFormats = normalizeFormats(options.formats || config.backupFormats);
+
+  const { jsonContent, stats, now, bundle } = buildFullBackupBundle(options.snapshot);
+  const { jsonFile, excelFile } = getDailyBackupFileNames(now, activeFormats);
+
+  const filesToDownload: Array<{ name: string; blob: Blob }> = [];
+  let totalBytes = 0;
+
+  if (jsonFile) {
+    const jsonBlob = new Blob([jsonContent], { type: 'application/json;charset=utf-8;' });
+    filesToDownload.push({ name: jsonFile, blob: jsonBlob });
+    totalBytes += jsonBlob.size;
+  }
+
+  if (excelFile) {
+    const xlsxBytes = buildExcelBackupBytes(bundle);
+    const xlsxBuffer = xlsxBytes.buffer.slice(
+      xlsxBytes.byteOffset,
+      xlsxBytes.byteOffset + xlsxBytes.byteLength
+    ) as ArrayBuffer;
+    const xlsxBlob = new Blob([xlsxBuffer], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    filesToDownload.push({ name: excelFile, blob: xlsxBlob });
+    totalBytes += xlsxBlob.size;
+  }
+
+  filesToDownload.forEach((f, idx) => {
+    setTimeout(() => {
+      triggerBrowserBlobDownload(f.name, f.blob);
+    }, idx * 180);
+  });
+
+  const fileNames = filesToDownload.map((f) => f.name);
+  recordBackupResult({
+    scope,
+    folderName: config.folderName,
+    trigger: 'manual',
+    mode: 'download',
+    files: fileNames,
+    stats: { ...stats, fileSizeBytes: totalBytes },
+    now,
+    offlineMode: bundle.offlineMode,
+  });
+  emitBackupChanged(scope);
+
+  return {
+    ok: true,
+    files: fileNames,
+    message: `ব্যাকআপ ফাইল (${fileNames.join(', ')}) ডাউনলোড শুরু হয়েছে`,
+  };
 }
 
 export async function pickBackupFolderAndSave(
@@ -542,7 +848,7 @@ export async function pickBackupFolderAndSave(
     return {
       ok: false,
       message:
-        'এই ব্রাউজার সরাসরি ফোল্ডার নির্বাচন সমর্থন করে না। Chrome বা Edge ব্যবহার করুন অথবা ম্যানুয়াল ব্যাকআপ ডাউনলোড করুন।',
+        'এই ব্রাউজার সরাসরি ফোল্ডার নির্বাচন সমর্থন করে না। Chrome বা Edge ব্যবহার করুন অথবা ফাইল ডাউনলোড করুন।',
     };
   }
 
@@ -579,7 +885,7 @@ export async function pickBackupFolderAndSave(
       ok: true,
       folderName,
       message: writeRes.ok
-        ? `"${folderName}" ফোল্ডার যুক্ত হয়েছে ও প্রথম ব্যাকআপ সংরক্ষিত হয়েছে`
+        ? `"${folderName}" ফোল্ডার যুক্ত হয়েছে ও আজকের ব্যাকআপ সংরক্ষিত হয়েছে`
         : `"${folderName}" ফোল্ডার যুক্ত হয়েছে`,
     };
   } catch (err: any) {
@@ -593,7 +899,7 @@ export async function pickBackupFolderAndSave(
         ok: false,
         iframeBlocked: true,
         message:
-          'এমবেডেড প্রিভিউ উইন্ডোতে ব্রাউজার ফোল্ডার অ্যাক্সেস সীমাবদ্ধ রাখে। মূল ব্রাউজার ট্যাব বা ইনস্টল করা অ্যাপ থেকে ফোল্ডার নির্বাচন কাজ করবে, অথবা নিচের বাটনে ম্যানুয়াল ডাউনলোড করতে পারবেন।',
+          'এমবেডেড প্রিভিউ উইন্ডোতে ব্রাউজার ফোল্ডার অ্যাক্সেস সীমাবদ্ধ রাখে। মূল ব্রাউজার ট্যাব বা ইনস্টল করা অ্যাপ থেকে ফোল্ডার নির্বাচন কাজ করবে, অথবা ডাউনলোড বাটনে ফাইল নামিয়ে নিতে পারবেন।',
       };
     }
     const msg = err?.message || 'ফোল্ডার নির্বাচন করা যায়নি';
@@ -667,4 +973,19 @@ export function setAutoBackupEnabled(enabled: boolean, scope?: string): void {
     cleanScope
   );
   emitBackupChanged(cleanScope);
+}
+
+export function setBackupFormats(formats: BackupFormatSelection, scope?: string): BackupFormatSelection {
+  const cleanScope = (scope || '').trim() || getActiveOfflineScope();
+  const prev = getLocalBackupConfig(cleanScope);
+  const normalized = normalizeFormats(formats);
+  saveLocalBackupConfig(
+    {
+      ...prev,
+      backupFormats: normalized,
+    },
+    cleanScope
+  );
+  emitBackupChanged(cleanScope);
+  return normalized;
 }

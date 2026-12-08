@@ -9,17 +9,21 @@ import {
   RefreshCw,
   FolderX,
   FileJson,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { usePos } from '../context/PosContext';
 import {
+  BackupFormatSelection,
   LocalBackupState,
-  getBackupFileNames,
+  downloadBackupFiles,
+  getDailyBackupFileNames,
   getLocalBackupState,
   pickBackupFolderAndSave,
   reauthorizeBackupFolder,
   disconnectBackupFolder,
   runLocalBackup,
   setAutoBackupEnabled,
+  setBackupFormats,
   subscribeToLocalBackupChanges,
 } from '../services/localBackup';
 
@@ -61,8 +65,13 @@ export const LocalBackupPanel: React.FC = () => {
   } = usePos();
 
   const [backupState, setBackupState] = useState<LocalBackupState | null>(null);
-  const [busyAction, setBusyAction] = useState<'pick' | 'manual' | 'reauth' | 'disconnect' | null>(null);
-  const [feedback, setFeedback] = useState<{ type: 'success' | 'error' | 'info'; message: string } | null>(null);
+  const [busyAction, setBusyAction] = useState<
+    'pick' | 'manual' | 'download' | 'reauth' | 'disconnect' | null
+  >(null);
+  const [feedback, setFeedback] = useState<{
+    type: 'success' | 'error' | 'info';
+    message: string;
+  } | null>(null);
 
   const loadState = useCallback(async () => {
     const snap = getBackupSnapshot();
@@ -110,7 +119,7 @@ export const LocalBackupPanel: React.FC = () => {
     }
   };
 
-  const handleManualBackup = async () => {
+  const handleManualFolderBackup = async () => {
     setFeedback(null);
     setBusyAction('manual');
     try {
@@ -123,6 +132,25 @@ export const LocalBackupPanel: React.FC = () => {
       setFeedback({
         type: res.ok ? 'success' : 'error',
         message: res.message || (res.ok ? 'ব্যাকআপ সম্পন্ন হয়েছে' : 'ব্যাকআপ করা যায়নি'),
+      });
+    } finally {
+      setBusyAction(null);
+      await loadState();
+    }
+  };
+
+  const handleDirectDownload = async () => {
+    setFeedback(null);
+    setBusyAction('download');
+    try {
+      const snap = getBackupSnapshot();
+      const res = await downloadBackupFiles({
+        snapshot: snap,
+        formats: backupState?.config.backupFormats,
+      });
+      setFeedback({
+        type: res.ok ? 'success' : 'error',
+        message: res.message,
       });
     } finally {
       setBusyAction(null);
@@ -157,9 +185,28 @@ export const LocalBackupPanel: React.FC = () => {
     });
   };
 
-  const { datedFile, latestFile } = getBackupFileNames();
-  const perm = backupState?.permissionState ?? 'not_configured';
+  const handleToggleFormat = (key: keyof BackupFormatSelection) => {
+    const current = backupState?.config.backupFormats || { json: true, excel: false };
+    const next: BackupFormatSelection = {
+      ...current,
+      [key]: !current[key],
+    };
+    if (!next.json && !next.excel) {
+      setFeedback({
+        type: 'info',
+        message: 'কমপক্ষে একটি ফাইল ফরম্যাট (JSON অথবা Excel) নির্বাচন করতে হবে',
+      });
+      return;
+    }
+    const snap = getBackupSnapshot();
+    setBackupFormats(next, snap.scope);
+    setFeedback(null);
+  };
+
   const cfg = backupState?.config;
+  const activeFormats = cfg?.backupFormats || { json: true, excel: false };
+  const { jsonFile, excelFile } = getDailyBackupFileNames(new Date(), activeFormats);
+  const perm = backupState?.permissionState ?? 'not_configured';
   const folderName = backupState?.folderName;
   const isBusy = busyAction !== null || Boolean(backupState?.isBackingUp);
 
@@ -192,33 +239,45 @@ export const LocalBackupPanel: React.FC = () => {
             লোকাল ফোল্ডার ব্যাকআপ
           </h2>
           <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-1.5 flex-wrap">
-            <span>কম্পিউটারের নির্দিষ্ট ফোল্ডারে পূর্ণাঙ্গ ডেটা ব্যাকআপ রাখুন</span>
+            <span>কম্পিউটারের নির্দিষ্ট ফোল্ডারে দৈনিক ব্যাকআপ রাখুন</span>
             <span aria-hidden="true">·</span>
             <span>{isOnline ? 'অনলাইন ও অফলাইনে সচল' : 'অফলাইন মোডেও সচল'}</span>
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleManualBackup}
-          disabled={isBusy}
-          className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-auto"
-        >
-          {busyAction === 'manual' || backupState?.isBackingUp ? (
-            <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-          ) : perm === 'connected' ? (
-            <HardDrive className="w-3.5 h-3.5" />
-          ) : (
-            <Download className="w-3.5 h-3.5" />
+        <div className="flex items-center gap-2 flex-wrap self-start sm:self-auto shrink-0">
+          <button
+            type="button"
+            onClick={handleDirectDownload}
+            disabled={isBusy}
+            className="px-3.5 py-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 disabled:opacity-50 rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+          >
+            {busyAction === 'download' ? (
+              <RefreshCw className="w-3.5 h-3.5 animate-spin text-blue-600" />
+            ) : (
+              <Download className="w-3.5 h-3.5 text-slate-600" />
+            )}
+            <span>ফাইল ডাউনলোড</span>
+          </button>
+
+          {perm === 'connected' && (
+            <button
+              type="button"
+              onClick={handleManualFolderBackup}
+              disabled={isBusy}
+              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              {busyAction === 'manual' || backupState?.isBackingUp ? (
+                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <HardDrive className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {busyAction === 'manual' ? 'সেভ হচ্ছে...' : 'ফোল্ডারে সেভ করুন'}
+              </span>
+            </button>
           )}
-          <span>
-            {busyAction === 'manual'
-              ? 'ব্যাকআপ হচ্ছে...'
-              : perm === 'connected'
-              ? 'এখনই ব্যাকআপ নিন'
-              : 'এখনই ব্যাকআপ সেভ/ডাউনলোড'}
-          </span>
-        </button>
+        </div>
       </div>
 
       {/* Inline Action Feedback */}
@@ -249,7 +308,73 @@ export const LocalBackupPanel: React.FC = () => {
         </div>
       )}
 
-      {/* Section 1: Selected Folder & Permission Controls */}
+      {/* Section 1: File Format Checkboxes (JSON & Excel) */}
+      <div className="pt-5 border-t border-slate-100 space-y-3">
+        <div>
+          <h3 className="text-xs sm:text-sm font-bold text-slate-900">
+            ব্যাকআপ ফাইল টাইপ নির্বাচন করুন
+          </h3>
+          <p className="text-xs text-slate-500 mt-0.5">
+            ডাউনলোড ও ফোল্ডার ব্যাকআপে কোন ফরম্যাটের ফাইল তৈরি হবে তা টিক দিয়ে নির্ধারণ করুন
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <label
+            className={`p-3.5 rounded-xl border transition-colors flex items-start gap-3 cursor-pointer select-none ${
+              activeFormats.json
+                ? 'border-blue-600 bg-blue-50/40'
+                : 'border-slate-200/80 hover:border-slate-300 bg-white'
+            }`}
+          >
+            <input
+              type="checkbox"
+              checked={activeFormats.json}
+              onChange={() => handleToggleFormat('json')}
+              className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer shrink-0"
+            />
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <FileJson className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                <span className="text-xs sm:text-sm font-bold text-slate-900">
+                  JSON ফাইল (.json)
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                দোকানের সম্পূর্ণ কাঠামোগত ডেটা ও অফলাইন কিউ
+              </p>
+            </div>
+          </label>
+
+          <label
+            className={`p-3.5 rounded-xl border transition-colors flex items-start gap-3 cursor-pointer select-none ${
+              activeFormats.excel
+                ? 'border-emerald-600 bg-emerald-50/40'
+                : 'border-slate-200/80 hover:border-slate-300 bg-white'
+            }`}
+          >
+            <input
+              type="checkbox"
+              checked={activeFormats.excel}
+              onChange={() => handleToggleFormat('excel')}
+              className="mt-0.5 h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer shrink-0"
+            />
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span className="text-xs sm:text-sm font-bold text-slate-900">
+                  Excel ফাইল (.xlsx)
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                পণ্য, সেলস, বাকি খাতা ও লেজার আলাদা শিটে দেখা যাবে
+              </p>
+            </div>
+          </label>
+        </div>
+      </div>
+
+      {/* Section 2: Selected Folder & Permission Controls */}
       <div className="pt-5 border-t border-slate-100 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="min-w-0 space-y-1">
@@ -319,8 +444,8 @@ export const LocalBackupPanel: React.FC = () => {
         {(perm === 'unsupported' || perm === 'iframe_blocked') && (
           <p className="text-xs text-slate-500 leading-relaxed">
             {perm === 'iframe_blocked'
-              ? 'এমবেডেড প্রিভিউ ফ্রেমের ভেতর ব্রাউজার সরাসরি কম্পিউটারের ফোল্ডারে অটো-রাইট অনুমোদন দেয় না। মূল ব্রাউজার ট্যাব বা ইনস্টল করা Desktop অ্যাপ থেকে ফোল্ডার সেট করতে পারবেন; তবে এখানেও "এখনই ব্যাকআপ সেভ/ডাউনলোড" বাটনে ক্লিক করে অফলাইনেই পূর্ণাঙ্গ ব্যাকআপ ফাইল নামিয়ে নিতে পারবেন।'
-              : 'এই ব্রাউজারে নির্দিষ্ট ফোল্ডারে অটো-রাইট সুবিধা উপলব্ধ নয়। অটো-ফোল্ডার ব্যাকআপের জন্য Chrome বা Edge ব্যবহার করুন, অথবা ওপরের বাটন থেকে সরাসরি ম্যানুয়াল ব্যাকআপ ফাইল ডাউনলোড করুন।'}
+              ? 'এমবেডেড প্রিভিউ ফ্রেমের ভেতর ব্রাউজার সরাসরি কম্পিউটারের ফোল্ডারে অটো-রাইট অনুমোদন দেয় না। মূল ব্রাউজার ট্যাব বা ইনস্টল করা Desktop অ্যাপ থেকে ফোল্ডার সেট করতে পারবেন; তবে এখানেও ওপরে "ফাইল ডাউনলোড" বাটনে ক্লিক করে অফলাইনেই JSON বা Excel ব্যাকআপ ফাইল নামিয়ে নিতে পারবেন।'
+              : 'এই ব্রাউজারে নির্দিষ্ট ফোল্ডারে অটো-রাইট সুবিধা উপলব্ধ নয়। অটো-ফোল্ডার ব্যাকআপের জন্য Chrome বা Edge ব্যবহার করুন, অথবা ওপরের "ফাইল ডাউনলোড" বাটন থেকে JSON/Excel ফাইল ডাউনলোড করুন।'}
           </p>
         )}
 
@@ -331,15 +456,15 @@ export const LocalBackupPanel: React.FC = () => {
         )}
       </div>
 
-      {/* Section 2: Auto-Backup Toggle & Backup Scope */}
+      {/* Section 3: Auto-Backup Toggle & Single Daily File Behavior */}
       <div className="pt-5 border-t border-slate-100 space-y-5">
         <div className="flex items-center justify-between gap-4">
           <div className="min-w-0">
             <h3 className="text-xs sm:text-sm font-bold text-slate-900">
-              অটোমেটিক ব্যাকআপ (বিক্রি ও পরিবর্তনের পর)
+              অটোমেটিক ব্যাকআপ (দিনে ১টি ফাইল, ভিন্ন দিনে আলাদা ফাইল)
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              নতুন বিক্রি, রিফান্ড/এক্সচেঞ্জ, পণ্য বা বাকি খাতা আপডেটের পর স্বয়ংক্রিয়ভাবে ফোল্ডারে সেভ হবে
+              সারাদিনের সব বিক্রি, রিফান্ড, পণ্য ও বাকি খাতার পরিবর্তন আজকের একই ফাইলে আপডেট হবে; নতুন দিনে নতুন ফাইল হবে
             </p>
           </div>
 
@@ -363,20 +488,25 @@ export const LocalBackupPanel: React.FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-100 pt-2">
           <div className="pb-4 md:pb-0 md:pr-6 space-y-1.5">
             <span className="text-[11px] font-semibold text-slate-500 block">
-              ফোল্ডারে যেভাবে ফাইল সেভ হবে
+              আজকের ব্যাকআপ ফাইলের নাম
             </span>
             <div className="space-y-1 text-xs text-slate-700">
-              <div className="flex items-center gap-2">
-                <FileJson className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                <span className="font-mono tabular-nums truncate">{datedFile}</span>
-                <span className="text-[11px] text-slate-400 shrink-0">(তারিখ অনুযায়ী)</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <FileJson className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                <span className="font-mono tabular-nums truncate">{latestFile}</span>
-                <span className="text-[11px] text-slate-400 shrink-0">(সর্বশেষ কপি)</span>
-              </div>
+              {jsonFile && (
+                <div className="flex items-center gap-2">
+                  <FileJson className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                  <span className="font-mono tabular-nums truncate">{jsonFile}</span>
+                </div>
+              )}
+              {excelFile && (
+                <div className="flex items-center gap-2">
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <span className="font-mono tabular-nums truncate">{excelFile}</span>
+                </div>
+              )}
             </div>
+            <p className="text-[11px] text-slate-400">
+              আজকের সব আপডেট এই ফাইলেই সেভ হবে; আগামীকাল নতুন তারিখের ফাইল তৈরি হবে
+            </p>
           </div>
 
           <div className="pt-4 md:pt-0 md:pl-6 space-y-1.5">
@@ -388,13 +518,13 @@ export const LocalBackupPanel: React.FC = () => {
               {pendingOfflineCount > 0 ? ` · অফলাইন কিউ ${pendingOfflineCount}` : ''}
             </p>
             <p className="text-[11px] text-slate-400">
-              দোকানের তথ্য, প্রিন্টার ও ভ্যাট সেটিংসসহ সম্পূর্ণ JSON স্ন্যাপশট
+              দোকানের তথ্য, প্রিন্টার ও ভ্যাট সেটিংসসহ পূর্ণাঙ্গ ব্যাকআপ
             </p>
           </div>
         </div>
       </div>
 
-      {/* Section 3: Last Backup & Recent Logs */}
+      {/* Section 4: Recent Backup Activity Log */}
       <div className="pt-5 border-t border-slate-100 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <h3 className="text-xs sm:text-sm font-bold text-slate-900">
@@ -413,7 +543,7 @@ export const LocalBackupPanel: React.FC = () => {
 
         {!cfg?.recentLogs || cfg.recentLogs.length === 0 ? (
           <p className="text-xs text-slate-400 py-4">
-            এখনো কোনো লোকাল ব্যাকআপ তৈরি হয়নি। ফোল্ডার নির্বাচন করুন অথবা ওপরে "এখনই ব্যাকআপ" বাটনে ক্লিক করুন।
+            এখনো কোনো লোকাল ব্যাকআপ তৈরি হয়নি। ফাইল টাইপ বেছে নিয়ে "ফাইল ডাউনলোড" করুন অথবা ফোল্ডার নির্বাচন করুন।
           </p>
         ) : (
           <div className="divide-y divide-slate-100">
