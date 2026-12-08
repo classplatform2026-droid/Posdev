@@ -215,6 +215,46 @@ export interface ProductDoc {
   updatedAt?: string;
 }
 
+export interface SaleAdjustmentReturnedItem {
+  productId: string;
+  productName: string;
+  quantity: number;
+  unitPrice: number;
+  refundAmount: number;
+  costRecovered?: number;
+}
+
+export interface SaleAdjustmentExchangeItem {
+  productId: string;
+  productName: string;
+  quantity: number;
+  unitPrice: number;
+  totalPrice: number;
+  costPrice?: number;
+}
+
+export interface SaleAdjustmentRecord {
+  id: string;
+  type: 'full_refund' | 'partial_refund' | 'exchange';
+  createdAt: string;
+  cashierName: string;
+  note?: string;
+  returnedItems: SaleAdjustmentReturnedItem[];
+  returnSubtotal: number;
+  returnAmount: number;
+  taxReversed?: number;
+  discountReversed?: number;
+  costRecovered?: number;
+  profitReversed?: number;
+  becameFullyRefunded?: boolean;
+  exchangeItems?: SaleAdjustmentExchangeItem[];
+  exchangeSubtotal?: number;
+  netDifference?: number;
+  settlementMethod?: 'Cash' | 'bKash' | 'Nagad' | 'Card' | 'Due';
+  exchangeSaleId?: string;
+  exchangeInvoiceNo?: string;
+}
+
 export interface SaleDoc {
   _id: string;
   storeId: string;
@@ -227,6 +267,7 @@ export interface SaleDoc {
     unitPrice: number;
     totalPrice: number;
     costPrice?: number;
+    returnedQuantity?: number;
   }>;
   subtotal: number;
   discountType: 'percentage' | 'flat';
@@ -241,7 +282,12 @@ export interface SaleDoc {
   cashierName: string;
   customerName?: string;
   customerPhone?: string;
-  status: 'completed' | 'refunded' | 'cancelled';
+  status: 'completed' | 'partially_refunded' | 'refunded' | 'cancelled';
+  refundedTotal?: number;
+  exchangeFromInvoiceNo?: string;
+  exchangeCreditAmount?: number;
+  refundRecords?: SaleAdjustmentRecord[];
+  offlineId?: string;
 }
 
 export interface CustomerTransactionDoc {
@@ -256,6 +302,7 @@ export interface CustomerTransactionDoc {
   invoiceNo?: string;
   paymentMethod?: string;
   receivedBy?: string;
+  offlineOpId?: string;
 }
 
 export interface CustomerDoc {
@@ -694,9 +741,21 @@ export async function closeDatabase() {
   }
 }
 
+export interface PartialSaleRefundHookDelta {
+  recordId: string;
+  revenueReversed: number;
+  profitReversed: number;
+  costRecovered: number;
+  taxReversed: number;
+  discountReversed: number;
+  itemsReturned: number;
+  becameFullyRefunded: boolean;
+}
+
 export interface SaleLifecycleHooks {
   onSaleCompleted?: (sale: SaleDoc) => Promise<void>;
   onSaleRefunded?: (sale: SaleDoc) => Promise<void>;
+  onPartialSaleRefunded?: (sale: SaleDoc, delta: PartialSaleRefundHookDelta) => Promise<void>;
 }
 
 export const saleLifecycleHooks: SaleLifecycleHooks = {};
@@ -704,6 +763,7 @@ export const saleLifecycleHooks: SaleLifecycleHooks = {};
 export function registerSaleLifecycleHooks(hooks: SaleLifecycleHooks) {
   saleLifecycleHooks.onSaleCompleted = hooks.onSaleCompleted;
   saleLifecycleHooks.onSaleRefunded = hooks.onSaleRefunded;
+  saleLifecycleHooks.onPartialSaleRefunded = hooks.onPartialSaleRefunded;
 }
 
 export async function seedInitialData() {
@@ -2607,6 +2667,28 @@ export const SalesRepo = {
     }, 60000);
   },
 
+  async findByOfflineId(storeId: string, offlineId?: string, invoiceNo?: string): Promise<SaleDoc | null> {
+    if (!storeId || (!offlineId && !invoiceNo)) return null;
+    if (isUsingRemoteMongo && nativeDb) {
+      const orConds: any[] = [];
+      if (offlineId) orConds.push({ offlineId });
+      if (invoiceNo && invoiceNo.startsWith('OFF-')) orConds.push({ invoiceNo });
+      if (orConds.length === 0) return null;
+      const doc = await nativeDb.collection<any>('sales').findOne({
+        ...buildStoreQuery(storeId),
+        $or: orConds,
+      });
+      return normalizeDoc<SaleDoc>(doc);
+    }
+    const found = localDb.sales.find(
+      (s) =>
+        s.storeId === storeId &&
+        ((offlineId && s.offlineId === offlineId) ||
+          (invoiceNo && invoiceNo.startsWith('OFF-') && s.invoiceNo === invoiceNo))
+    ) || null;
+    return normalizeDoc<SaleDoc>(found);
+  },
+
   async create(sale: Omit<SaleDoc, '_id'>): Promise<SaleDoc> {
     if (!sale.storeId) {
       throw new Error('storeId is required to complete sale.');
@@ -2659,17 +2741,21 @@ export const SalesRepo = {
       }
     }
 
-    // Auto-record in Due Book / Customer Ledger if paymentMethod is 'Due' or partial cash payment
+    // Auto-record in Due Book / Customer Ledger if paymentMethod is 'Due' or partial payment
     const isDigital = sale.paymentMethod === 'bKash' || sale.paymentMethod === 'Nagad';
+    const hasPartialReceived =
+      typeof sale.amountReceived === 'number' && sale.amountReceived >= 0 && sale.amountReceived < sale.total;
     const dueAmount =
       isCancelled
         ? 0
         : sale.paymentMethod === 'Due'
-        ? sale.total
+        ? Math.max(0, Math.round((sale.total - (hasPartialReceived ? sale.amountReceived! : 0)) * 100) / 100)
+        : sale.exchangeFromInvoiceNo && hasPartialReceived
+        ? Math.max(0, Math.round((sale.total - sale.amountReceived!) * 100) / 100)
         : isDigital
         ? 0
-        : typeof sale.amountReceived === 'number' && sale.amountReceived < sale.total
-        ? sale.total - sale.amountReceived
+        : hasPartialReceived
+        ? Math.max(0, Math.round((sale.total - sale.amountReceived!) * 100) / 100)
         : 0;
 
     if (dueAmount > 0 && (sale.customerPhone || sale.customerName)) {
@@ -2690,35 +2776,130 @@ export const SalesRepo = {
     return normalizedSale;
   },
 
-  async refund(storeId: string, id: string): Promise<SaleDoc | null> {
+  async refund(
+    storeId: string,
+    id: string,
+    params?: { cashierName?: string; note?: string }
+  ): Promise<SaleDoc | null> {
     let sale = await SalesRepo.findById(storeId, id);
     if (!sale || sale.status === 'refunded' || sale.status === 'cancelled') return null;
 
+    const alreadyRefunded = Number(sale.refundedTotal) || 0;
+    const hadPriorPartial = alreadyRefunded > 0 || (sale.refundRecords && sale.refundRecords.length > 0);
+    const itemsToReturn: Array<{
+      productId: string;
+      productName: string;
+      quantity: number;
+      unitPrice: number;
+      refundAmount: number;
+      costRecovered: number;
+    }> = [];
+
+    let remainingSubtotal = 0;
+    let remainingCost = 0;
+    let remainingQtyTotal = 0;
+
+    const updatedItems = (sale.items || []).map((item) => {
+      const prevReturned = Math.max(0, Number(item.returnedQuantity) || 0);
+      const remQty = Math.max(0, (Number(item.quantity) || 0) - prevReturned);
+      if (remQty > 0) {
+        const unitCost = typeof item.costPrice === 'number' && item.costPrice >= 0 ? item.costPrice : 0;
+        const lineSub = (Number(item.unitPrice) || 0) * remQty;
+        const lineCost = unitCost * remQty;
+        remainingSubtotal += lineSub;
+        remainingCost += lineCost;
+        remainingQtyTotal += remQty;
+        itemsToReturn.push({
+          productId: item.productId,
+          productName: item.productName,
+          quantity: remQty,
+          unitPrice: Number(item.unitPrice) || 0,
+          refundAmount: Math.round(lineSub * 100) / 100,
+          costRecovered: Math.round(lineCost * 100) / 100,
+        });
+      }
+      return {
+        ...item,
+        returnedQuantity: Number(item.quantity) || 0,
+      };
+    });
+
+    const remainingRefundableTotal = Math.max(0, Math.round((sale.total - alreadyRefunded) * 100) / 100);
+    const prevTaxReversed = (sale.refundRecords || []).reduce((acc, r) => acc + (Number(r.taxReversed) || 0), 0);
+    const prevDiscountReversed = (sale.refundRecords || []).reduce((acc, r) => acc + (Number(r.discountReversed) || 0), 0);
+    const remainingTax = Math.max(0, Math.round(((sale.taxAmount || 0) - prevTaxReversed) * 100) / 100);
+    const remainingDiscount = Math.max(0, Math.round(((sale.discountAmount || 0) - prevDiscountReversed) * 100) / 100);
+    const remainingProfit = Math.round((remainingRefundableTotal - remainingTax - remainingCost) * 100) / 100;
+
+    const recordId = `ref_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+    const fullRecord: SaleAdjustmentRecord = {
+      id: recordId,
+      type: 'full_refund',
+      createdAt: new Date().toISOString(),
+      cashierName: params?.cashierName || sale.cashierName || 'Staff',
+      note: params?.note,
+      returnedItems: itemsToReturn,
+      returnSubtotal: Math.round(remainingSubtotal * 100) / 100,
+      returnAmount: remainingRefundableTotal,
+      taxReversed: remainingTax,
+      discountReversed: remainingDiscount,
+      costRecovered: Math.round(remainingCost * 100) / 100,
+      profitReversed: remainingProfit,
+      becameFullyRefunded: true,
+    };
+
+    const nextRecords = [...(sale.refundRecords || []), fullRecord];
+    const nextRefundedTotal = Math.round((alreadyRefunded + remainingRefundableTotal) * 100) / 100;
+
     if (isUsingRemoteMongo && nativeDb) {
-      await nativeDb.collection<any>('sales').updateOne({ ...buildIdQuery(id), ...buildStoreQuery(storeId) }, { $set: { status: 'refunded' } });
-      sale.status = 'refunded';
+      await nativeDb.collection<any>('sales').updateOne(
+        { ...buildIdQuery(id), ...buildStoreQuery(storeId) },
+        {
+          $set: {
+            status: 'refunded',
+            items: updatedItems,
+            refundedTotal: nextRefundedTotal,
+            refundRecords: nextRecords,
+          },
+        }
+      );
+      sale = {
+        ...sale,
+        status: 'refunded',
+        items: updatedItems,
+        refundedTotal: nextRefundedTotal,
+        refundRecords: nextRecords,
+      };
     } else {
       const found = localDb.sales.find((s) => (s._id === id || (s as any).id === id) && s.storeId === storeId);
       if (!found || found.status === 'refunded' || found.status === 'cancelled') return null;
       found.status = 'refunded';
+      found.items = updatedItems;
+      found.refundedTotal = nextRefundedTotal;
+      found.refundRecords = nextRecords;
       saveLocalDb();
       sale = found;
     }
 
-    for (const item of sale.items) {
+    for (const item of itemsToReturn) {
       await ProductsRepo.incrementStock(storeId, item.productId, item.quantity);
     }
 
-    // Auto-reverse customer due if the refunded sale was Due or had an unpaid balance
+    // Reverse only remaining unpaid customer due if applicable
     const wasDigital = sale.paymentMethod === 'bKash' || sale.paymentMethod === 'Nagad';
-    const dueAmountToReverse =
+    const hasPartialReceived =
+      typeof sale.amountReceived === 'number' && sale.amountReceived >= 0 && sale.amountReceived < sale.total;
+    const originalUnpaidDue =
       sale.paymentMethod === 'Due'
-        ? sale.total
+        ? Math.max(0, sale.total - (hasPartialReceived ? sale.amountReceived! : 0))
+        : sale.exchangeFromInvoiceNo && hasPartialReceived
+        ? Math.max(0, sale.total - sale.amountReceived!)
         : wasDigital
         ? 0
-        : typeof sale.amountReceived === 'number' && sale.amountReceived < sale.total
-        ? sale.total - sale.amountReceived
+        : hasPartialReceived
+        ? Math.max(0, sale.total - sale.amountReceived!)
         : 0;
+    const dueAmountToReverse = Math.min(originalUnpaidDue, remainingRefundableTotal);
 
     if (dueAmountToReverse > 0 && (sale.customerPhone || sale.customerName)) {
       try {
@@ -2738,7 +2919,23 @@ export const SalesRepo = {
     cache.invalidateProducts(storeId);
     cache.invalidateCustomers(storeId);
     const normalizedSale = normalizeDoc<SaleDoc>(sale);
-    if (saleLifecycleHooks.onSaleRefunded) {
+
+    if (hadPriorPartial && saleLifecycleHooks.onPartialSaleRefunded) {
+      try {
+        await saleLifecycleHooks.onPartialSaleRefunded(normalizedSale, {
+          recordId,
+          revenueReversed: remainingRefundableTotal,
+          profitReversed: remainingProfit,
+          costRecovered: Math.round(remainingCost * 100) / 100,
+          taxReversed: remainingTax,
+          discountReversed: remainingDiscount,
+          itemsReturned: remainingQtyTotal,
+          becameFullyRefunded: true,
+        });
+      } catch (err) {
+        console.warn('[SalesSummary] Failed to record remaining refund summary:', err);
+      }
+    } else if (saleLifecycleHooks.onSaleRefunded) {
       try {
         await saleLifecycleHooks.onSaleRefunded(normalizedSale);
       } catch (err) {
@@ -2746,6 +2943,571 @@ export const SalesRepo = {
       }
     }
     return normalizedSale;
+  },
+
+  async partialRefund(
+    storeId: string,
+    id: string,
+    params: {
+      returnedItems: Array<{ productId: string; quantity: number }>;
+      cashierName?: string;
+      note?: string;
+    }
+  ): Promise<{ sale: SaleDoc; record: SaleAdjustmentRecord }> {
+    let sale = await SalesRepo.findById(storeId, id);
+    if (!sale) throw new Error('Sale record not found.');
+    if (sale.status === 'refunded' || sale.status === 'cancelled') {
+      throw new Error('This sale is already refunded or cancelled.');
+    }
+
+    const reqMap = new Map<string, number>();
+    for (const r of params.returnedItems || []) {
+      const q = Math.floor(Number(r.quantity) || 0);
+      if (q > 0 && r.productId) {
+        reqMap.set(r.productId, (reqMap.get(r.productId) || 0) + q);
+      }
+    }
+    if (reqMap.size === 0) {
+      throw new Error('Select at least 1 item quantity to refund.');
+    }
+
+    const totalOrderGross = (sale.items || []).reduce(
+      (acc, it) => acc + (Number(it.totalPrice) || (Number(it.unitPrice) || 0) * (Number(it.quantity) || 0)),
+      0
+    );
+    const alreadyRefunded = Number(sale.refundedTotal) || 0;
+    const remainingRefundableTotal = Math.max(0, Math.round((sale.total - alreadyRefunded) * 100) / 100);
+
+    const remainingToAllocate = new Map(reqMap);
+    const returnedEntries: SaleAdjustmentReturnedItem[] = [];
+    let returnedSubtotal = 0;
+    let returnedCost = 0;
+    let returnedQtyCount = 0;
+
+    const updatedItems = (sale.items || []).map((item) => {
+      const prevReturned = Math.max(0, Number(item.returnedQuantity) || 0);
+      const availQty = Math.max(0, (Number(item.quantity) || 0) - prevReturned);
+      const wantQty = remainingToAllocate.get(item.productId) || 0;
+      const takeQty = Math.min(availQty, wantQty);
+
+      if (takeQty > 0) {
+        remainingToAllocate.set(item.productId, wantQty - takeQty);
+        const unitPrice = Number(item.unitPrice) || 0;
+        const unitCost = typeof item.costPrice === 'number' && item.costPrice >= 0 ? item.costPrice : 0;
+        const lineSub = unitPrice * takeQty;
+        const lineCost = unitCost * takeQty;
+        returnedSubtotal += lineSub;
+        returnedCost += lineCost;
+        returnedQtyCount += takeQty;
+        returnedEntries.push({
+          productId: item.productId,
+          productName: item.productName,
+          quantity: takeQty,
+          unitPrice,
+          refundAmount: Math.round(lineSub * 100) / 100,
+          costRecovered: Math.round(lineCost * 100) / 100,
+        });
+      }
+
+      return {
+        ...item,
+        returnedQuantity: prevReturned + takeQty,
+      };
+    });
+
+    for (const [prodId, left] of remainingToAllocate.entries()) {
+      if (left > 0) {
+        throw new Error(`Requested return quantity exceeds remaining returnable quantity for product ${prodId}.`);
+      }
+    }
+    if (returnedQtyCount === 0) {
+      throw new Error('No returnable item quantities matched.');
+    }
+
+    const totalRemainingAfter = updatedItems.reduce(
+      (sum, it) => sum + Math.max(0, (Number(it.quantity) || 0) - (Number(it.returnedQuantity) || 0)),
+      0
+    );
+    const becameFullyRefunded = totalRemainingAfter === 0;
+
+    const proportion = totalOrderGross > 0 ? Math.min(1, returnedSubtotal / totalOrderGross) : 0;
+    const prevTaxReversed = (sale.refundRecords || []).reduce((acc, r) => acc + (Number(r.taxReversed) || 0), 0);
+    const prevDiscountReversed = (sale.refundRecords || []).reduce((acc, r) => acc + (Number(r.discountReversed) || 0), 0);
+
+    const returnAmount = becameFullyRefunded
+      ? remainingRefundableTotal
+      : Math.min(remainingRefundableTotal, Math.round(sale.total * proportion * 100) / 100);
+    const taxReversed = becameFullyRefunded
+      ? Math.max(0, Math.round(((sale.taxAmount || 0) - prevTaxReversed) * 100) / 100)
+      : Math.round((sale.taxAmount || 0) * proportion * 100) / 100;
+    const discountReversed = becameFullyRefunded
+      ? Math.max(0, Math.round(((sale.discountAmount || 0) - prevDiscountReversed) * 100) / 100)
+      : Math.round((sale.discountAmount || 0) * proportion * 100) / 100;
+    const profitReversed = Math.round((returnAmount - taxReversed - returnedCost) * 100) / 100;
+
+    // Distribute exact proportional refundAmount onto entries so UI receipt matches sum cleanly
+    if (returnedSubtotal > 0 && returnAmount !== returnedSubtotal) {
+      let allocated = 0;
+      returnedEntries.forEach((entry, i) => {
+        if (i === returnedEntries.length - 1) {
+          entry.refundAmount = Math.round((returnAmount - allocated) * 100) / 100;
+        } else {
+          const share = Math.round(returnAmount * ((entry.unitPrice * entry.quantity) / returnedSubtotal) * 100) / 100;
+          entry.refundAmount = share;
+          allocated += share;
+        }
+      });
+    }
+
+    const recordId = `pref_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+    const record: SaleAdjustmentRecord = {
+      id: recordId,
+      type: becameFullyRefunded ? 'full_refund' : 'partial_refund',
+      createdAt: new Date().toISOString(),
+      cashierName: params.cashierName || sale.cashierName || 'Staff',
+      note: params.note,
+      returnedItems: returnedEntries,
+      returnSubtotal: Math.round(returnedSubtotal * 100) / 100,
+      returnAmount,
+      taxReversed,
+      discountReversed,
+      costRecovered: Math.round(returnedCost * 100) / 100,
+      profitReversed,
+      becameFullyRefunded,
+    };
+
+    const nextStatus: SaleDoc['status'] = becameFullyRefunded ? 'refunded' : 'partially_refunded';
+    const nextRefundedTotal = Math.round((alreadyRefunded + returnAmount) * 100) / 100;
+    const nextRecords = [...(sale.refundRecords || []), record];
+
+    if (isUsingRemoteMongo && nativeDb) {
+      await nativeDb.collection<any>('sales').updateOne(
+        { ...buildIdQuery(id), ...buildStoreQuery(storeId) },
+        {
+          $set: {
+            status: nextStatus,
+            items: updatedItems,
+            refundedTotal: nextRefundedTotal,
+            refundRecords: nextRecords,
+          },
+        }
+      );
+      sale = {
+        ...sale,
+        status: nextStatus,
+        items: updatedItems,
+        refundedTotal: nextRefundedTotal,
+        refundRecords: nextRecords,
+      };
+    } else {
+      const found = localDb.sales.find((s) => (s._id === id || (s as any).id === id) && s.storeId === storeId);
+      if (!found) throw new Error('Sale record not found.');
+      found.status = nextStatus;
+      found.items = updatedItems;
+      found.refundedTotal = nextRefundedTotal;
+      found.refundRecords = nextRecords;
+      saveLocalDb();
+      sale = found;
+    }
+
+    for (const entry of returnedEntries) {
+      await ProductsRepo.incrementStock(storeId, entry.productId, entry.quantity);
+    }
+
+    // Reverse proportional unpaid customer due if original sale had Due
+    const wasDigital = sale.paymentMethod === 'bKash' || sale.paymentMethod === 'Nagad';
+    const hasPartialReceived =
+      typeof sale.amountReceived === 'number' && sale.amountReceived >= 0 && sale.amountReceived < sale.total;
+    const originalUnpaidDue =
+      sale.paymentMethod === 'Due'
+        ? Math.max(0, sale.total - (hasPartialReceived ? sale.amountReceived! : 0))
+        : sale.exchangeFromInvoiceNo && hasPartialReceived
+        ? Math.max(0, sale.total - sale.amountReceived!)
+        : wasDigital
+        ? 0
+        : hasPartialReceived
+        ? Math.max(0, sale.total - sale.amountReceived!)
+        : 0;
+    const prevDueReversed = (sale.refundRecords || [])
+      .slice(0, -1)
+      .reduce((acc, r) => acc + (Number(r.returnAmount) || 0), 0);
+    const remainingOriginalDue = Math.max(0, originalUnpaidDue - prevDueReversed);
+    const dueReversal = Math.min(remainingOriginalDue, returnAmount);
+
+    if (dueReversal > 0 && (sale.customerPhone || sale.customerName)) {
+      try {
+        await CustomersRepo.reverseDueTransaction(storeId, {
+          customerPhone: sale.customerPhone,
+          customerName: sale.customerName,
+          amount: dueReversal,
+          invoiceNo: sale.invoiceNo,
+          note: `আংশিক রিফান্ড - বকেয়া সমন্বয় (Invoice #${sale.invoiceNo})`,
+        });
+      } catch (err) {
+        console.warn('[CustomersRepo] Failed to reverse due for partial refund:', err);
+      }
+    }
+
+    cache.invalidateSales(storeId);
+    cache.invalidateProducts(storeId);
+    cache.invalidateCustomers(storeId);
+    const normalizedSale = normalizeDoc<SaleDoc>(sale);
+
+    if (saleLifecycleHooks.onPartialSaleRefunded) {
+      try {
+        await saleLifecycleHooks.onPartialSaleRefunded(normalizedSale, {
+          recordId,
+          revenueReversed: returnAmount,
+          profitReversed,
+          costRecovered: Math.round(returnedCost * 100) / 100,
+          taxReversed,
+          discountReversed,
+          itemsReturned: returnedQtyCount,
+          becameFullyRefunded,
+        });
+      } catch (err) {
+        console.warn('[SalesSummary] Failed to record partial refund summary:', err);
+      }
+    }
+
+    return { sale: normalizedSale, record };
+  },
+
+  async exchange(
+    storeId: string,
+    id: string,
+    params: {
+      returnedItems: Array<{ productId: string; quantity: number }>;
+      exchangeItems: Array<{ productId: string; quantity: number; unitPrice?: number }>;
+      settlementMethod?: 'Cash' | 'bKash' | 'Nagad' | 'Card' | 'Due';
+      cashierId?: string;
+      cashierName?: string;
+      note?: string;
+    }
+  ): Promise<{ originalSale: SaleDoc; exchangeSale: SaleDoc; record: SaleAdjustmentRecord }> {
+    let sale = await SalesRepo.findById(storeId, id);
+    if (!sale) throw new Error('Sale record not found.');
+    if (sale.status === 'refunded' || sale.status === 'cancelled') {
+      throw new Error('This sale is already refunded or cancelled.');
+    }
+
+    const reqReturnMap = new Map<string, number>();
+    for (const r of params.returnedItems || []) {
+      const q = Math.floor(Number(r.quantity) || 0);
+      if (q > 0 && r.productId) {
+        reqReturnMap.set(r.productId, (reqReturnMap.get(r.productId) || 0) + q);
+      }
+    }
+    if (reqReturnMap.size === 0) {
+      throw new Error('Select at least 1 returned item for exchange.');
+    }
+
+    const reqExchangeList = (params.exchangeItems || [])
+      .map((ex) => ({
+        productId: ex.productId,
+        quantity: Math.floor(Number(ex.quantity) || 0),
+        unitPrice: ex.unitPrice !== undefined ? Number(ex.unitPrice) : undefined,
+      }))
+      .filter((ex) => ex.productId && ex.quantity > 0);
+    if (reqExchangeList.length === 0) {
+      throw new Error('Select at least 1 replacement product for exchange.');
+    }
+
+    // Validate stock of replacement products (factoring in same-product returns!)
+    const mergedExchangeMap = new Map<string, number>();
+    for (const ex of reqExchangeList) {
+      mergedExchangeMap.set(ex.productId, (mergedExchangeMap.get(ex.productId) || 0) + ex.quantity);
+    }
+
+    const resolvedExchangeItems: SaleAdjustmentExchangeItem[] = [];
+    for (const ex of reqExchangeList) {
+      const prod = await ProductsRepo.findById(storeId, ex.productId);
+      if (!prod) throw new Error(`Replacement product ${ex.productId} not found in store.`);
+      const totalRequestedForProd = mergedExchangeMap.get(ex.productId) || 0;
+      const returnCreditQtyForSameProd = reqReturnMap.get(ex.productId) || 0;
+      if (prod.stock + returnCreditQtyForSameProd < totalRequestedForProd) {
+        throw new Error(
+          `Insufficient stock for "${prod.name}". Available: ${prod.stock + returnCreditQtyForSameProd}, Requested: ${totalRequestedForProd}`
+        );
+      }
+      const unitPrice = ex.unitPrice !== undefined && ex.unitPrice >= 0 ? ex.unitPrice : prod.price;
+      resolvedExchangeItems.push({
+        productId: prod._id,
+        productName: prod.name,
+        quantity: ex.quantity,
+        unitPrice,
+        totalPrice: Math.round(unitPrice * ex.quantity * 100) / 100,
+        costPrice: typeof prod.costPrice === 'number' && prod.costPrice >= 0 ? prod.costPrice : 0,
+      });
+    }
+
+    // Validate return quantities against remaining unreturned quantities
+    const totalOrderGross = (sale.items || []).reduce(
+      (acc, it) => acc + (Number(it.totalPrice) || (Number(it.unitPrice) || 0) * (Number(it.quantity) || 0)),
+      0
+    );
+    const alreadyRefunded = Number(sale.refundedTotal) || 0;
+    const remainingRefundableTotal = Math.max(0, Math.round((sale.total - alreadyRefunded) * 100) / 100);
+
+    const remainingToAllocate = new Map(reqReturnMap);
+    const returnedEntries: SaleAdjustmentReturnedItem[] = [];
+    let returnedSubtotal = 0;
+    let returnedCost = 0;
+    let returnedQtyCount = 0;
+
+    const updatedItems = (sale.items || []).map((item) => {
+      const prevReturned = Math.max(0, Number(item.returnedQuantity) || 0);
+      const availQty = Math.max(0, (Number(item.quantity) || 0) - prevReturned);
+      const wantQty = remainingToAllocate.get(item.productId) || 0;
+      const takeQty = Math.min(availQty, wantQty);
+
+      if (takeQty > 0) {
+        remainingToAllocate.set(item.productId, wantQty - takeQty);
+        const unitPrice = Number(item.unitPrice) || 0;
+        const unitCost = typeof item.costPrice === 'number' && item.costPrice >= 0 ? item.costPrice : 0;
+        const lineSub = unitPrice * takeQty;
+        const lineCost = unitCost * takeQty;
+        returnedSubtotal += lineSub;
+        returnedCost += lineCost;
+        returnedQtyCount += takeQty;
+        returnedEntries.push({
+          productId: item.productId,
+          productName: item.productName,
+          quantity: takeQty,
+          unitPrice,
+          refundAmount: Math.round(lineSub * 100) / 100,
+          costRecovered: Math.round(lineCost * 100) / 100,
+        });
+      }
+
+      return {
+        ...item,
+        returnedQuantity: prevReturned + takeQty,
+      };
+    });
+
+    for (const [prodId, left] of remainingToAllocate.entries()) {
+      if (left > 0) {
+        throw new Error(`Requested return quantity exceeds remaining returnable quantity for product ${prodId}.`);
+      }
+    }
+
+    const totalRemainingAfter = updatedItems.reduce(
+      (sum, it) => sum + Math.max(0, (Number(it.quantity) || 0) - (Number(it.returnedQuantity) || 0)),
+      0
+    );
+    const becameFullyRefunded = totalRemainingAfter === 0;
+
+    const proportion = totalOrderGross > 0 ? Math.min(1, returnedSubtotal / totalOrderGross) : 0;
+    const prevTaxReversed = (sale.refundRecords || []).reduce((acc, r) => acc + (Number(r.taxReversed) || 0), 0);
+    const prevDiscountReversed = (sale.refundRecords || []).reduce((acc, r) => acc + (Number(r.discountReversed) || 0), 0);
+
+    const returnCredit = becameFullyRefunded
+      ? remainingRefundableTotal
+      : Math.min(remainingRefundableTotal, Math.round(sale.total * proportion * 100) / 100);
+    const taxReversed = becameFullyRefunded
+      ? Math.max(0, Math.round(((sale.taxAmount || 0) - prevTaxReversed) * 100) / 100)
+      : Math.round((sale.taxAmount || 0) * proportion * 100) / 100;
+    const discountReversed = becameFullyRefunded
+      ? Math.max(0, Math.round(((sale.discountAmount || 0) - prevDiscountReversed) * 100) / 100)
+      : Math.round((sale.discountAmount || 0) * proportion * 100) / 100;
+    const profitReversed = Math.round((returnCredit - taxReversed - returnedCost) * 100) / 100;
+
+    if (returnedSubtotal > 0 && returnCredit !== returnedSubtotal) {
+      let allocated = 0;
+      returnedEntries.forEach((entry, i) => {
+        if (i === returnedEntries.length - 1) {
+          entry.refundAmount = Math.round((returnCredit - allocated) * 100) / 100;
+        } else {
+          const share = Math.round(returnCredit * ((entry.unitPrice * entry.quantity) / returnedSubtotal) * 100) / 100;
+          entry.refundAmount = share;
+          allocated += share;
+        }
+      });
+    }
+
+    const exchangeSubtotal = Math.round(
+      resolvedExchangeItems.reduce((acc, ex) => acc + ex.totalPrice, 0) * 100
+    ) / 100;
+    const netDifference = Math.round((exchangeSubtotal - returnCredit) * 100) / 100;
+    const settlementMethod = params.settlementMethod || (sale.paymentMethod === 'Due' ? 'Due' : 'Cash');
+
+    // Step 1: Return old items to stock FIRST so same-product swap has available stock
+    for (const entry of returnedEntries) {
+      await ProductsRepo.incrementStock(storeId, entry.productId, entry.quantity);
+    }
+
+    // Reverse proportional unpaid customer due if original sale had Due
+    const wasDigital = sale.paymentMethod === 'bKash' || sale.paymentMethod === 'Nagad';
+    const hasPartialReceived =
+      typeof sale.amountReceived === 'number' && sale.amountReceived >= 0 && sale.amountReceived < sale.total;
+    const originalUnpaidDue =
+      sale.paymentMethod === 'Due'
+        ? Math.max(0, sale.total - (hasPartialReceived ? sale.amountReceived! : 0))
+        : sale.exchangeFromInvoiceNo && hasPartialReceived
+        ? Math.max(0, sale.total - sale.amountReceived!)
+        : wasDigital
+        ? 0
+        : hasPartialReceived
+        ? Math.max(0, sale.total - sale.amountReceived!)
+        : 0;
+    const prevDueReversed = (sale.refundRecords || [])
+      .slice(0)
+      .reduce((acc, r) => acc + (Number(r.returnAmount) || 0), 0);
+    const remainingOriginalDue = Math.max(0, originalUnpaidDue - prevDueReversed);
+    const dueReversal = Math.min(remainingOriginalDue, returnCredit);
+
+    if (dueReversal > 0 && (sale.customerPhone || sale.customerName)) {
+      try {
+        await CustomersRepo.reverseDueTransaction(storeId, {
+          customerPhone: sale.customerPhone,
+          customerName: sale.customerName,
+          amount: dueReversal,
+          invoiceNo: sale.invoiceNo,
+          note: `পণ্য পরিবর্তন সমন্বয় (Invoice #${sale.invoiceNo})`,
+        });
+      } catch (err) {
+        console.warn('[CustomersRepo] Failed to reverse due during exchange:', err);
+      }
+    }
+
+    // Paid cash/digital credit actually held by the store from returned items
+    const paidCreditFromReturn = Math.max(0, Math.round((returnCredit - dueReversal) * 100) / 100);
+    let exchangePaymentMethod: SaleDoc['paymentMethod'] = settlementMethod;
+    let exchangeAmountReceived = 0;
+
+    if (netDifference > 0) {
+      if (settlementMethod === 'Due') {
+        exchangePaymentMethod = 'Due';
+        exchangeAmountReceived = paidCreditFromReturn;
+      } else {
+        exchangePaymentMethod = paidCreditFromReturn > 0 && settlementMethod !== 'Cash' ? settlementMethod : settlementMethod;
+        exchangeAmountReceived = Math.round((paidCreditFromReturn + netDifference) * 100) / 100;
+        // If original was Due and customer pays extra cash, unpaid portion (= dueReversal) should remain on Due
+        if (dueReversal > 0) {
+          exchangeAmountReceived = netDifference;
+        }
+      }
+    } else {
+      // exchangeSubtotal <= returnCredit
+      exchangeAmountReceived = Math.min(exchangeSubtotal, paidCreditFromReturn);
+      if (dueReversal > 0 && exchangeAmountReceived < exchangeSubtotal) {
+        exchangePaymentMethod = 'Due';
+      } else if (settlementMethod === 'Due') {
+        exchangePaymentMethod = paidCreditFromReturn >= exchangeSubtotal ? 'Cash' : 'Due';
+      }
+    }
+
+    // Step 2: Create linked Exchange Sale (automatically decrements replacement stock, logs Due if needed, updates summary)
+    const exchangeInvoiceNo = await SalesRepo.generateNextInvoiceNo(storeId);
+    const exchangeSale = await SalesRepo.create({
+      storeId,
+      invoiceNo: exchangeInvoiceNo,
+      createdAt: new Date().toISOString(),
+      items: resolvedExchangeItems,
+      subtotal: exchangeSubtotal,
+      discountType: 'flat',
+      discountValue: 0,
+      discountAmount: 0,
+      taxAmount: 0,
+      total: exchangeSubtotal,
+      paymentMethod: exchangePaymentMethod,
+      amountReceived: exchangeAmountReceived,
+      changeGiven: 0,
+      cashierId: params.cashierId,
+      cashierName: params.cashierName || sale.cashierName || 'Staff',
+      customerName: sale.customerName,
+      customerPhone: sale.customerPhone,
+      status: 'completed',
+      exchangeFromInvoiceNo: sale.invoiceNo,
+      exchangeCreditAmount: paidCreditFromReturn > 0 ? Math.min(exchangeSubtotal, paidCreditFromReturn) : 0,
+    });
+
+    const recordId = `exc_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+    const record: SaleAdjustmentRecord = {
+      id: recordId,
+      type: 'exchange',
+      createdAt: new Date().toISOString(),
+      cashierName: params.cashierName || sale.cashierName || 'Staff',
+      note: params.note,
+      returnedItems: returnedEntries,
+      returnSubtotal: Math.round(returnedSubtotal * 100) / 100,
+      returnAmount: returnCredit,
+      taxReversed,
+      discountReversed,
+      costRecovered: Math.round(returnedCost * 100) / 100,
+      profitReversed,
+      becameFullyRefunded,
+      exchangeItems: resolvedExchangeItems,
+      exchangeSubtotal,
+      netDifference,
+      settlementMethod: exchangePaymentMethod,
+      exchangeSaleId: exchangeSale._id,
+      exchangeInvoiceNo: exchangeSale.invoiceNo,
+    };
+
+    const nextStatus: SaleDoc['status'] = becameFullyRefunded ? 'refunded' : 'partially_refunded';
+    const nextRefundedTotal = Math.round((alreadyRefunded + returnCredit) * 100) / 100;
+    const nextRecords = [...(sale.refundRecords || []), record];
+
+    if (isUsingRemoteMongo && nativeDb) {
+      await nativeDb.collection<any>('sales').updateOne(
+        { ...buildIdQuery(id), ...buildStoreQuery(storeId) },
+        {
+          $set: {
+            status: nextStatus,
+            items: updatedItems,
+            refundedTotal: nextRefundedTotal,
+            refundRecords: nextRecords,
+          },
+        }
+      );
+      sale = {
+        ...sale,
+        status: nextStatus,
+        items: updatedItems,
+        refundedTotal: nextRefundedTotal,
+        refundRecords: nextRecords,
+      };
+    } else {
+      const found = localDb.sales.find((s) => (s._id === id || (s as any).id === id) && s.storeId === storeId);
+      if (found) {
+        found.status = nextStatus;
+        found.items = updatedItems;
+        found.refundedTotal = nextRefundedTotal;
+        found.refundRecords = nextRecords;
+        saveLocalDb();
+        sale = found;
+      }
+    }
+
+    cache.invalidateSales(storeId);
+    cache.invalidateProducts(storeId);
+    cache.invalidateCustomers(storeId);
+    const normalizedOriginal = normalizeDoc<SaleDoc>(sale);
+
+    if (saleLifecycleHooks.onPartialSaleRefunded) {
+      try {
+        await saleLifecycleHooks.onPartialSaleRefunded(normalizedOriginal, {
+          recordId,
+          revenueReversed: returnCredit,
+          profitReversed,
+          costRecovered: Math.round(returnedCost * 100) / 100,
+          taxReversed,
+          discountReversed,
+          itemsReturned: returnedQtyCount,
+          becameFullyRefunded,
+        });
+      } catch (err) {
+        console.warn('[SalesSummary] Failed to record exchange return summary:', err);
+      }
+    }
+
+    return {
+      originalSale: normalizedOriginal,
+      exchangeSale,
+      record,
+    };
   },
 
   async cancel(storeId: string, id: string): Promise<SaleDoc | null> {
@@ -2957,6 +3719,12 @@ export const CustomersRepo = {
     return normalizeDoc<CustomerDoc>(newDoc);
   },
 
+  async hasOfflineOp(storeId: string, offlineOpId: string): Promise<boolean> {
+    if (!storeId || !offlineOpId) return false;
+    const all = await CustomersRepo.getAll(storeId);
+    return all.some((c) => (c.transactions || []).some((t) => t.offlineOpId === offlineOpId));
+  },
+
   async addDueTransaction(
     storeId: string,
     params: {
@@ -2966,6 +3734,7 @@ export const CustomersRepo = {
       invoiceNo?: string;
       note?: string;
       date?: string;
+      offlineOpId?: string;
     }
   ): Promise<CustomerDoc> {
     const customer = await CustomersRepo.createOrUpdate(storeId, {
@@ -2985,6 +3754,7 @@ export const CustomersRepo = {
       date: now,
       invoiceNo: params.invoiceNo,
       note: params.note || (params.invoiceNo ? `বাকি ক্রয় (Invoice #${params.invoiceNo})` : 'বাকি ক্রয়'),
+      offlineOpId: params.offlineOpId,
     };
 
     const transactions = [newTx, ...(customer.transactions || [])];
@@ -3024,6 +3794,7 @@ export const CustomersRepo = {
       paymentMethod?: string;
       note?: string;
       receivedBy?: string;
+      offlineOpId?: string;
     }
   ): Promise<{ customer: CustomerDoc; transaction: CustomerTransactionDoc }> {
     const customer = await CustomersRepo.findById(storeId, customerId);
@@ -3047,6 +3818,7 @@ export const CustomersRepo = {
       paymentMethod: params.paymentMethod || 'Cash',
       note: params.note || 'বকেয়া টাকা জমা',
       receivedBy: params.receivedBy,
+      offlineOpId: params.offlineOpId,
     };
 
     const transactions = [newTx, ...(customer.transactions || [])];

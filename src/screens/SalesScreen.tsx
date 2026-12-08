@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Receipt,
   Search,
@@ -9,9 +9,14 @@ import {
   Download,
   WifiOff,
   RefreshCw,
+  Minus,
+  Plus,
+  ArrowLeftRight,
+  ScanBarcode,
 } from 'lucide-react';
 import { usePos } from '../context/PosContext';
 import { PaymentMethod, Sale } from '../types';
+import { BarcodeScannerModal } from '../components/BarcodeScannerModal';
 
 function buildSmoothSparkPaths(
   values: number[],
@@ -103,26 +108,59 @@ const MiniSparkline: React.FC<SparklineProps> = ({ values, strokeColor, gradient
   );
 };
 
+type AdjustmentMode = 'full' | 'partial' | 'exchange';
+
 export const SalesScreen: React.FC = () => {
   const {
     sales,
     products,
     storeInfo,
+    isOnline,
     setSelectedSaleForReceipt,
     refundSale,
+    partialRefundSale,
+    exchangeSale,
     pendingOfflineCount,
     isSyncing,
+    blockedSyncItems,
+    clearSyncBlockedNotice,
     syncOfflineNow,
+    setActiveScreen,
+    playBeep,
   } = usePos();
 
   const [activeTab, setActiveTab] = useState<'today' | 'previous'>('today');
   const [search, setSearch] = useState('');
   const [paymentFilter, setPaymentFilter] = useState<'All' | PaymentMethod>('All');
+
+  // Return & Exchange modal state
   const [saleToRefund, setSaleToRefund] = useState<Sale | null>(null);
+  const [adjustMode, setAdjustMode] = useState<AdjustmentMode>('full');
+  const [returnQtyMap, setReturnQtyMap] = useState<Record<string, number>>({});
+  const [exchangeQtyMap, setExchangeQtyMap] = useState<Record<string, number>>({});
+  const [exchangeSearch, setExchangeSearch] = useState('');
+  const [settlementMethod, setSettlementMethod] = useState<PaymentMethod>('Cash');
+  const [adjustNote, setAdjustNote] = useState('');
+  const [showExchangeScanner, setShowExchangeScanner] = useState(false);
   const [refundError, setRefundError] = useState<string | null>(null);
   const [isRefunding, setIsRefunding] = useState(false);
 
   const todayDateString = new Date().toDateString();
+
+  useEffect(() => {
+    if (!saleToRefund) {
+      setShowExchangeScanner(false);
+      return;
+    }
+    setAdjustMode('full');
+    setReturnQtyMap({});
+    setExchangeQtyMap({});
+    setExchangeSearch('');
+    setShowExchangeScanner(false);
+    setSettlementMethod(saleToRefund.paymentMethod === 'Due' ? 'Due' : 'Cash');
+    setAdjustNote('');
+    setRefundError(null);
+  }, [saleToRefund]);
 
   const productCostMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -132,33 +170,44 @@ export const SalesScreen: React.FC = () => {
     return map;
   }, [products]);
 
-  const getSaleProfit = (sale: Sale) => {
-    if (!sale.items || sale.items.length === 0) return 0;
-    let profit = 0;
-    sale.items.forEach((item) => {
-      const cost =
-        typeof item.costPrice === 'number' && item.costPrice >= 0
-          ? item.costPrice
-          : (productCostMap.get(item.productId) ?? 0);
-      profit += (item.unitPrice - cost) * (item.quantity || 1);
-    });
-    if (sale.discountAmount) {
-      profit -= sale.discountAmount;
-    }
-    return Math.round(profit);
+  const productMap = useMemo(() => {
+    const map = new Map<string, (typeof products)[number]>();
+    (products || []).forEach((p) => map.set(p.id, p));
+    return map;
+  }, [products]);
+
+  const getSaleNetTotal = (sale: Sale) => {
+    if (sale.status === 'refunded' || sale.status === 'cancelled') return 0;
+    return Math.max(0, (sale.total || 0) - (sale.refundedTotal || 0));
+  };
+
+  const getSaleNetTax = (sale: Sale) => {
+    if (sale.status === 'refunded' || sale.status === 'cancelled') return 0;
+    const taxReversed = (sale.refundRecords || []).reduce((acc, r) => acc + (r.taxReversed || 0), 0);
+    return Math.max(0, (sale.taxAmount || 0) - taxReversed);
   };
 
   const getSaleCost = (sale: Sale) => {
     if (!sale.items || sale.items.length === 0) return 0;
     let cost = 0;
     sale.items.forEach((item) => {
+      const activeQty = Math.max(0, (item.quantity || 1) - (item.returnedQuantity || 0));
       const itemCost =
         typeof item.costPrice === 'number' && item.costPrice >= 0
           ? item.costPrice
           : (productCostMap.get(item.productId) ?? 0);
-      cost += itemCost * (item.quantity || 1);
+      cost += itemCost * activeQty;
     });
     return Math.round(cost);
+  };
+
+  const getSaleProfit = (sale: Sale) => {
+    if (sale.status === 'refunded' || sale.status === 'cancelled') return 0;
+    if (!sale.items || sale.items.length === 0) return 0;
+    const netTotal = getSaleNetTotal(sale);
+    const netTax = getSaleNetTax(sale);
+    const activeCost = getSaleCost(sale);
+    return Math.round(netTotal - netTax - activeCost);
   };
 
   const filteredSales = useMemo(() => {
@@ -177,17 +226,17 @@ export const SalesScreen: React.FC = () => {
   }, [sales, activeTab, search, paymentFilter, todayDateString]);
 
   const completedFilteredSales = useMemo(
-    () => filteredSales.filter((s) => s.status === 'completed'),
+    () => filteredSales.filter((s) => s.status === 'completed' || s.status === 'partially_refunded'),
     [filteredSales]
   );
 
   const refundedCount = useMemo(
-    () => filteredSales.filter((s) => s.status === 'refunded').length,
+    () => filteredSales.filter((s) => s.status === 'refunded' || s.status === 'partially_refunded').length,
     [filteredSales]
   );
 
   const currentSalesTotal = useMemo(
-    () => completedFilteredSales.reduce((sum, s) => sum + s.total, 0),
+    () => completedFilteredSales.reduce((sum, s) => sum + getSaleNetTotal(s), 0),
     [completedFilteredSales]
   );
 
@@ -199,7 +248,7 @@ export const SalesScreen: React.FC = () => {
   const netSalesRevenue = useMemo(
     () =>
       completedFilteredSales.reduce(
-        (acc, s) => acc + Math.max(0, (s.total || 0) - (s.taxAmount || 0)),
+        (acc, s) => acc + Math.max(0, getSaleNetTotal(s) - getSaleNetTax(s)),
         0
       ),
     [completedFilteredSales]
@@ -221,7 +270,11 @@ export const SalesScreen: React.FC = () => {
     () =>
       completedFilteredSales.reduce(
         (sum, s) =>
-          sum + (s.items || []).reduce((itemAcc, item) => itemAcc + (item.quantity || 1), 0),
+          sum +
+          (s.items || []).reduce(
+            (itemAcc, item) => itemAcc + Math.max(0, (item.quantity || 1) - (item.returnedQuantity || 0)),
+            0
+          ),
         0
       ),
     [completedFilteredSales]
@@ -233,7 +286,7 @@ export const SalesScreen: React.FC = () => {
     let due = 0;
 
     completedFilteredSales.forEach((s) => {
-      const amt = s.total || 0;
+      const amt = getSaleNetTotal(s);
       if (s.paymentMethod === 'Due') {
         due += amt;
       } else if (s.paymentMethod === 'bKash' || s.paymentMethod === 'Nagad' || s.paymentMethod === 'Card') {
@@ -267,7 +320,7 @@ export const SalesScreen: React.FC = () => {
         completedFilteredSales.forEach((s) => {
           const t = new Date(s.createdAt).getTime();
           if (t >= startMs && t <= endMs) {
-            salesPts[i] += s.total || 0;
+            salesPts[i] += getSaleNetTotal(s);
             profitPts[i] += Math.max(0, getSaleProfit(s));
           }
         });
@@ -281,7 +334,7 @@ export const SalesScreen: React.FC = () => {
         completedFilteredSales.forEach((s) => {
           const t = new Date(s.createdAt).getTime();
           if (t >= startMs && t <= endMs) {
-            salesPts[i] += s.total || 0;
+            salesPts[i] += getSaleNetTotal(s);
             profitPts[i] += Math.max(0, getSaleProfit(s));
           }
         });
@@ -290,6 +343,220 @@ export const SalesScreen: React.FC = () => {
 
     return { salesPts, profitPts };
   }, [activeTab, completedFilteredSales, productCostMap]);
+
+  // Modal derived calculations
+  const modalCalculations = useMemo(() => {
+    if (!saleToRefund) {
+      return {
+        returnableRows: [],
+        remainingRefundableTotal: 0,
+        remainingQtyTotal: 0,
+        selectedReturnList: [] as Array<{ productId: string; quantity: number }>,
+        estimatedReturnAmount: 0,
+        exchangeSelectedList: [] as Array<{
+          product: (typeof products)[number];
+          quantity: number;
+          lineTotal: number;
+        }>,
+        exchangeSubtotal: 0,
+        exchangeDifference: 0,
+      };
+    }
+
+    const returnableRows = (saleToRefund.items || [])
+      .map((item) => {
+        const prevRet = Math.max(0, item.returnedQuantity || 0);
+        const availQty = Math.max(0, (item.quantity || 0) - prevRet);
+        return { ...item, availQty };
+      })
+      .filter((it) => it.availQty > 0);
+
+    const remainingRefundableTotal = Math.max(
+      0,
+      Math.round((saleToRefund.total - (saleToRefund.refundedTotal || 0)) * 100) / 100
+    );
+    const remainingQtyTotal = returnableRows.reduce((s, r) => s + r.availQty, 0);
+
+    const selectedReturnList = Object.entries(returnQtyMap)
+      .filter(([, q]) => q > 0)
+      .map(([productId, quantity]) => ({ productId, quantity }));
+
+    const orderGross = (saleToRefund.items || []).reduce(
+      (sum, it) => sum + (it.totalPrice || it.unitPrice * it.quantity),
+      0
+    );
+    const selectedReturnSubtotal = returnableRows.reduce((sum, it) => {
+      const q = Math.min(it.availQty, returnQtyMap[it.productId] || 0);
+      return sum + it.unitPrice * q;
+    }, 0);
+    const selectedQtyCount = returnableRows.reduce(
+      (sum, it) => sum + Math.min(it.availQty, returnQtyMap[it.productId] || 0),
+      0
+    );
+    const allSelected = remainingQtyTotal > 0 && selectedQtyCount === remainingQtyTotal;
+    const estimatedReturnAmount = allSelected
+      ? remainingRefundableTotal
+      : orderGross > 0
+      ? Math.min(
+          remainingRefundableTotal,
+          Math.round(saleToRefund.total * (selectedReturnSubtotal / orderGross) * 100) / 100
+        )
+      : 0;
+
+    const exchangeSelectedList = Object.entries(exchangeQtyMap)
+      .filter(([, q]) => q > 0)
+      .map(([productId, quantity]) => {
+        const prod = productMap.get(productId);
+        if (!prod) return null;
+        return {
+          product: prod,
+          quantity,
+          lineTotal: Math.round(prod.price * quantity * 100) / 100,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+    const exchangeSubtotal =
+      Math.round(exchangeSelectedList.reduce((sum, ex) => sum + ex.lineTotal, 0) * 100) / 100;
+    const exchangeDifference =
+      Math.round((exchangeSubtotal - estimatedReturnAmount) * 100) / 100;
+
+    return {
+      returnableRows,
+      remainingRefundableTotal,
+      remainingQtyTotal,
+      selectedReturnList,
+      estimatedReturnAmount,
+      exchangeSelectedList,
+      exchangeSubtotal,
+      exchangeDifference,
+    };
+  }, [saleToRefund, returnQtyMap, exchangeQtyMap, productMap]);
+
+  const filteredReplacementProducts = useMemo(() => {
+    const q = exchangeSearch.trim().toLowerCase();
+    return products
+      .filter((p) => {
+        const returnedCreditQty = returnQtyMap[p.id] || 0;
+        const effectiveStock = p.stock + returnedCreditQty;
+        if (effectiveStock <= 0) return false;
+        if (!q) return true;
+        return (
+          p.name.toLowerCase().includes(q) ||
+          (p.sku && p.sku.toLowerCase().includes(q)) ||
+          (p.barcode && p.barcode.toLowerCase().includes(q))
+        );
+      })
+      .slice(0, 12);
+  }, [products, exchangeSearch, returnQtyMap]);
+
+  const updateReturnQty = (productId: string, maxQty: number, delta: number) => {
+    setRefundError(null);
+    setReturnQtyMap((prev) => {
+      const current = prev[productId] || 0;
+      const next = Math.max(0, Math.min(maxQty, current + delta));
+      if (next === 0) {
+        const copy = { ...prev };
+        delete copy[productId];
+        return copy;
+      }
+      return { ...prev, [productId]: next };
+    });
+  };
+
+  const updateExchangeQty = (productId: string, maxStock: number, delta: number) => {
+    setRefundError(null);
+    setExchangeQtyMap((prev) => {
+      const current = prev[productId] || 0;
+      const next = Math.max(0, Math.min(maxStock, current + delta));
+      if (next === 0) {
+        const copy = { ...prev };
+        delete copy[productId];
+        return copy;
+      }
+      return { ...prev, [productId]: next };
+    });
+  };
+
+  const handleExchangeBarcodeScan = (rawCode: string) => {
+    const trimmed = rawCode.trim().toLowerCase();
+    if (!trimmed) return;
+    const matched = products.find(
+      (p) =>
+        (p.barcode && p.barcode.toLowerCase() === trimmed) ||
+        (p.sku && p.sku.toLowerCase() === trimmed)
+    );
+    if (!matched) {
+      setRefundError(`বারকোড "${rawCode.trim()}" দিয়ে কোনো পণ্য পাওয়া যায়নি।`);
+      return;
+    }
+    const maxStock = matched.stock + (returnQtyMap[matched.id] || 0);
+    const currentQty = exchangeQtyMap[matched.id] || 0;
+    if (maxStock <= 0 || currentQty >= maxStock) {
+      setRefundError(`"${matched.name}" পণ্যের পর্যাপ্ত স্টক নেই।`);
+      return;
+    }
+    updateExchangeQty(matched.id, maxStock, 1);
+    setExchangeSearch('');
+    playBeep();
+  };
+
+  const handleConfirmAdjustment = async () => {
+    if (!saleToRefund) return;
+    if (!isOnline) {
+      setRefundError('রিফান্ড বা পণ্য পরিবর্তন করতে ইন্টারনেট সংযোগ প্রয়োজন।');
+      return;
+    }
+
+    setRefundError(null);
+    setIsRefunding(true);
+    try {
+      const note = adjustNote.trim() || undefined;
+      if (adjustMode === 'full') {
+        await refundSale(saleToRefund.id, note);
+        setSaleToRefund(null);
+      } else if (adjustMode === 'partial') {
+        if (modalCalculations.selectedReturnList.length === 0) {
+          setRefundError('কমপক্ষে ১টি পণ্যের পরিমাণ সিলেক্ট করুন।');
+          setIsRefunding(false);
+          return;
+        }
+        await partialRefundSale(saleToRefund.id, {
+          returnedItems: modalCalculations.selectedReturnList,
+          note,
+        });
+        setSaleToRefund(null);
+      } else {
+        if (modalCalculations.selectedReturnList.length === 0) {
+          setRefundError('ফেরত নেওয়ার জন্য কমপক্ষে ১টি পণ্য সিলেক্ট করুন।');
+          setIsRefunding(false);
+          return;
+        }
+        if (modalCalculations.exchangeSelectedList.length === 0) {
+          setRefundError('পরিবর্তনের জন্য কমপক্ষে ১টি নতুন পণ্য যোগ করুন।');
+          setIsRefunding(false);
+          return;
+        }
+        const res = await exchangeSale(saleToRefund.id, {
+          returnedItems: modalCalculations.selectedReturnList,
+          exchangeItems: modalCalculations.exchangeSelectedList.map((ex) => ({
+            productId: ex.product.id,
+            quantity: ex.quantity,
+          })),
+          settlementMethod,
+          note,
+        });
+        setSaleToRefund(null);
+        if (res?.exchangeSale) {
+          setSelectedSaleForReceipt(res.exchangeSale);
+        }
+      }
+    } catch (err: any) {
+      setRefundError(err?.message || 'প্রক্রিয়াটি সম্পন্ন করা সম্ভব হয়নি।');
+    } finally {
+      setIsRefunding(false);
+    }
+  };
 
   const exportToCSV = () => {
     if (filteredSales.length === 0) return;
@@ -306,6 +573,8 @@ export const SalesScreen: React.FC = () => {
       'Discount',
       'Tax',
       'Total Amount',
+      'Refunded Amount',
+      'Net Total',
       'Total Buying Cost',
       'Net Profit',
       'Payment Method',
@@ -326,11 +595,13 @@ export const SalesScreen: React.FC = () => {
       const itemsPurchased = (sale.items || [])
         .map(
           (item) =>
-            `${item.quantity}x ${item.productName || (item as any).product?.name || 'Item'} (@${item.unitPrice})`
+            `${item.quantity}x ${item.productName || (item as any).product?.name || 'Item'} (@${item.unitPrice}${
+              item.returnedQuantity ? `, ret:${item.returnedQuantity}` : ''
+            })`
         )
         .join('; ');
       const totalItemCount = (sale.items || []).reduce(
-        (acc, item) => acc + (item.quantity || 1),
+        (acc, item) => acc + Math.max(0, (item.quantity || 1) - (item.returnedQuantity || 0)),
         0
       );
 
@@ -346,6 +617,8 @@ export const SalesScreen: React.FC = () => {
         escapeCsv(sale.discountAmount || 0),
         escapeCsv(sale.taxAmount || 0),
         escapeCsv(sale.total),
+        escapeCsv(sale.refundedTotal || 0),
+        escapeCsv(getSaleNetTotal(sale)),
         escapeCsv(getSaleCost(sale)),
         escapeCsv(getSaleProfit(sale)),
         escapeCsv(sale.paymentMethod),
@@ -545,24 +818,68 @@ export const SalesScreen: React.FC = () => {
         </div>
       </div>
 
-      {/* Offline Pending Sync Strip (Only when offline items exist) */}
-      {pendingOfflineCount > 0 && (
-        <div className="bg-amber-50/90 border border-amber-200/80 rounded-2xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-xs text-amber-900">
-            <WifiOff className="w-4 h-4 text-amber-600 shrink-0" />
-            <span className="font-semibold">
-              {pendingOfflineCount}টি অফলাইন বিক্রয় সিঙ্কের অপেক্ষায় আছে
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => syncOfflineNow()}
-            disabled={isSyncing}
-            className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0 self-start sm:self-auto"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-            <span>{isSyncing ? 'সিঙ্ক হচ্ছে...' : 'সিঙ্ক করুন'}</span>
-          </button>
+      {/* Offline Pending Sync Strip */}
+      {(pendingOfflineCount > 0 || blockedSyncItems.length > 0) && (
+        <div className="space-y-2">
+          {pendingOfflineCount > 0 && (
+            <div className="bg-amber-50/90 border border-amber-200/80 rounded-2xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs text-amber-900">
+                <WifiOff className="w-4 h-4 text-amber-600 shrink-0" />
+                <span className="font-semibold">
+                  {pendingOfflineCount}টি অফলাইন তথ্য সিঙ্কের অপেক্ষায় আছে
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => syncOfflineNow()}
+                disabled={isSyncing}
+                className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0 self-start sm:self-auto"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+                <span>{isSyncing ? 'সিঙ্ক হচ্ছে...' : 'সিঙ্ক করুন'}</span>
+              </button>
+            </div>
+          )}
+
+          {blockedSyncItems.length > 0 && (
+            <div className="bg-rose-50 border border-rose-200/80 rounded-2xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-start gap-2 text-xs text-rose-900 min-w-0">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <p className="font-bold">
+                    {blockedSyncItems.length}টি অফলাইন তথ্য সিঙ্ক হতে পারেনি
+                  </p>
+                  <ul className="mt-1 space-y-0.5 text-[11px] text-rose-800">
+                    {blockedSyncItems.slice(0, 3).map((item) => (
+                      <li key={`${item.kind}-${item.id}`} className="truncate">
+                        {item.label ? `#${item.label}: ` : ''}
+                        {item.error}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0 self-start sm:self-center">
+                {blockedSyncItems.some((b) => b.code === 'PLAN_LIMIT_REACHED') && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveScreen('pricing')}
+                    className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer"
+                  >
+                    আপগ্রেড করুন
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => clearSyncBlockedNotice()}
+                  aria-label="সিঙ্ক সতর্কতা বন্ধ করুন"
+                  className="p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-100 rounded-lg transition-colors cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -600,6 +917,7 @@ export const SalesScreen: React.FC = () => {
             <option value="Cash">Cash</option>
             <option value="bKash">bKash</option>
             <option value="Nagad">Nagad</option>
+            <option value="Card">Card</option>
             <option value="Due">বাকি (Due)</option>
           </select>
         </div>
@@ -638,17 +956,20 @@ export const SalesScreen: React.FC = () => {
                 minute: '2-digit',
               });
               const isRefunded = sale.status === 'refunded';
+              const isPartiallyRefunded = sale.status === 'partially_refunded';
+              const isCancelled = sale.status === 'cancelled';
               const firstItemName = sale.items?.[0]?.productName;
               const itemsSummary = firstItemName
                 ? `${firstItemName}${sale.items.length > 1 ? ` +${sale.items.length - 1}টি` : ''}`
                 : 'POS ইনভয়েস';
+              const netTotal = isRefunded || isCancelled ? sale.total : getSaleNetTotal(sale);
 
               return (
                 <div
                   key={sale.id}
                   onClick={() => setSelectedSaleForReceipt(sale)}
                   className={`py-3 px-4 sm:px-5 hover:bg-slate-50/80 cursor-pointer transition-colors flex items-center justify-between gap-3 ${
-                    isRefunded ? 'opacity-55' : ''
+                    isRefunded || isCancelled ? 'opacity-55' : ''
                   }`}
                 >
                   <div className="flex items-center gap-3 min-w-0">
@@ -674,6 +995,20 @@ export const SalesScreen: React.FC = () => {
                             <span className="text-slate-600">{sale.customerName}</span>
                           </>
                         )}
+                        {sale.exchangeFromInvoiceNo && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-medium text-blue-600">
+                              বদল (#{sale.exchangeFromInvoiceNo})
+                            </span>
+                          </>
+                        )}
+                        {isPartiallyRefunded && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-semibold text-amber-700">আংশিক রিফান্ড</span>
+                          </>
+                        )}
                         {isRefunded && (
                           <>
                             <span aria-hidden="true">·</span>
@@ -691,9 +1026,16 @@ export const SalesScreen: React.FC = () => {
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
-                    <span className="text-xs sm:text-sm font-bold font-mono text-slate-900 tabular-nums">
-                      {storeInfo.currency} {sale.total.toLocaleString()}
-                    </span>
+                    <div className="text-right">
+                      <span className="text-xs sm:text-sm font-bold font-mono text-slate-900 tabular-nums block">
+                        {storeInfo.currency} {netTotal.toLocaleString()}
+                      </span>
+                      {isPartiallyRefunded && (
+                        <span className="text-[10px] font-mono text-slate-400 line-through tabular-nums block">
+                          {storeInfo.currency} {sale.total.toLocaleString()}
+                        </span>
+                      )}
+                    </div>
 
                     <button
                       type="button"
@@ -707,16 +1049,15 @@ export const SalesScreen: React.FC = () => {
                       <Printer className="w-4 h-4" />
                     </button>
 
-                    {!isRefunded && (
+                    {!isRefunded && !isCancelled && !sale.isOfflineQueued && (
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          setRefundError(null);
                           setSaleToRefund(sale);
                         }}
                         className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
-                        title="বিক্রয় রিফান্ড করুন"
+                        title="রিফান্ড / পণ্য পরিবর্তন"
                       >
                         <RotateCcw className="w-4 h-4" />
                       </button>
@@ -729,54 +1070,386 @@ export const SalesScreen: React.FC = () => {
         )}
       </div>
 
-      {/* Refund Confirmation Modal */}
+      {/* Minimal Return & Exchange Modal */}
       {saleToRefund && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150">
-          <div className="bg-white rounded-2xl p-5 sm:p-6 shadow-2xl border border-slate-200 w-full max-w-md space-y-4 animate-in zoom-in-95 duration-150">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <div className="flex items-center gap-2 text-rose-600">
-                <RotateCcw className="w-4 h-4" />
-                <h3 className="font-bold text-sm sm:text-base text-slate-900">
-                  বিক্রয় রিফান্ড নিশ্চিত করুন
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/55 backdrop-blur-xs animate-in fade-in duration-150">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-150">
+            {/* Header */}
+            <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between shrink-0">
+              <div className="min-w-0">
+                <h3 className="font-bold text-sm sm:text-base text-slate-900 truncate">
+                  রিফান্ড ও পণ্য পরিবর্তন
                 </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                  ইনভয়েস <span className="font-mono font-semibold text-slate-700">#{saleToRefund.invoiceNo}</span>
+                  {saleToRefund.customerName ? ` · ${saleToRefund.customerName}` : ''}
+                </p>
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  setSaleToRefund(null);
-                  setRefundError(null);
-                }}
+                onClick={() => setSaleToRefund(null)}
                 className="text-slate-400 hover:text-slate-700 p-1 rounded-lg cursor-pointer"
+                aria-label="বন্ধ করুন"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <p className="text-xs text-slate-600 leading-relaxed">
-              আপনি কি নিশ্চিতভাবে ইনভয়েস{' '}
-              <strong className="font-mono text-slate-900">#{saleToRefund.invoiceNo}</strong> (মোট{' '}
-              <strong className="font-mono text-slate-900">
-                {storeInfo.currency} {saleToRefund.total.toLocaleString()}
-              </strong>
-              ) রিফান্ড করতে চান? এই অর্ডারের{' '}
-              <strong className="text-slate-900">{saleToRefund.items.length}টি পণ্য</strong> স্টকে
-              ফেরত যাবে।
-            </p>
-
-            {refundError && (
-              <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                <span>{refundError}</span>
+            {/* Minimal Segmented Mode Switcher */}
+            <div className="px-5 pt-3 shrink-0">
+              <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAdjustMode('full');
+                    setRefundError(null);
+                  }}
+                  className={`py-1.5 px-2 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer truncate ${
+                    adjustMode === 'full'
+                      ? 'bg-white text-rose-600 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  সম্পূর্ণ রিফান্ড
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAdjustMode('partial');
+                    setRefundError(null);
+                  }}
+                  className={`py-1.5 px-2 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer truncate ${
+                    adjustMode === 'partial'
+                      ? 'bg-white text-amber-700 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  আংশিক রিফান্ড
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAdjustMode('exchange');
+                    setRefundError(null);
+                  }}
+                  className={`py-1.5 px-2 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer truncate ${
+                    adjustMode === 'exchange'
+                      ? 'bg-white text-blue-600 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  পণ্য পরিবর্তন
+                </button>
               </div>
-            )}
+            </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+            {/* Body */}
+            <div className="px-5 py-4 overflow-y-auto flex-1 space-y-4">
+              {(saleToRefund.refundedTotal || 0) > 0 && (
+                <div className="px-3 py-2 rounded-xl bg-amber-50/70 border border-amber-200/70 text-[11px] text-amber-900 flex items-center justify-between">
+                  <span>ইতিমধ্যে রিফান্ড হয়েছে</span>
+                  <span className="font-mono font-bold">
+                    {storeInfo.currency} {(saleToRefund.refundedTotal || 0).toLocaleString()}
+                  </span>
+                </div>
+              )}
+
+              {adjustMode === 'full' && (
+                <div className="space-y-3">
+                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/70 space-y-1.5">
+                    <div className="flex items-center justify-between text-xs text-slate-600">
+                      <span>ফেরতযোগ্য পণ্য</span>
+                      <span className="font-semibold text-slate-900">
+                        {modalCalculations.remainingQtyTotal} পিস ({modalCalculations.returnableRows.length}টি আইটেম)
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-xs text-slate-600">
+                      <span>রিফান্ড পরিমাণ</span>
+                      <span className="font-mono font-bold text-rose-600 text-sm">
+                        {storeInfo.currency} {modalCalculations.remainingRefundableTotal.toLocaleString()}
+                      </span>
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    অবশিষ্ট সব পণ্য স্টকে ফেরত যাবে এবং প্রযোজ্য ক্ষেত্রে কাস্টমারের বকেয়া সমন্বয় হবে।
+                  </p>
+                </div>
+              )}
+
+              {(adjustMode === 'partial' || adjustMode === 'exchange') && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-slate-700">
+                      {adjustMode === 'exchange' ? '১. ফেরত পণ্য সিলেক্ট করুন' : 'ফেরত পণ্যের পরিমাণ'}
+                    </span>
+                    {modalCalculations.estimatedReturnAmount > 0 && (
+                      <span className="text-[11px] font-mono font-bold text-rose-600">
+                        {adjustMode === 'exchange' ? 'ক্রেডিট: ' : 'ফেরত: '}
+                        {storeInfo.currency} {modalCalculations.estimatedReturnAmount.toLocaleString()}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="divide-y divide-slate-100 border border-slate-200/80 rounded-xl overflow-hidden">
+                    {modalCalculations.returnableRows.map((item) => {
+                      const selectedQty = returnQtyMap[item.productId] || 0;
+                      return (
+                        <div
+                          key={item.productId}
+                          className="px-3 py-2.5 flex items-center justify-between gap-3 bg-white"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-slate-900 truncate">
+                              {item.productName}
+                            </p>
+                            <p className="text-[11px] text-slate-500 font-mono">
+                              {storeInfo.currency}{item.unitPrice.toLocaleString()} · বাকি {item.availQty} পিস
+                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => updateReturnQty(item.productId, item.availQty, -1)}
+                              disabled={selectedQty <= 0}
+                              className="w-7 h-7 rounded-lg border border-slate-200 flex items-center justify-center text-slate-600 hover:bg-slate-50 disabled:opacity-35 cursor-pointer"
+                            >
+                              <Minus className="w-3.5 h-3.5" />
+                            </button>
+                            <span className="w-6 text-center text-xs font-mono font-bold text-slate-900">
+                              {selectedQty}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => updateReturnQty(item.productId, item.availQty, 1)}
+                              disabled={selectedQty >= item.availQty}
+                              className="w-7 h-7 rounded-lg border border-slate-200 flex items-center justify-center text-slate-600 hover:bg-slate-50 disabled:opacity-35 cursor-pointer"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {adjustMode === 'exchange' && (
+                <div className="space-y-3 pt-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-slate-700">
+                      ২. পরিবর্তে নতুন পণ্য নিন
+                    </span>
+                    {modalCalculations.exchangeSubtotal > 0 && (
+                      <span className="text-[11px] font-mono font-bold text-blue-600">
+                        নতুন মূল্য: {storeInfo.currency} {modalCalculations.exchangeSubtotal.toLocaleString()}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Selected Replacement Items */}
+                  {modalCalculations.exchangeSelectedList.length > 0 && (
+                    <div className="divide-y divide-slate-100 border border-blue-200/80 bg-blue-50/30 rounded-xl overflow-hidden">
+                      {modalCalculations.exchangeSelectedList.map(({ product, quantity, lineTotal }) => {
+                        const maxStock = product.stock + (returnQtyMap[product.id] || 0);
+                        return (
+                          <div
+                            key={product.id}
+                            className="px-3 py-2 flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-slate-900 truncate">
+                                {product.name}
+                              </p>
+                              <p className="text-[11px] text-slate-500 font-mono">
+                                {storeInfo.currency}{product.price.toLocaleString()} × {quantity} ={' '}
+                                <strong className="text-slate-800">
+                                  {storeInfo.currency}{lineTotal.toLocaleString()}
+                                </strong>
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => updateExchangeQty(product.id, maxStock, -1)}
+                                className="w-6 h-6 rounded-md border border-slate-200 bg-white flex items-center justify-center text-slate-600 hover:bg-slate-50 cursor-pointer"
+                              >
+                                <Minus className="w-3 h-3" />
+                              </button>
+                              <span className="w-5 text-center text-xs font-mono font-bold">
+                                {quantity}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => updateExchangeQty(product.id, maxStock, 1)}
+                                disabled={quantity >= maxStock}
+                                className="w-6 h-6 rounded-md border border-slate-200 bg-white flex items-center justify-center text-slate-600 hover:bg-slate-50 disabled:opacity-35 cursor-pointer"
+                              >
+                                <Plus className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Minimal Search, Barcode Scanner & Quick Pick List */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-1.5">
+                      <div className="relative flex-1 min-w-0">
+                        <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                        <input
+                          type="text"
+                          value={exchangeSearch}
+                          onChange={(e) => setExchangeSearch(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              const q = exchangeSearch.trim();
+                              if (!q) return;
+                              const exactMatch = products.find(
+                                (p) =>
+                                  (p.barcode && p.barcode.toLowerCase() === q.toLowerCase()) ||
+                                  (p.sku && p.sku.toLowerCase() === q.toLowerCase())
+                              );
+                              if (exactMatch) {
+                                handleExchangeBarcodeScan(q);
+                              } else if (filteredReplacementProducts.length === 1) {
+                                const single = filteredReplacementProducts[0];
+                                const maxStock = single.stock + (returnQtyMap[single.id] || 0);
+                                updateExchangeQty(single.id, maxStock, 1);
+                                setExchangeSearch('');
+                                playBeep();
+                              }
+                            }
+                          }}
+                          placeholder="নতুন পণ্যের নাম বা বারকোড খুঁজুন / স্ক্যান করুন..."
+                          className="w-full pl-8 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white focus:outline-none focus:border-blue-500"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowExchangeScanner(true)}
+                        className="px-2.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 text-slate-600 hover:text-blue-600 transition-colors cursor-pointer flex items-center gap-1 shrink-0"
+                        title="বারকোড স্ক্যান করুন"
+                      >
+                        <ScanBarcode className="w-4 h-4" />
+                        <span className="text-[11px] font-semibold hidden sm:inline">স্ক্যান</span>
+                      </button>
+                    </div>
+                    <div className="max-h-36 overflow-y-auto divide-y divide-slate-100 border border-slate-200/80 rounded-xl">
+                      {filteredReplacementProducts.length === 0 ? (
+                        <p className="py-3 text-center text-[11px] text-slate-400">
+                          স্টকে কোনো পণ্য পাওয়া যায়নি
+                        </p>
+                      ) : (
+                        filteredReplacementProducts.map((p) => {
+                          const maxStock = p.stock + (returnQtyMap[p.id] || 0);
+                          const currentQty = exchangeQtyMap[p.id] || 0;
+                          return (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => updateExchangeQty(p.id, maxStock, 1)}
+                              disabled={currentQty >= maxStock}
+                              className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-slate-50 disabled:opacity-40 transition-colors cursor-pointer"
+                            >
+                              <div className="min-w-0">
+                                <p className="text-xs font-medium text-slate-900 truncate">{p.name}</p>
+                                <p className="text-[10px] text-slate-400 font-mono">
+                                  স্টক: {maxStock}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <span className="text-xs font-mono font-bold text-slate-800">
+                                  {storeInfo.currency}{p.price.toLocaleString()}
+                                </span>
+                                <span className="w-5 h-5 rounded-md bg-blue-50 text-blue-600 flex items-center justify-center">
+                                  <Plus className="w-3 h-3" />
+                                </span>
+                              </div>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Clean Difference & Settlement Summary */}
+                  {modalCalculations.selectedReturnList.length > 0 &&
+                    modalCalculations.exchangeSelectedList.length > 0 && (
+                      <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="text-slate-600">
+                            {modalCalculations.exchangeDifference > 0
+                              ? 'কাস্টমার অতিরিক্ত দেবেন'
+                              : modalCalculations.exchangeDifference < 0
+                              ? 'কাস্টমার ফেরত পাবেন'
+                              : 'হিসাব সমান'}
+                          </span>
+                          <span
+                            className={`font-mono font-bold text-sm ${
+                              modalCalculations.exchangeDifference > 0
+                                ? 'text-blue-600'
+                                : modalCalculations.exchangeDifference < 0
+                                ? 'text-emerald-700'
+                                : 'text-slate-800'
+                            }`}
+                          >
+                            {modalCalculations.exchangeDifference === 0
+                              ? `${storeInfo.currency} 0`
+                              : `${storeInfo.currency} ${Math.abs(modalCalculations.exchangeDifference).toLocaleString()}`}
+                          </span>
+                        </div>
+
+                        {modalCalculations.exchangeDifference > 0 && (
+                          <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-200/70">
+                            <span className="text-[11px] text-slate-500">পেমেন্ট মাধ্যম</span>
+                            <select
+                              value={settlementMethod}
+                              onChange={(e) => setSettlementMethod(e.target.value as PaymentMethod)}
+                              className="px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 cursor-pointer"
+                            >
+                              <option value="Cash">Cash</option>
+                              <option value="bKash">bKash</option>
+                              <option value="Nagad">Nagad</option>
+                              <option value="Card">Card</option>
+                              {(saleToRefund.customerPhone || saleToRefund.customerName) && (
+                                <option value="Due">বাকি (Due)</option>
+                              )}
+                            </select>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                </div>
+              )}
+
+              {/* Optional 1-line Note */}
+              <input
+                type="text"
+                value={adjustNote}
+                onChange={(e) => setAdjustNote(e.target.value)}
+                maxLength={200}
+                placeholder="কারণ / নোট (ঐচ্ছিক)"
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200/80 rounded-xl text-xs focus:bg-white focus:outline-none focus:border-blue-500"
+              />
+
+              {refundError && (
+                <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <span>{refundError}</span>
+                </div>
+              )}
+            </div>
+
+            {/* Footer */}
+            <div className="px-5 py-3.5 bg-slate-50/70 border-t border-slate-100 flex items-center justify-end gap-2 shrink-0">
               <button
                 type="button"
-                onClick={() => {
-                  setSaleToRefund(null);
-                  setRefundError(null);
-                }}
+                onClick={() => setSaleToRefund(null)}
                 disabled={isRefunding}
                 className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors cursor-pointer"
               >
@@ -784,27 +1457,41 @@ export const SalesScreen: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={async () => {
-                  setRefundError(null);
-                  setIsRefunding(true);
-                  try {
-                    await refundSale(saleToRefund.id);
-                    setSaleToRefund(null);
-                  } catch (err: any) {
-                    setRefundError(err.message || 'রিফান্ড সম্পন্ন করা সম্ভব হয়নি।');
-                  } finally {
-                    setIsRefunding(false);
-                  }
-                }}
+                onClick={handleConfirmAdjustment}
                 disabled={isRefunding}
-                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition-colors disabled:opacity-50 cursor-pointer"
+                className={`px-4 py-2 rounded-xl text-white text-xs font-bold transition-colors disabled:opacity-50 cursor-pointer flex items-center gap-1.5 ${
+                  adjustMode === 'exchange'
+                    ? 'bg-blue-600 hover:bg-blue-700'
+                    : adjustMode === 'partial'
+                    ? 'bg-amber-600 hover:bg-amber-700'
+                    : 'bg-rose-600 hover:bg-rose-700'
+                }`}
               >
-                {isRefunding ? 'প্রক্রিয়া চলছে...' : 'হ্যাঁ, রিফান্ড করুন'}
+                {adjustMode === 'exchange' && <ArrowLeftRight className="w-3.5 h-3.5" />}
+                <span>
+                  {isRefunding
+                    ? 'প্রক্রিয়া চলছে...'
+                    : adjustMode === 'full'
+                    ? 'সম্পূর্ণ রিফান্ড করুন'
+                    : adjustMode === 'partial'
+                    ? 'আংশিক রিফান্ড করুন'
+                    : 'পণ্য পরিবর্তন করুন'}
+                </span>
               </button>
             </div>
           </div>
         </div>
       )}
+
+      {saleToRefund && showExchangeScanner && (
+        <BarcodeScannerModal
+          title="নতুন পণ্য স্ক্যান করুন"
+          subtitle="পরিবর্তনের জন্য নতুন পণ্যের বারকোড স্ক্যান করুন"
+          onScanCode={(code) => handleExchangeBarcodeScan(code)}
+          onClose={() => setShowExchangeScanner(false)}
+        />
+      )}
     </div>
   );
 };
+

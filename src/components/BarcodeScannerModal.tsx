@@ -2,8 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
   Camera,
   CameraOff,
-  Barcode,
-  QrCode,
+  ScanBarcode,
   X,
   Check,
   AlertCircle,
@@ -308,12 +307,12 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
         {/* Minimal Header */}
         <div className="px-4 py-3 bg-white border-b border-slate-100 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center">
-              <QrCode className="w-4 h-4" />
+            <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
+              <ScanBarcode className="w-4 h-4" />
             </div>
             <div>
               <h3 className="font-bold text-sm text-slate-900">
-                {title || 'QR & Barcode Scanner'}
+                {title || 'Barcode & QR Scanner'}
               </h3>
               <p className="text-[11px] text-slate-500">
                 {subtitle || (onScanCode ? 'বারকোড স্ক্যান করে ফর্মে ইনপুট দিন' : 'স্ক্যান করে কার্টে যোগ করুন')}

@@ -6,6 +6,7 @@ import {
   SalesRepo,
   ProductsRepo,
   registerSaleLifecycleHooks,
+  type PartialSaleRefundHookDelta,
   type SaleDoc,
   type SalesSummaryDoc,
   type SummaryAppliedEventDoc,
@@ -321,6 +322,80 @@ export async function recordSaleRefunded(
   return { applied: true };
 }
 
+export async function recordPartialSaleRefunded(
+  sale: SaleDoc,
+  deltaInput: PartialSaleRefundHookDelta,
+  explicitTimezone?: string
+): Promise<{ applied: boolean; reason?: string }> {
+  if (!sale || !sale.storeId || !sale._id || !deltaInput?.recordId) {
+    return { applied: false, reason: 'invalid_sale_or_delta' };
+  }
+
+  const completedEventId = `${sale.storeId}:${sale._id}:completed`;
+  let completedEvent = await getAppliedEvent(completedEventId);
+  if (!completedEvent) {
+    await recordSaleCompleted({ ...sale, status: 'completed' }, explicitTimezone);
+    completedEvent = await getAppliedEvent(completedEventId);
+    if (!completedEvent) {
+      return { applied: false, reason: 'not_previously_applied' };
+    }
+  }
+
+  // If legacy full refund event already applied, do not double-subtract
+  const fullRefundEventId = `${sale.storeId}:${sale._id}:refunded`;
+  if (await getAppliedEvent(fullRefundEventId)) {
+    return { applied: false, reason: 'already_fully_reversed' };
+  }
+
+  const partialEventId = `${sale.storeId}:${sale._id}:partial:${deltaInput.recordId}`;
+  if (await getAppliedEvent(partialEventId)) {
+    return { applied: false, reason: 'already_applied' };
+  }
+
+  const partialEventDoc: SummaryAppliedEventDoc = {
+    _id: partialEventId,
+    storeId: sale.storeId,
+    saleId: sale._id,
+    eventType: 'refunded',
+    periodKeys: completedEvent.periodKeys,
+    amount: -roundMoney(deltaInput.revenueReversed),
+    profit: -roundMoney(deltaInput.profitReversed),
+    cost: -roundMoney(deltaInput.costRecovered),
+    tax: -roundMoney(deltaInput.taxReversed),
+    discount: -roundMoney(deltaInput.discountReversed),
+    itemsSold: -Math.max(0, Math.floor(deltaInput.itemsReturned)),
+    paymentMethod: completedEvent.paymentMethod,
+    appliedAt: new Date().toISOString(),
+  };
+
+  const inserted = await saveAppliedEvent(partialEventDoc);
+  if (!inserted) {
+    return { applied: false, reason: 'already_applied' };
+  }
+
+  const delta = {
+    revenue: -roundMoney(deltaInput.revenueReversed),
+    profit: -roundMoney(deltaInput.profitReversed),
+    cost: -roundMoney(deltaInput.costRecovered),
+    tax: -roundMoney(deltaInput.taxReversed),
+    discount: -roundMoney(deltaInput.discountReversed),
+    transactions: deltaInput.becameFullyRefunded ? -1 : 0,
+    itemsSold: -Math.max(0, Math.floor(deltaInput.itemsReturned)),
+    paymentMethod: completedEvent.paymentMethod,
+    paymentDelta: -roundMoney(deltaInput.revenueReversed),
+  };
+
+  const keys = completedEvent.periodKeys;
+  await Promise.all([
+    upsertSummaryDelta(sale.storeId, 'daily', keys.daily, delta),
+    upsertSummaryDelta(sale.storeId, 'monthly', keys.monthly, delta),
+    upsertSummaryDelta(sale.storeId, 'yearly', keys.yearly, delta),
+  ]);
+
+  cache.del(`analytics:summary:${sale.storeId}`);
+  return { applied: true };
+}
+
 export async function getStoreSummaries(
   storeId: string,
   periodType?: 'daily' | 'monthly' | 'yearly'
@@ -360,24 +435,65 @@ export async function backfillStoreSummaries(storeId: string): Promise<{ process
 
   let newlyApplied = 0;
   for (const sale of sales) {
+    const enrichedSale: SaleDoc = {
+      ...sale,
+      items: (sale.items || []).map((item) => ({
+        ...item,
+        costPrice:
+          typeof item.costPrice === 'number' && item.costPrice >= 0
+            ? item.costPrice
+            : (productCostMap.get(item.productId) ?? 0),
+      })),
+    };
+
     if (sale.status === 'completed') {
-      // Enrich cost if missing on historical sale
-      const enrichedSale: SaleDoc = {
-        ...sale,
-        items: (sale.items || []).map((item) => ({
-          ...item,
-          costPrice:
-            typeof item.costPrice === 'number' && item.costPrice >= 0
-              ? item.costPrice
-              : (productCostMap.get(item.productId) ?? 0),
-        })),
-      };
       const res = await recordSaleCompleted(enrichedSale, tz);
       if (res.applied) newlyApplied++;
+    } else if (sale.status === 'partially_refunded') {
+      const resComp = await recordSaleCompleted({ ...enrichedSale, status: 'completed' }, tz);
+      if (resComp.applied) newlyApplied++;
+      for (const r of sale.refundRecords || []) {
+        const resPart = await recordPartialSaleRefunded(
+          enrichedSale,
+          {
+            recordId: r.id,
+            revenueReversed: Number(r.returnAmount) || 0,
+            profitReversed: Number(r.profitReversed) || 0,
+            costRecovered: Number(r.costRecovered) || 0,
+            taxReversed: Number(r.taxReversed) || 0,
+            discountReversed: Number(r.discountReversed) || 0,
+            itemsReturned: (r.returnedItems || []).reduce((acc, it) => acc + (Number(it.quantity) || 0), 0),
+            becameFullyRefunded: Boolean(r.becameFullyRefunded),
+          },
+          tz
+        );
+        if (resPart.applied) newlyApplied++;
+      }
     } else if (sale.status === 'refunded' || sale.status === 'cancelled') {
-      // Only reverse if completed was previously applied
-      const res = await recordSaleRefunded(sale, tz);
-      if (res.applied) newlyApplied++;
+      if (sale.status === 'refunded' && sale.refundRecords && sale.refundRecords.length > 0) {
+        const resComp = await recordSaleCompleted({ ...enrichedSale, status: 'completed' }, tz);
+        if (resComp.applied) newlyApplied++;
+        for (const r of sale.refundRecords) {
+          const resPart = await recordPartialSaleRefunded(
+            enrichedSale,
+            {
+              recordId: r.id,
+              revenueReversed: Number(r.returnAmount) || 0,
+              profitReversed: Number(r.profitReversed) || 0,
+              costRecovered: Number(r.costRecovered) || 0,
+              taxReversed: Number(r.taxReversed) || 0,
+              discountReversed: Number(r.discountReversed) || 0,
+              itemsReturned: (r.returnedItems || []).reduce((acc, it) => acc + (Number(it.quantity) || 0), 0),
+              becameFullyRefunded: Boolean(r.becameFullyRefunded),
+            },
+            tz
+          );
+          if (resPart.applied) newlyApplied++;
+        }
+      } else {
+        const res = await recordSaleRefunded(sale, tz);
+        if (res.applied) newlyApplied++;
+      }
     }
   }
 
@@ -572,12 +688,15 @@ export async function getDashboardAnalytics(storeId: string) {
   };
 }
 
-// Register lifecycle hooks in db.ts so every SaleRepo.create/refund/cancel updates permanent summaries
+// Register lifecycle hooks in db.ts so every SaleRepo.create/refund/partialRefund/exchange/cancel updates permanent summaries
 registerSaleLifecycleHooks({
   onSaleCompleted: async (sale) => {
     await recordSaleCompleted(sale);
   },
   onSaleRefunded: async (sale) => {
     await recordSaleRefunded(sale);
+  },
+  onPartialSaleRefunded: async (sale, delta) => {
+    await recordPartialSaleRefunded(sale, delta);
   },
 });

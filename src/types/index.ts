@@ -37,9 +37,50 @@ export interface SaleItem {
   productId: string;
   productName: string;
   quantity: number;
+  returnedQuantity?: number;
   unitPrice: number;
   totalPrice: number;
   costPrice?: number;
+}
+
+export interface SaleAdjustmentReturnedItem {
+  productId: string;
+  productName: string;
+  quantity: number;
+  unitPrice: number;
+  refundAmount: number;
+  costRecovered?: number;
+}
+
+export interface SaleAdjustmentExchangeItem {
+  productId: string;
+  productName: string;
+  quantity: number;
+  unitPrice: number;
+  totalPrice: number;
+  costPrice?: number;
+}
+
+export interface SaleAdjustmentRecord {
+  id: string;
+  type: 'full_refund' | 'partial_refund' | 'exchange';
+  createdAt: string;
+  cashierName?: string;
+  note?: string;
+  returnedItems: SaleAdjustmentReturnedItem[];
+  returnSubtotal: number;
+  returnAmount: number;
+  taxReversed?: number;
+  discountReversed?: number;
+  costRecovered?: number;
+  profitReversed?: number;
+  becameFullyRefunded?: boolean;
+  exchangeItems?: SaleAdjustmentExchangeItem[];
+  exchangeSubtotal?: number;
+  netDifference?: number;
+  settlementMethod?: PaymentMethod;
+  exchangeSaleId?: string;
+  exchangeInvoiceNo?: string;
 }
 
 export interface Sale {
@@ -61,7 +102,11 @@ export interface Sale {
   cashierName: string;
   customerName?: string;
   customerPhone?: string;
-  status: 'completed' | 'refunded' | 'cancelled';
+  status: 'completed' | 'partially_refunded' | 'refunded' | 'cancelled';
+  refundedTotal?: number;
+  exchangeFromInvoiceNo?: string;
+  exchangeCreditAmount?: number;
+  refundRecords?: SaleAdjustmentRecord[];
   isOfflineQueued?: boolean;
 }
 
@@ -303,7 +348,7 @@ export interface OrderProfitRow {
   createdAt: string;
   customerName: string;
   paymentMethod: string;
-  status: 'completed' | 'refunded';
+  status: 'completed' | 'partially_refunded' | 'refunded';
   itemsCount: number;
   revenue: number;
   cost: number;

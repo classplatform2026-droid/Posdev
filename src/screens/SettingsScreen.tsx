@@ -27,11 +27,13 @@ import {
   Sparkles,
   Crown,
   Globe,
+  HardDrive,
 } from 'lucide-react';
 import { usePos } from '../context/PosContext';
 import { api } from '../services/api';
 import { parseRoute, getStorePath, navigateToUrl, SettingsSubTab } from '../utils/router';
 import { subscribeToRealtimeEvent } from '../services/socket';
+import { LocalBackupPanel } from '../components/LocalBackupPanel';
 
 interface SupportMessage {
   id: string;
@@ -252,7 +254,7 @@ export const SettingsScreen: React.FC = () => {
       const detail = (e as CustomEvent).detail;
       const tabName = typeof detail === 'string' ? detail : detail?.tab;
       const ticketId = typeof detail === 'object' ? detail?.ticketId : undefined;
-      if (tabName === 'profile' || tabName === 'store' || tabName === 'support') {
+      if (tabName === 'profile' || tabName === 'store' || tabName === 'backup' || tabName === 'support') {
         setActiveTabState(tabName);
       }
       if (ticketId) {
@@ -520,6 +522,7 @@ export const SettingsScreen: React.FC = () => {
   const tabs = [
     { id: 'profile' as const, label: 'প্রোফাইল', icon: User },
     { id: 'store' as const, label: 'দোকান ও প্রিন্টার', icon: Store },
+    { id: 'backup' as const, label: 'ব্যাকআপ', icon: HardDrive },
     {
       id: 'support' as const,
       label: 'সাপোর্ট',
@@ -1134,7 +1137,10 @@ export const SettingsScreen: React.FC = () => {
         </form>
       )}
 
-      {/* TAB 3: সাপোর্ট (Quick Contact Card + Ticket List with Modals) */}
+      {/* TAB 3: লোকাল ব্যাকআপ */}
+      {activeTab === 'backup' && <LocalBackupPanel />}
+
+      {/* TAB 4: সাপোর্ট (Quick Contact Card + Ticket List with Modals) */}
       {activeTab === 'support' && (
         <div className="space-y-4">
           {/* Priority Support Status Banner */}

@@ -1,7 +1,7 @@
 import type { ScreenType } from '../context/PosContext';
 import type { AdminTab } from '../admin/types';
 
-export type SettingsSubTab = 'profile' | 'store' | 'support';
+export type SettingsSubTab = 'profile' | 'store' | 'backup' | 'support';
 export type AdminBillingSubTab = 'payments' | 'plans';
 export type AdminSettingsSubTab = 'platform' | 'profile' | 'audit';
 
@@ -51,6 +51,7 @@ const STORE_SCREEN_TITLES: Record<ScreenType, string> = {
 const SETTINGS_TAB_TITLES: Record<SettingsSubTab, string> = {
   profile: 'প্রোফাইল সেটিংস | ShopPOS',
   store: 'দোকান সেটিংস | ShopPOS',
+  backup: 'লোকাল ব্যাকআপ | ShopPOS',
   support: 'সাপোর্ট ও নোটিশ | ShopPOS',
 };
 
@@ -167,6 +168,8 @@ export function parseRoute(
     if (root === 'settings') {
       if (sub === 'store' || hash === '#store' || params.get('tab') === 'store') {
         result.settingsTab = 'store';
+      } else if (sub === 'backup' || hash === '#backup' || params.get('tab') === 'backup') {
+        result.settingsTab = 'backup';
       } else if (sub === 'support' || hash === '#support' || params.get('tab') === 'support') {
         result.settingsTab = 'support';
       } else {

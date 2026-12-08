@@ -1,6 +1,7 @@
 import {
   Product,
   Sale,
+  PaymentMethod,
   StoreInfo,
   Customer,
   CustomerTransaction,
@@ -126,13 +127,14 @@ const inFlightRequests = new Map<string, Promise<any>>();
 let clientHits = 0;
 let clientMisses = 0;
 
-export function invalidateClientCache(prefix?: string) {
+export function invalidateClientCache(prefix?: string | string[]) {
   if (!prefix) {
     clientCache.clear();
     return;
   }
+  const prefixes = Array.isArray(prefix) ? prefix : [prefix];
   for (const key of clientCache.keys()) {
-    if (key.startsWith(prefix)) {
+    if (prefixes.some((p) => key.startsWith(p))) {
       clientCache.delete(key);
     }
   }
@@ -145,6 +147,26 @@ export function getClientCacheStats() {
     misses: clientMisses,
     inFlightCount: inFlightRequests.size,
   };
+}
+
+export function isLikelyNetworkError(err: any): boolean {
+  if (!err) return typeof navigator !== 'undefined' && !navigator.onLine;
+  if (err.isNetworkError === true) return true;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return true;
+  const status = Number(err.status);
+  if (status === 0 || status === 502 || status === 503 || status === 504) return true;
+  if (err instanceof TypeError) return true;
+  const msg = String(err.message || '').toLowerCase();
+  return (
+    msg.includes('failed to fetch') ||
+    msg.includes('load failed') ||
+    msg.includes('networkerror') ||
+    msg.includes('network') ||
+    msg.includes('timeout') ||
+    msg.includes('timed out') ||
+    msg.includes('connection') ||
+    msg.includes('offline')
+  );
 }
 
 async function request<T>(endpoint: string, options: RequestInit = {}, ttlMs = 0): Promise<T> {
@@ -221,14 +243,24 @@ async function request<T>(endpoint: string, options: RequestInit = {}, ttlMs = 0
         ...options,
         headers,
       });
-    } catch (networkErr) {
+    } catch (networkErr: any) {
       if (method === 'GET') {
         await new Promise((r) => setTimeout(r, 300));
-        res = await fetch(targetUrl, {
-          ...options,
-          headers,
-        });
+        try {
+          res = await fetch(targetUrl, {
+            ...options,
+            headers,
+          });
+        } catch (retryErr: any) {
+          if (retryErr && typeof retryErr === 'object') {
+            retryErr.isNetworkError = true;
+          }
+          throw retryErr;
+        }
       } else {
+        if (networkErr && typeof networkErr === 'object') {
+          networkErr.isNetworkError = true;
+        }
         throw networkErr;
       }
     }
@@ -280,6 +312,7 @@ async function request<T>(endpoint: string, options: RequestInit = {}, ttlMs = 0
       const err = new Error(errorData.error || `HTTP error ${res.status}`);
       (err as any).code = errorData.code;
       (err as any).status = res.status;
+      (err as any).isNetworkError = res.status === 502 || res.status === 503 || res.status === 504;
       (err as any).resource = errorData.resource;
       (err as any).limit = errorData.limit;
       (err as any).current = errorData.current;
@@ -536,22 +569,86 @@ export const api = {
     };
   },
 
-  async syncOfflineSales(sales: any[]): Promise<{ success: boolean; syncedIds: string[]; count: number }> {
-    return request<{ success: boolean; syncedIds: string[]; count: number }>('/api/sales/sync-offline', {
+  async syncOfflineSales(sales: any[]): Promise<{
+    success: boolean;
+    syncedIds: string[];
+    count: number;
+    blocked?: Array<{ offlineId?: string; invoiceNo?: string; error: string; code?: string }>;
+  }> {
+    return request('/api/sales/sync-offline', {
       method: 'POST',
       body: JSON.stringify({ sales }),
     });
   },
 
-  async refundSale(id: string): Promise<{ sale: Sale }> {
+  async syncOfflineOperations(operations: any[]): Promise<{
+    success: boolean;
+    syncedIds: string[];
+    count: number;
+    blocked?: Array<{ opId?: string; type?: string; error: string; code?: string }>;
+  }> {
+    return request('/api/offline/sync-operations', {
+      method: 'POST',
+      body: JSON.stringify({ operations }),
+    });
+  },
+
+  async refundSale(id: string, note?: string): Promise<{ sale: Sale }> {
     const data = await request<{ sale: any }>(`/api/sales/${id}/refund`, {
       method: 'POST',
+      body: JSON.stringify(note ? { note } : {}),
     });
     return {
       sale: {
         ...data.sale,
         id: data.sale._id || data.sale.id,
       },
+    };
+  },
+
+  async partialRefundSale(
+    id: string,
+    payload: {
+      returnedItems: Array<{ productId: string; quantity: number }>;
+      note?: string;
+    }
+  ): Promise<{ sale: Sale; record: any }> {
+    const data = await request<{ sale: any; record: any }>(`/api/sales/${id}/partial-refund`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return {
+      sale: {
+        ...data.sale,
+        id: data.sale._id || data.sale.id,
+      },
+      record: data.record,
+    };
+  },
+
+  async exchangeSale(
+    id: string,
+    payload: {
+      returnedItems: Array<{ productId: string; quantity: number }>;
+      exchangeItems: Array<{ productId: string; quantity: number }>;
+      settlementMethod?: PaymentMethod;
+      note?: string;
+    }
+  ): Promise<{ originalSale: Sale; exchangeSale: Sale; record: any }> {
+    const data = await request<{ originalSale: any; exchangeSale: any; record: any }>(`/api/sales/${id}/exchange`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return {
+      originalSale: {
+        ...data.originalSale,
+        id: data.originalSale._id || data.originalSale.id,
+      },
+      exchangeSale: {
+        ...data.exchangeSale,
+        id: data.exchangeSale._id || data.exchangeSale.id,
+      },
+      record: data.record,
     };
   },
 

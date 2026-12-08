@@ -187,18 +187,15 @@ export const Sidebar: React.FC = () => {
             )}
           </div>
           {!isSidebarCollapsed && (
-            <button
-              type="button"
-              onClick={() => setActiveScreen('pricing')}
-              title="View Pricing & Usage"
-              className={`px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 cursor-pointer ${
+            <span
+              className={`px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 ${
                 currentPlanLabel === 'Standard'
                   ? 'bg-blue-600 text-white'
-                  : 'bg-slate-200/80 text-slate-700 hover:bg-slate-300/80'
+                  : 'bg-slate-200/80 text-slate-700'
               }`}
             >
               {currentPlanLabel}
-            </button>
+            </span>
           )}
         </div>
       </div>

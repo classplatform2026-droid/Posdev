@@ -8,9 +8,7 @@ import {
   X,
   Banknote,
   Search,
-  Barcode,
-  Camera,
-  QrCode,
+  ScanBarcode,
   Layers,
   ShoppingBag,
   AlertCircle,
@@ -662,10 +660,11 @@ export const PosScreen: React.FC<PosScreenProps> = ({
             <button
               type="button"
               onClick={onOpenBarcodeModal}
-              className="flex items-center gap-1.5 px-2.5 py-2 bg-slate-100 hover:bg-slate-200/80 active:scale-95 text-slate-700 hover:text-slate-900 rounded-xl text-xs font-semibold border border-slate-200/80 transition-all cursor-pointer shrink-0"
-              title="QR / Barcode Scanner"
+              className="flex items-center gap-1.5 px-2.5 py-2 bg-slate-100 hover:bg-blue-50 active:scale-95 text-slate-700 hover:text-blue-600 rounded-xl text-xs font-semibold border border-slate-200/80 hover:border-blue-200 transition-all cursor-pointer shrink-0"
+              aria-label="বারকোড স্ক্যানার"
+              title="বারকোড ও QR স্ক্যানার"
             >
-              <QrCode className="w-4 h-4 text-slate-600" />
+              <ScanBarcode className="w-4 h-4" />
               <span className="hidden sm:inline">Scan</span>
             </button>
           )}

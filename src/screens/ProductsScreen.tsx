@@ -14,7 +14,7 @@ import {
   ChevronDown,
   ChevronUp,
   Barcode,
-  QrCode,
+  ScanBarcode,
   ShieldAlert,
   TrendingUp,
   Hash,
@@ -28,6 +28,7 @@ import { ProductThumb } from '../components/ProductThumb';
 import { Product } from '../types';
 import { PRODUCT_ICON_OPTIONS, ProductIconOption } from '../data/productIcons';
 import { BarcodeScannerModal } from '../components/BarcodeScannerModal';
+import { BarcodePrintModal } from '../components/BarcodePrintModal';
 
 const COMMON_UNITS = ['Pcs', 'Kg', 'Gram', 'Ltr', 'Packet', 'Box', 'Dozen', 'Pair'];
 
@@ -109,7 +110,6 @@ export const ProductsScreen: React.FC = () => {
   const [formThreshold, setFormThreshold] = useState('5');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [barcodePrintProduct, setBarcodePrintProduct] = useState<Product | null>(null);
-  const [barcodePrintCount, setBarcodePrintCount] = useState<number>(4);
   const [upgradePromptModal, setUpgradePromptModal] = useState<{
     title: string;
     message: string;
@@ -253,34 +253,7 @@ export const ProductsScreen: React.FC = () => {
       });
       return;
     }
-    setBarcodePrintCount(4);
     setBarcodePrintProduct(product);
-  };
-
-  const printBarcodeLabels = () => {
-    const styleId = 'barcode-label-print-rules';
-    let styleTag = document.getElementById(styleId) as HTMLStyleElement | null;
-    if (!styleTag) {
-      styleTag = document.createElement('style');
-      styleTag.id = styleId;
-      document.head.appendChild(styleTag);
-    }
-    styleTag.textContent = `
-      @media print {
-        body * { visibility: hidden !important; }
-        #printable-barcode-sheet, #printable-barcode-sheet * { visibility: visible !important; }
-        #printable-barcode-sheet {
-          position: fixed !important;
-          left: 0 !important;
-          top: 0 !important;
-          width: 100% !important;
-          background: white !important;
-          padding: 8mm !important;
-          z-index: 9999999 !important;
-        }
-      }
-    `;
-    window.print();
   };
 
   const openEditModal = (product: Product) => {
@@ -1496,7 +1469,7 @@ export const ProductsScreen: React.FC = () => {
                       onClick={() => setScannerModalOpen(true)}
                       className="text-[11px] font-semibold text-blue-600 hover:text-blue-700 flex items-center gap-1 cursor-pointer transition-colors"
                     >
-                      <QrCode className="w-3.5 h-3.5 text-blue-600" />
+                      <ScanBarcode className="w-3.5 h-3.5 text-blue-600" />
                       <span>স্ক্যান</span>
                     </button>
                   </div>
@@ -1512,10 +1485,11 @@ export const ProductsScreen: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setScannerModalOpen(true)}
+                      aria-label="ক্যামেরা বারকোড স্ক্যানার"
                       title="ক্যামেরা বারকোড স্ক্যানার"
-                      className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
                     >
-                      <QrCode className="w-4 h-4" />
+                      <ScanBarcode className="w-4 h-4" />
                     </button>
                   </div>
                 </div>
@@ -1977,113 +1951,11 @@ export const ProductsScreen: React.FC = () => {
 
       {/* BARCODE LABEL PRINT MODAL (Standard Feature) */}
       {barcodePrintProduct && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Barcode className="w-4 h-4 text-blue-600" />
-                <div>
-                  <h3 className="font-bold text-slate-900 text-sm sm:text-base">Print Barcode Labels</h3>
-                  <p className="text-[11px] text-slate-500">{barcodePrintProduct.name}</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setBarcodePrintProduct(null)}
-                className="text-slate-400 hover:text-slate-700 p-1 rounded-lg cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-5 overflow-y-auto space-y-4">
-              <div className="flex items-center justify-between gap-3 bg-slate-50 border border-slate-200/80 rounded-xl p-3 text-xs">
-                <label className="font-semibold text-slate-700">Number of Labels:</label>
-                <div className="flex items-center gap-2">
-                  {[1, 4, 8, 12].map((cnt) => (
-                    <button
-                      key={cnt}
-                      type="button"
-                      onClick={() => setBarcodePrintCount(cnt)}
-                      className={`px-2.5 py-1 rounded-lg font-mono font-bold cursor-pointer ${
-                        barcodePrintCount === cnt ? 'bg-blue-600 text-white' : 'bg-white border border-slate-200 text-slate-700'
-                      }`}
-                    >
-                      {cnt}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div
-                id="printable-barcode-sheet"
-                className="grid grid-cols-2 gap-3 bg-white p-3 rounded-xl border border-dashed border-slate-300"
-              >
-                {Array.from({ length: barcodePrintCount }).map((_, idx) => {
-                  const codeStr = barcodePrintProduct.barcode || barcodePrintProduct.sku || barcodePrintProduct.id.slice(-8);
-                  const bars = Array.from(codeStr).flatMap((ch, cIdx) => {
-                    const v = ch.charCodeAt(0);
-                    return [
-                      (v % 3) + 1,
-                      ((v >> 2) % 2) + 1,
-                      ((v + cIdx) % 3) + 1,
-                    ];
-                  });
-                  return (
-                    <div
-                      key={idx}
-                      className="border border-slate-300 rounded-lg p-2.5 text-center bg-white flex flex-col items-center justify-center"
-                    >
-                      <span className="text-[10px] font-bold text-slate-500 uppercase truncate max-w-full">
-                        {storeInfo.name}
-                      </span>
-                      <span className="text-xs font-bold text-slate-900 truncate max-w-full mt-0.5">
-                        {barcodePrintProduct.name}
-                      </span>
-                      <div className="flex items-stretch justify-center h-9 my-1.5 gap-[1.5px]" aria-label={`Barcode ${codeStr}`}>
-                        <span className="w-[2px] bg-slate-900" />
-                        <span className="w-[1px] bg-white" />
-                        <span className="w-[2px] bg-slate-900" />
-                        {bars.slice(0, 26).map((w, bIdx) => (
-                          <span
-                            key={bIdx}
-                            style={{ width: `${w}px` }}
-                            className={bIdx % 2 === 0 ? 'bg-slate-900' : 'bg-white'}
-                          />
-                        ))}
-                        <span className="w-[2px] bg-slate-900" />
-                      </div>
-                      <span className="text-[10px] font-mono text-slate-700 tracking-widest">
-                        {codeStr}
-                      </span>
-                      <span className="text-xs font-mono font-black text-slate-900 mt-0.5">
-                        {storeInfo.currency} {barcodePrintProduct.price.toLocaleString()}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-100 flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setBarcodePrintProduct(null)}
-                className="px-4 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
-              >
-                Close
-              </button>
-              <button
-                type="button"
-                onClick={printBarcodeLabels}
-                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                <span>Print Labels</span>
-              </button>
-            </div>
-          </div>
-        </div>
+        <BarcodePrintModal
+          product={barcodePrintProduct}
+          storeInfo={storeInfo}
+          onClose={() => setBarcodePrintProduct(null)}
+        />
       )}
 
       {/* PLAN LIMIT / LOCKED FEATURE UPGRADE MODAL */}

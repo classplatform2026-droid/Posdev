@@ -13,7 +13,7 @@ import {
   X,
   Package,
   Sparkles,
-  QrCode,
+  ScanBarcode,
   WifiOff,
   RefreshCw,
   Headphones,
@@ -671,10 +671,11 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             <button
               type="button"
               onClick={onBarcodeScanClick}
-              title="QR / Barcode Scanner"
-              className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-800 hover:bg-slate-200/60 rounded-lg transition-colors cursor-pointer"
+              aria-label="বারকোড স্ক্যানার"
+              title="বারকোড ও QR স্ক্যানার"
+              className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
             >
-              <QrCode className="w-4 h-4" />
+              <ScanBarcode className="w-4 h-4" />
             </button>
           )}
         </div>

@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Printer,
@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { usePos } from '../context/PosContext';
 import { Sale } from '../types';
+import { clearAppPrintArtifacts, printDomElement } from '../utils/printElement';
 
 interface ReceiptModalProps {
   sale: Sale;
@@ -34,72 +35,18 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     updateStoreInfo({ printerSize: fmt });
   };
 
+  useEffect(() => {
+    return () => {
+      clearAppPrintArtifacts();
+    };
+  }, []);
+
   const handlePrint = () => {
-    const styleId = 'thermal-printer-page-rules';
-    let styleTag = document.getElementById(styleId) as HTMLStyleElement | null;
-    if (!styleTag) {
-      styleTag = document.createElement('style');
-      styleTag.id = styleId;
-      document.head.appendChild(styleTag);
-    }
-
-    if (printerFormat === '58mm') {
-      styleTag.textContent = `
-        @page { size: 58mm auto; margin: 0; }
-        @media print {
-          body { margin: 0 !important; padding: 0 !important; }
-          #printable-receipt {
-            width: 58mm !important;
-            max-width: 58mm !important;
-            padding: 2.5mm 2mm !important;
-            font-size: 10px !important;
-            line-height: 1.25 !important;
-          }
-          #printable-receipt * {
-            font-size: 9.5px !important;
-          }
-          #printable-receipt h2 {
-            font-size: 13px !important;
-          }
-        }
-      `;
-    } else if (printerFormat === '80mm') {
-      styleTag.textContent = `
-        @page { size: 80mm auto; margin: 0; }
-        @media print {
-          body { margin: 0 !important; padding: 0 !important; }
-          #printable-receipt {
-            width: 80mm !important;
-            max-width: 80mm !important;
-            padding: 5mm 4mm !important;
-            font-size: 11.5px !important;
-            line-height: 1.35 !important;
-          }
-          #printable-receipt h2 {
-            font-size: 16px !important;
-          }
-        }
-      `;
-    } else {
-      styleTag.textContent = `
-        @page { size: A4 portrait; margin: 12mm; }
-        @media print {
-          body { margin: 0 !important; padding: 0 !important; }
-          #printable-receipt {
-            width: 100% !important;
-            max-width: 210mm !important;
-            padding: 10mm 12mm !important;
-            font-size: 13px !important;
-            margin: 0 auto !important;
-          }
-          #printable-receipt h2 {
-            font-size: 20px !important;
-          }
-        }
-      `;
-    }
-
-    window.print();
+    printDomElement('printable-receipt', {
+      pageSize: printerFormat,
+      margin: printerFormat === '58mm' ? '1.5mm' : printerFormat === '80mm' ? '2.5mm' : '10mm',
+      variantClassName: `print-variant-receipt print-format-${printerFormat}`,
+    });
   };
 
   const handleNewSale = () => {
@@ -207,10 +154,17 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
               <CheckCircle2 className="w-6 h-6" />
             </div>
             <h3 className="text-lg font-bold text-slate-900 tracking-tight">
-              Sale Completed!
+              {sale.status === 'refunded'
+                ? 'Refunded Invoice (রিফান্ডকৃত)'
+                : sale.status === 'partially_refunded'
+                ? 'Partially Refunded (আংশিক রিফান্ড)'
+                : sale.exchangeFromInvoiceNo
+                ? 'Exchange Invoice (পণ্য পরিবর্তন)'
+                : 'Sale Completed!'}
             </h3>
             <p className="text-xs font-semibold text-slate-600 mt-0.5">
               Invoice #{sale.invoiceNo}
+              {sale.exchangeFromInvoiceNo ? ` • Exchange from #${sale.exchangeFromInvoiceNo}` : ''}
             </p>
             {(sale.isOfflineQueued || sale.invoiceNo?.startsWith('OFF-')) && (
               <span className="inline-block mt-1 px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold border border-amber-200">
@@ -262,7 +216,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                   <User className="w-3 h-3 text-slate-400" />
                   <span>Customer:</span>
                 </span>
-                <span className="font-bold text-slate-900 truncate max-w-[170px]">
+                <span className="font-bold text-slate-900 truncate max-w-[170px] print:max-w-none print:whitespace-normal print:text-right">
                   {sale.customerName?.trim() ? sale.customerName : 'Walk-in Customer (খুচরা ক্রেতা)'}
                 </span>
               </div>
@@ -293,8 +247,13 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                   key={idx}
                   className="grid grid-cols-12 py-1 border-b border-slate-100 last:border-b-0 items-center font-medium receipt-item-row"
                 >
-                  <span className={`${is58mm ? 'col-span-5 text-[10px]' : 'col-span-6 text-[11px]'} font-semibold text-slate-800 truncate pr-1`}>
+                  <span className={`${is58mm ? 'col-span-5 text-[10px]' : 'col-span-6 text-[11px]'} font-semibold text-slate-800 truncate pr-1 print:whitespace-normal print:break-words`}>
                     {item.productName}
+                    {typeof item.returnedQuantity === 'number' && item.returnedQuantity > 0 && (
+                      <span className="block text-[9px] text-rose-600 font-medium">
+                        (ফেরত: {item.returnedQuantity})
+                      </span>
+                    )}
                   </span>
                   <span className="col-span-2 text-center font-mono text-slate-600 text-[10px]">
                     {item.quantity}
@@ -346,6 +305,32 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                   {storeInfo.currency} {sale.total.toLocaleString()}
                 </span>
               </div>
+
+              {typeof sale.exchangeCreditAmount === 'number' && sale.exchangeCreditAmount > 0 && (
+                <div className="flex justify-between text-[11px] text-blue-700 font-semibold">
+                  <span>Exchange Credit (#{sale.exchangeFromInvoiceNo})</span>
+                  <span className="font-mono tabular-nums">
+                    - {storeInfo.currency} {sale.exchangeCreditAmount.toLocaleString()}
+                  </span>
+                </div>
+              )}
+
+              {typeof sale.refundedTotal === 'number' && sale.refundedTotal > 0 && (
+                <>
+                  <div className="flex justify-between text-[11px] text-rose-700 font-semibold">
+                    <span>Refunded / Returned (রিফান্ড)</span>
+                    <span className="font-mono tabular-nums">
+                      - {storeInfo.currency} {sale.refundedTotal.toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-[11px] text-slate-900 font-bold">
+                    <span>Net Remaining (নিট বিল)</span>
+                    <span className="font-mono tabular-nums">
+                      {storeInfo.currency} {Math.max(0, sale.total - sale.refundedTotal).toLocaleString()}
+                    </span>
+                  </div>
+                </>
+              )}
 
               <div className="flex justify-between text-[11px] text-slate-500 pt-1">
                 <span>Payment Method</span>
@@ -434,6 +419,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
         {/* Modal Bottom Action Buttons */}
         <div className="p-4 bg-slate-50 border-t border-slate-100 flex items-center gap-3 shrink-0">
           <button
+            type="button"
             onClick={handlePrint}
             className="flex-1 py-3 px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 font-bold text-sm flex items-center justify-center gap-2 shadow-2xs transition-colors cursor-pointer"
           >
@@ -441,6 +427,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             <span>Print ({printerFormat})</span>
           </button>
           <button
+            type="button"
             onClick={handleNewSale}
             className="flex-1 py-3 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-sm shadow-blue-500/20 transition-colors cursor-pointer"
           >

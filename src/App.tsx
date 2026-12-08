@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Lock, ArrowRight, WifiOff, RefreshCw } from 'lucide-react';
+import { Lock, ArrowRight, WifiOff, RefreshCw, X, AlertTriangle } from 'lucide-react';
 import { PosProvider, usePos, ScreenType } from './context/PosContext';
 import { Sidebar } from './components/Sidebar';
 import { TopHeader } from './components/TopHeader';
@@ -42,6 +42,8 @@ const MainLayout: React.FC = () => {
     isOnline,
     pendingOfflineCount,
     isSyncing,
+    blockedSyncItems,
+    clearSyncBlockedNotice,
     syncOfflineNow,
     suspendedAlertMessage,
     sessionNoticeMessage,
@@ -49,6 +51,13 @@ const MainLayout: React.FC = () => {
 
   const [headerSearch, setHeaderSearch] = useState('');
   const [barcodeModalOpen, setBarcodeModalOpen] = useState(false);
+  const [offlineBannerDismissed, setOfflineBannerDismissed] = useState(false);
+
+  useEffect(() => {
+    if (isOnline) {
+      setOfflineBannerDismissed(false);
+    }
+  }, [isOnline]);
   const [adminViewMode, setAdminViewModeState] = useState<'admin' | 'pos'>(() => {
     const parsed = parseRoute();
     return parsed.zone === 'store' ? 'pos' : 'admin';
@@ -263,7 +272,7 @@ const MainLayout: React.FC = () => {
             </div>
           )}
 
-          {!isOnline && (
+          {!isOnline && !offlineBannerDismissed && (
             <div className="bg-gradient-to-r from-amber-600 to-amber-700 text-white px-4 py-2.5 text-xs font-medium flex flex-wrap items-center justify-between gap-2 shadow-xs shrink-0 z-10 border-b border-amber-800">
               <div className="flex items-center gap-2 min-w-0">
                 <div className="w-6 h-6 rounded-lg bg-amber-500/80 flex items-center justify-center shrink-0">
@@ -273,7 +282,7 @@ const MainLayout: React.FC = () => {
                   <span className="font-bold">অফলাইন মোড চালু:</span>
                   <span className="ml-1 opacity-90">
                     ইন্টারনেট সংযোগ ছাড়াও আপনার সকল বিক্রয় ও ক্যাশমেমো প্রিন্ট কাজ করবে।
-                    {pendingOfflineCount > 0 ? ` (${pendingOfflineCount}টি বিক্রয় স্থানীয়ভাবে জমা রয়েছে, ইন্টারনেট পেলে স্বয়ংক্রিয়ভাবে সিঙ্ক হবে)` : ' ইন্টারনেট এলে বিক্রয়গুলো স্বয়ংক্রিয়ভাবে ক্লাউডে সিঙ্ক হবে।'}
+                    {pendingOfflineCount > 0 ? ` (${pendingOfflineCount}টি তথ্য স্থানীয়ভাবে জমা রয়েছে, ইন্টারনেট পেলে স্বয়ংক্রিয়ভাবে সিঙ্ক হবে)` : ' ইন্টারনেট এলে বিক্রয়গুলো স্বয়ংক্রিয়ভাবে ক্লাউডে সিঙ্ক হবে।'}
                   </span>
                 </div>
               </div>
@@ -286,6 +295,63 @@ const MainLayout: React.FC = () => {
                 >
                   <RefreshCw className={`w-3 h-3 ${isSyncing ? 'animate-spin' : ''}`} />
                   <span>{isSyncing ? 'সিঙ্ক হচ্ছে...' : 'কানেকশন চেক'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOfflineBannerDismissed(true)}
+                  aria-label="অফলাইন বার্তা বন্ধ করুন"
+                  title="বন্ধ করুন"
+                  className="p-1.5 rounded-lg bg-white/15 hover:bg-white/25 active:bg-white/35 text-white transition-colors cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {blockedSyncItems.length > 0 && (
+            <div className="bg-rose-600 text-white px-4 py-2.5 text-xs font-medium flex flex-wrap items-center justify-between gap-2 shadow-xs shrink-0 z-10 border-b border-rose-700">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-6 h-6 rounded-lg bg-rose-500/80 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-3.5 h-3.5 text-white" />
+                </div>
+                <div className="text-xs min-w-0">
+                  <span className="font-bold">
+                    সিঙ্ক সতর্কতা ({blockedSyncItems.length}টি আইটেম আটকে আছে):
+                  </span>
+                  <span className="ml-1 opacity-95 break-words">
+                    {blockedSyncItems[0].label ? `[${blockedSyncItems[0].label}] ` : ''}
+                    {blockedSyncItems[0].error}
+                  </span>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 ml-auto shrink-0">
+                {blockedSyncItems.some((b) => b.code === 'PLAN_LIMIT_REACHED') && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveScreen('pricing')}
+                    className="px-3 py-1 bg-white text-rose-700 hover:bg-rose-50 font-bold rounded-lg transition-colors text-xs cursor-pointer"
+                  >
+                    প্ল্যান আপগ্রেড করুন
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => syncOfflineNow()}
+                  disabled={isSyncing}
+                  className="px-3 py-1 bg-white/20 hover:bg-white/30 text-white font-bold rounded-lg transition-colors flex items-center gap-1.5 text-xs cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3 h-3 ${isSyncing ? 'animate-spin' : ''}`} />
+                  <span>{isSyncing ? 'সিঙ্ক হচ্ছে...' : 'পুনরায় চেষ্টা'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => clearSyncBlockedNotice()}
+                  aria-label="সিঙ্ক সতর্কতা বন্ধ করুন"
+                  title="বন্ধ করুন"
+                  className="p-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white transition-colors cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>

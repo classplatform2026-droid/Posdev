@@ -702,7 +702,7 @@ posRouter.post(
   }
 );
 
-// POST /api/sales/sync-offline - Bulk sync offline queued sales
+// POST /api/sales/sync-offline - Bulk sync offline queued sales (idempotent by offlineId)
 posRouter.post(
   '/sales/sync-offline',
   authenticateToken as any,
@@ -714,29 +714,79 @@ posRouter.post(
       const { sales } = req.body;
 
       if (!Array.isArray(sales) || sales.length === 0) {
-        return res.json({ success: true, syncedIds: [], count: 0 });
+        return res.json({ success: true, syncedIds: [], count: 0, blocked: [] });
       }
 
       const syncedIds: string[] = [];
-      const blockedErrors: Array<{ offlineId?: string; error: string; code?: string }> = [];
+      const blockedErrors: Array<{ offlineId?: string; invoiceNo?: string; error: string; code?: string }> = [];
 
       for (const item of sales) {
         try {
+          if (item.storeId && item.storeId !== storeId) {
+            blockedErrors.push({
+              offlineId: item.offlineId,
+              invoiceNo: item.invoiceNo,
+              code: 'STORE_MISMATCH',
+              error: 'এই অফলাইন বিক্রয়টি ভিন্ন দোকানের অ্যাকাউন্টের সাথে যুক্ত।',
+            });
+            continue;
+          }
+
+          // Idempotency check: prevent duplicate sales/stock/due if sync is retried after partial network failure
+          const alreadySynced = await SalesRepo.findByOfflineId(storeId, item.offlineId, item.invoiceNo);
+          if (alreadySynced) {
+            if (item.offlineId) {
+              syncedIds.push(item.offlineId);
+            }
+            continue;
+          }
+
           const saleDate = item.createdAt || new Date().toISOString();
           const salesLimitCheck = await assertLimitAvailable(storeId, 'monthlySales', saleDate);
           if (!salesLimitCheck.allowed) {
             blockedErrors.push({
               offlineId: item.offlineId,
+              invoiceNo: item.invoiceNo,
               code: 'PLAN_LIMIT_REACHED',
               error: salesLimitCheck.message || 'Monthly sales limit reached.',
             });
             continue;
           }
 
+          // If Due sale would create a brand new customer, enforce customer limit
+          const isDigital = item.paymentMethod === 'bKash' || item.paymentMethod === 'Nagad';
+          const totalNum = Number(item.total) || 0;
+          const dueAmount =
+            item.paymentMethod === 'Due'
+              ? totalNum
+              : isDigital
+              ? 0
+              : item.amountReceived !== undefined && Number(item.amountReceived) < totalNum
+              ? totalNum - Number(item.amountReceived)
+              : 0;
+
+          if (dueAmount > 0 && (item.customerPhone || item.customerName)) {
+            const cleanPhone = (item.customerPhone || '').trim();
+            const existingCust = cleanPhone ? await CustomersRepo.findByPhone(storeId, cleanPhone) : null;
+            if (!existingCust) {
+              const custLimitCheck = await assertLimitAvailable(storeId, 'customers');
+              if (!custLimitCheck.allowed) {
+                blockedErrors.push({
+                  offlineId: item.offlineId,
+                  invoiceNo: item.invoiceNo,
+                  code: 'PLAN_LIMIT_REACHED',
+                  error: custLimitCheck.message || 'Customer limit reached.',
+                });
+                continue;
+              }
+            }
+          }
+
           const invoiceNo = item.invoiceNo || (await SalesRepo.generateNextInvoiceNo(storeId));
 
           await SalesRepo.create({
             storeId,
+            offlineId: item.offlineId,
             invoiceNo,
             createdAt: saleDate,
             items: item.items || [],
@@ -745,7 +795,7 @@ posRouter.post(
             discountValue: Number(item.discountValue) || 0,
             discountAmount: Number(item.discountAmount) || 0,
             taxAmount: Number(item.taxAmount) || 0,
-            total: Number(item.total) || 0,
+            total: totalNum,
             paymentMethod: item.paymentMethod || 'Cash',
             amountReceived: item.amountReceived !== undefined ? Number(item.amountReceived) : undefined,
             changeGiven: item.changeGiven !== undefined ? Number(item.changeGiven) : undefined,
@@ -761,13 +811,19 @@ posRouter.post(
           }
         } catch (itemErr: any) {
           console.error('[OfflineSync] Error processing item:', itemErr);
-          blockedErrors.push({ offlineId: item.offlineId, error: itemErr?.message || 'Sync error' });
+          blockedErrors.push({
+            offlineId: item.offlineId,
+            invoiceNo: item.invoiceNo,
+            code: itemErr?.message?.toLowerCase().includes('stock') ? 'INSUFFICIENT_STOCK' : 'SYNC_ERROR',
+            error: itemErr?.message || 'Sync error',
+          });
         }
       }
 
       if (syncedIds.length > 0) {
         cache.invalidateSales(storeId);
         cache.invalidateProducts(storeId);
+        cache.invalidateCustomers(storeId);
 
         await AuditRepo.log({
           storeId,
@@ -795,10 +851,237 @@ posRouter.post(
   }
 );
 
+// POST /api/offline/sync-operations - Sync queued offline customer, payment, due, stock, and store mutations
+posRouter.post(
+  '/offline/sync-operations',
+  authenticateToken as any,
+  requireActiveSubscription as any,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const storeId = await resolveStoreId(req);
+      if (!storeId) {
+        return res.status(400).json({ error: 'Store context is required.' });
+      }
+      const { operations } = req.body;
+      if (!Array.isArray(operations) || operations.length === 0) {
+        return res.json({ success: true, syncedIds: [], count: 0, blocked: [] });
+      }
+
+      const syncedIds: string[] = [];
+      const blocked: Array<{ opId?: string; type?: string; error: string; code?: string }> = [];
+
+      const hasStockPerm =
+        req.user!.role === 'SuperAdmin' ||
+        req.user!.role === 'Admin' ||
+        req.user!.role === 'Owner' ||
+        Boolean(req.user!.permissions?.includes('products.stock'));
+      const canEditStore = ['SuperAdmin', 'Admin', 'Owner'].includes(req.user!.role);
+
+      for (const op of operations) {
+        const opId = op?.opId;
+        const type = op?.type;
+        const payload = op?.payload || {};
+
+        try {
+          if (op?.storeId && op.storeId !== storeId) {
+            blocked.push({
+              opId,
+              type,
+              code: 'STORE_MISMATCH',
+              error: 'অন্য দোকানের অফলাইন অপারেশন এই দোকানে সিঙ্ক করা যাবে না।',
+            });
+            continue;
+          }
+
+          if (type === 'customer_create') {
+            const cleanPhone = String(payload.phone || '').trim();
+            const cleanName = String(payload.name || '').trim();
+            if (!cleanPhone || !cleanName) {
+              if (opId) syncedIds.push(opId);
+              continue;
+            }
+            const existing = await CustomersRepo.findByPhone(storeId, cleanPhone);
+            if (!existing) {
+              const limitCheck = await assertLimitAvailable(storeId, 'customers');
+              if (!limitCheck.allowed) {
+                blocked.push({
+                  opId,
+                  type,
+                  code: 'PLAN_LIMIT_REACHED',
+                  error: limitCheck.message || 'Customer limit reached.',
+                });
+                continue;
+              }
+            }
+            const alreadyApplied = opId ? await CustomersRepo.hasOfflineOp(storeId, opId) : false;
+            if (!alreadyApplied) {
+              await CustomersRepo.createOrUpdate(storeId, {
+                name: cleanName,
+                phone: cleanPhone,
+                address: payload.address ? String(payload.address).trim() : undefined,
+                initialDue: existing ? 0 : Math.max(0, Number(payload.initialDue) || 0),
+              });
+            }
+            if (opId) syncedIds.push(opId);
+          } else if (type === 'customer_payment') {
+            const alreadyApplied = opId ? await CustomersRepo.hasOfflineOp(storeId, opId) : false;
+            if (alreadyApplied) {
+              if (opId) syncedIds.push(opId);
+              continue;
+            }
+            let targetCustomer =
+              payload.customerId && !String(payload.customerId).startsWith('cust_off_')
+                ? await CustomersRepo.findById(storeId, String(payload.customerId))
+                : null;
+            if (!targetCustomer && payload.customerPhone) {
+              targetCustomer = await CustomersRepo.findByPhone(storeId, String(payload.customerPhone));
+            }
+            if (!targetCustomer && payload.customerName) {
+              const allCusts = await CustomersRepo.getAll(storeId);
+              targetCustomer =
+                allCusts.find((c) => c.name.toLowerCase() === String(payload.customerName).trim().toLowerCase()) || null;
+            }
+            if (!targetCustomer) {
+              blocked.push({
+                opId,
+                type,
+                code: 'CUSTOMER_NOT_FOUND',
+                error: `কাস্টমার "${payload.customerName || payload.customerPhone || ''}" খুঁজে পাওয়া যায়নি।`,
+              });
+              continue;
+            }
+            await CustomersRepo.addPaymentTransaction(storeId, targetCustomer._id, {
+              amount: Number(payload.amount),
+              paymentMethod: payload.paymentMethod || 'Cash',
+              note: payload.note,
+              receivedBy: payload.receivedBy || req.user?.name || 'Staff',
+              offlineOpId: opId,
+            });
+            if (opId) syncedIds.push(opId);
+          } else if (type === 'customer_due') {
+            const alreadyApplied = opId ? await CustomersRepo.hasOfflineOp(storeId, opId) : false;
+            if (alreadyApplied) {
+              if (opId) syncedIds.push(opId);
+              continue;
+            }
+            let targetCustomer =
+              payload.customerId && !String(payload.customerId).startsWith('cust_off_')
+                ? await CustomersRepo.findById(storeId, String(payload.customerId))
+                : null;
+            if (!targetCustomer && payload.customerPhone) {
+              targetCustomer = await CustomersRepo.findByPhone(storeId, String(payload.customerPhone));
+            }
+            if (!targetCustomer && !payload.customerName) {
+              blocked.push({
+                opId,
+                type,
+                code: 'CUSTOMER_NOT_FOUND',
+                error: 'বাকি যোগ করার জন্য কাস্টমার পাওয়া যায়নি।',
+              });
+              continue;
+            }
+            await CustomersRepo.addDueTransaction(storeId, {
+              customerName: targetCustomer?.name || String(payload.customerName || 'Customer'),
+              customerPhone: targetCustomer?.phone || String(payload.customerPhone || 'N/A'),
+              amount: Number(payload.amount),
+              note: payload.note || 'ম্যানুয়াল বকেয়া যোগ (অফলাইন)',
+              date: op?.createdAt,
+              offlineOpId: opId,
+            });
+            if (opId) syncedIds.push(opId);
+          } else if (type === 'stock_adjust') {
+            if (!hasStockPerm) {
+              blocked.push({
+                opId,
+                type,
+                code: 'FORBIDDEN',
+                error: 'স্টক পরিবর্তনের অনুমতি নেই।',
+              });
+              continue;
+            }
+            const updated = await ProductsRepo.adjustStock(storeId, String(payload.productId), Number(payload.stock));
+            if (!updated) {
+              blocked.push({
+                opId,
+                type,
+                code: 'PRODUCT_NOT_FOUND',
+                error: 'স্টক আপডেটের জন্য পণ্যটি সার্ভারে পাওয়া যায়নি।',
+              });
+              continue;
+            }
+            cache.invalidateProducts(storeId);
+            if (opId) syncedIds.push(opId);
+          } else if (type === 'store_update') {
+            if (!canEditStore) {
+              blocked.push({
+                opId,
+                type,
+                code: 'FORBIDDEN',
+                error: 'দোকানের সেটিংস পরিবর্তনের অনুমতি নেই।',
+              });
+              continue;
+            }
+            const allowedUpdates: Record<string, any> = {};
+            const upd = payload.updates || {};
+            if (typeof upd.name === 'string' && upd.name.trim()) allowedUpdates.name = upd.name.trim().slice(0, 120);
+            if (typeof upd.branch === 'string') allowedUpdates.branch = upd.branch.trim().slice(0, 120);
+            if (typeof upd.tagline === 'string') allowedUpdates.tagline = upd.tagline.trim().slice(0, 200);
+            if (typeof upd.address === 'string') allowedUpdates.address = upd.address.trim().slice(0, 300);
+            if (typeof upd.currency === 'string' && upd.currency.trim()) allowedUpdates.currency = upd.currency.trim().slice(0, 10);
+            if (typeof upd.timezone === 'string' && upd.timezone.trim()) allowedUpdates.timezone = validateTimezone(upd.timezone);
+            if (upd.taxRate !== undefined && !isNaN(Number(upd.taxRate))) {
+              allowedUpdates.taxRate = Math.max(0, Math.min(100, Number(upd.taxRate)));
+            }
+            if (typeof upd.receiptFooter === 'string') allowedUpdates.receiptFooter = upd.receiptFooter.slice(0, 300);
+            if (upd.printerSize === '80mm' || upd.printerSize === '58mm' || upd.printerSize === 'A4') {
+              allowedUpdates.printerSize = upd.printerSize;
+            }
+            if (typeof upd.storeType === 'string' && upd.storeType.trim()) {
+              allowedUpdates.storeType = upd.storeType.trim().slice(0, 40);
+            }
+            if (Object.keys(allowedUpdates).length > 0) {
+              await StoreRepo.updateStore(storeId, allowedUpdates);
+              cache.invalidateStores(storeId);
+            }
+            if (opId) syncedIds.push(opId);
+          } else {
+            if (opId) syncedIds.push(opId);
+          }
+        } catch (opErr: any) {
+          console.error('[OfflineOpsSync] Error processing op:', opErr);
+          blocked.push({
+            opId,
+            type,
+            code: 'SYNC_ERROR',
+            error: opErr?.message || 'Operation sync failed.',
+          });
+        }
+      }
+
+      if (syncedIds.length > 0) {
+        cache.invalidateCustomers(storeId);
+        cache.invalidateProducts(storeId);
+        cache.invalidateStores(storeId);
+      }
+
+      return res.json({
+        success: true,
+        syncedIds,
+        count: syncedIds.length,
+        blocked,
+      });
+    } catch (err: any) {
+      console.error('[OfflineOpsSync] Error:', err);
+      return res.status(500).json({ error: err.message || 'Failed to sync offline operations.' });
+    }
+  }
+);
+
 posRouter.post(
   '/sales/:id/refund',
   authenticateToken as any,
   requirePermission('sales.refund') as any,
+  requireActiveSubscription as any,
   async (req: AuthRequest, res: Response) => {
     try {
       const storeId = req.user!.storeId;
@@ -814,21 +1097,173 @@ posRouter.post(
         return res.status(400).json({ error: 'Cancelled sales cannot be refunded.' });
       }
 
-      const refunded = await SalesRepo.refund(storeId, targetId);
+      const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 300) : undefined;
+      const refunded = await SalesRepo.refund(storeId, targetId, {
+        cashierName: req.user!.name,
+        note,
+      });
       cache.invalidateSales(storeId);
       cache.invalidateProducts(storeId);
+      cache.invalidateCustomers(storeId);
+      cache.del(`analytics:summary:${storeId}`);
 
       await AuditRepo.log({
         storeId,
         userId: req.user!._id,
         userName: req.user!.name,
         action: 'REFUND_SALE',
-        details: `Processed refund for invoice #${sale.invoiceNo} (Amount ৳ ${sale.total}) in store ${storeId}`,
+        details: `Processed full refund for invoice #${sale.invoiceNo} (Amount ৳ ${sale.total}) in store ${storeId}`,
       });
 
       return res.json({ success: true, sale: refunded });
-    } catch {
-      return res.status(500).json({ error: 'Failed to process refund.' });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Failed to process refund.' });
+    }
+  }
+);
+
+posRouter.post(
+  '/sales/:id/partial-refund',
+  authenticateToken as any,
+  requirePermission('sales.refund') as any,
+  requireActiveSubscription as any,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const storeId = req.user!.storeId;
+      const targetId = req.params.id;
+      const sale = await SalesRepo.findById(storeId, targetId);
+      if (!sale) {
+        return res.status(404).json({ error: 'Sale record not found in this store.' });
+      }
+      if (sale.status === 'refunded' || sale.status === 'cancelled') {
+        return res.status(400).json({ error: 'This sale is already refunded or cancelled.' });
+      }
+
+      const rawItems = Array.isArray(req.body?.returnedItems) ? req.body.returnedItems : [];
+      const returnedItems = rawItems
+        .map((it: any) => ({
+          productId: String(it?.productId || '').trim(),
+          quantity: Number(it?.quantity),
+        }))
+        .filter((it: { productId: string; quantity: number }) => it.productId && Number.isInteger(it.quantity) && it.quantity > 0);
+
+      if (returnedItems.length === 0) {
+        return res.status(400).json({ error: 'Please select at least 1 valid item quantity to refund.' });
+      }
+
+      const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 300) : undefined;
+      const result = await SalesRepo.partialRefund(storeId, targetId, {
+        returnedItems,
+        cashierName: req.user!.name,
+        note,
+      });
+
+      cache.invalidateSales(storeId);
+      cache.invalidateProducts(storeId);
+      cache.invalidateCustomers(storeId);
+      cache.del(`analytics:summary:${storeId}`);
+
+      await AuditRepo.log({
+        storeId,
+        userId: req.user!._id,
+        userName: req.user!.name,
+        action: 'PARTIAL_REFUND_SALE',
+        details: `Processed partial refund for invoice #${sale.invoiceNo} (Refunded ৳ ${result.record.returnAmount}) in store ${storeId}`,
+      });
+
+      return res.json({ success: true, sale: result.sale, record: result.record });
+    } catch (err: any) {
+      const msg = err?.message || 'Failed to process partial refund.';
+      const status = msg.includes('not found') ? 404 : msg.includes('exceeds') || msg.includes('Select') || msg.includes('already') ? 400 : 500;
+      return res.status(status).json({ error: msg });
+    }
+  }
+);
+
+posRouter.post(
+  '/sales/:id/exchange',
+  authenticateToken as any,
+  requirePermission('sales.refund') as any,
+  requireActiveSubscription as any,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const storeId = req.user!.storeId;
+      const targetId = req.params.id;
+      const sale = await SalesRepo.findById(storeId, targetId);
+      if (!sale) {
+        return res.status(404).json({ error: 'Sale record not found in this store.' });
+      }
+      if (sale.status === 'refunded' || sale.status === 'cancelled') {
+        return res.status(400).json({ error: 'This sale is already refunded or cancelled.' });
+      }
+
+      const rawReturned = Array.isArray(req.body?.returnedItems) ? req.body.returnedItems : [];
+      const returnedItems = rawReturned
+        .map((it: any) => ({
+          productId: String(it?.productId || '').trim(),
+          quantity: Number(it?.quantity),
+        }))
+        .filter((it: { productId: string; quantity: number }) => it.productId && Number.isInteger(it.quantity) && it.quantity > 0);
+
+      const rawExchange = Array.isArray(req.body?.exchangeItems) ? req.body.exchangeItems : [];
+      const exchangeItems = rawExchange
+        .map((it: any) => ({
+          productId: String(it?.productId || '').trim(),
+          quantity: Number(it?.quantity),
+        }))
+        .filter((it: { productId: string; quantity: number }) => it.productId && Number.isInteger(it.quantity) && it.quantity > 0);
+
+      if (returnedItems.length === 0) {
+        return res.status(400).json({ error: 'Please select at least 1 returned item for exchange.' });
+      }
+      if (exchangeItems.length === 0) {
+        return res.status(400).json({ error: 'Please select at least 1 replacement product for exchange.' });
+      }
+
+      const allowedMethods = ['Cash', 'bKash', 'Nagad', 'Card', 'Due'] as const;
+      const requestedMethod = String(req.body?.settlementMethod || '').trim();
+      const settlementMethod = (allowedMethods as readonly string[]).includes(requestedMethod)
+        ? (requestedMethod as 'Cash' | 'bKash' | 'Nagad' | 'Card' | 'Due')
+        : undefined;
+
+      const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 300) : undefined;
+      const result = await SalesRepo.exchange(storeId, targetId, {
+        returnedItems,
+        exchangeItems,
+        settlementMethod,
+        cashierId: req.user!._id,
+        cashierName: req.user!.name,
+        note,
+      });
+
+      cache.invalidateSales(storeId);
+      cache.invalidateProducts(storeId);
+      cache.invalidateCustomers(storeId);
+      cache.del(`analytics:summary:${storeId}`);
+
+      await AuditRepo.log({
+        storeId,
+        userId: req.user!._id,
+        userName: req.user!.name,
+        action: 'EXCHANGE_SALE',
+        details: `Processed product exchange from invoice #${sale.invoiceNo} to #${result.exchangeSale.invoiceNo} (Return ৳ ${result.record.returnAmount}, New ৳ ${result.exchangeSale.total}) in store ${storeId}`,
+      });
+
+      return res.json({
+        success: true,
+        originalSale: result.originalSale,
+        exchangeSale: result.exchangeSale,
+        record: result.record,
+      });
+    } catch (err: any) {
+      const msg = err?.message || 'Failed to process product exchange.';
+      const status =
+        msg.includes('not found')
+          ? 404
+          : msg.includes('Insufficient stock') || msg.includes('exceeds') || msg.includes('Select') || msg.includes('already')
+          ? 400
+          : 500;
+      return res.status(status).json({ error: msg });
     }
   }
 );

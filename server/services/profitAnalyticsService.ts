@@ -316,8 +316,11 @@ export async function getProfitAnalytics(storeId: string, options: ProfitAnalyti
     }
   }
 
-  const completedSalesInRange = salesInRange.filter((x) => x.sale.status === 'completed');
+  const completedSalesInRange = salesInRange.filter(
+    (x) => x.sale.status === 'completed' || x.sale.status === 'partially_refunded'
+  );
   const refundedSalesInRange = salesInRange.filter((x) => x.sale.status === 'refunded');
+  const partiallyRefundedSalesInRange = salesInRange.filter((x) => x.sale.status === 'partially_refunded');
   const cancelledSalesInRange = salesInRange.filter((x) => x.sale.status === 'cancelled');
 
   let detailedGrossProfitBeforeDiscount = 0;
@@ -366,7 +369,7 @@ export async function getProfitAnalytics(storeId: string, options: ProfitAnalyti
     createdAt: string;
     customerName: string;
     paymentMethod: string;
-    status: 'completed' | 'refunded';
+    status: 'completed' | 'partially_refunded' | 'refunded';
     itemsCount: number;
     revenue: number;
     cost: number;
@@ -380,16 +383,24 @@ export async function getProfitAnalytics(storeId: string, options: ProfitAnalyti
   const orderBreakdownAll: OrderAcc[] = [];
 
   for (const { sale, dayKey } of completedSalesInRange) {
-    const saleDiscount = Number(sale.discountAmount) || 0;
+    const isPartial = sale.status === 'partially_refunded';
+    const prevDiscountReversed = isPartial
+      ? (sale.refundRecords || []).reduce((acc, r) => acc + (Number(r.discountReversed) || 0), 0)
+      : 0;
+    const prevTaxReversed = isPartial
+      ? (sale.refundRecords || []).reduce((acc, r) => acc + (Number(r.taxReversed) || 0), 0)
+      : 0;
+    const saleDiscount = Math.max(0, (Number(sale.discountAmount) || 0) - prevDiscountReversed);
     if (saleDiscount > 0) discountedOrdersCount++;
     detailedDiscount += saleDiscount;
 
     const itemGrossTotal = (sale.items || []).reduce((sum, item) => {
-      const lineTotal =
-        Number(item.totalPrice) || (Number(item.unitPrice) || 0) * (Number(item.quantity) || 0);
+      const activeQty = Math.max(0, (Number(item.quantity) || 0) - (Number(item.returnedQuantity) || 0));
+      const lineTotal = (Number(item.unitPrice) || 0) * activeQty;
       return sum + lineTotal;
     }, 0);
-    const denominator = itemGrossTotal > 0 ? itemGrossTotal : Number(sale.subtotal) || 0;
+    const remainingSaleTotal = Math.max(0, (Number(sale.total) || 0) - (Number(sale.refundedTotal) || 0));
+    const denominator = itemGrossTotal > 0 ? itemGrossTotal : remainingSaleTotal;
 
     let orderCost = 0;
     let orderGrossProfit = 0;
@@ -397,13 +408,13 @@ export async function getProfitAnalytics(storeId: string, options: ProfitAnalyti
     let orderCostDelta = 0;
 
     for (const item of sale.items || []) {
-      const qty = Number(item.quantity) || 0;
+      const qty = Math.max(0, (Number(item.quantity) || 0) - (Number(item.returnedQuantity) || 0));
       if (qty <= 0) continue;
 
       const prodMeta = productMap.get(item.productId);
       const liveProductCost = prodMeta ? Number(prodMeta.costPrice) || 0 : 0;
       const unitPrice = Number(item.unitPrice) || 0;
-      const lineGrossRevenue = Number(item.totalPrice) || unitPrice * qty;
+      const lineGrossRevenue = unitPrice * qty;
       const recordedUnitCost =
         typeof item.costPrice === 'number' && item.costPrice >= 0 ? Number(item.costPrice) : 0;
       const hasExplicitCost = typeof item.costPrice === 'number' && item.costPrice > 0;
@@ -480,8 +491,8 @@ export async function getProfitAnalytics(storeId: string, options: ProfitAnalyti
       costDeltaByMonth.set(monthKey, (costDeltaByMonth.get(monthKey) || 0) + orderCostDelta);
     }
 
-    const orderRevenue = roundMoney(sale.total);
-    const orderTax = roundMoney(sale.taxAmount || 0);
+    const orderRevenue = roundMoney(remainingSaleTotal);
+    const orderTax = roundMoney(Math.max(0, (sale.taxAmount || 0) - prevTaxReversed));
     const orderNetRev = Math.max(0, orderRevenue - orderTax);
     const orderNetProfit = roundMoney(orderGrossProfit - saleDiscount);
     orderBreakdownAll.push({
@@ -490,7 +501,7 @@ export async function getProfitAnalytics(storeId: string, options: ProfitAnalyti
       createdAt: sale.createdAt,
       customerName: sale.customerName || 'Walk-in',
       paymentMethod: sale.paymentMethod || 'Cash',
-      status: 'completed',
+      status: (sale.status === 'partially_refunded' ? 'partially_refunded' : 'completed') as 'completed' | 'partially_refunded' | 'refunded',
       itemsCount: orderItemsCount,
       revenue: orderRevenue,
       cost: roundMoney(orderCost),
@@ -498,6 +509,15 @@ export async function getProfitAnalytics(storeId: string, options: ProfitAnalyti
       netProfit: orderNetProfit,
       marginPct: orderNetRev > 0 ? roundMoney((orderNetProfit / orderNetRev) * 100) : 0,
     });
+  }
+
+  for (const { sale } of partiallyRefundedSalesInRange) {
+    for (const r of sale.refundRecords || []) {
+      refundedRevenue += Number(r.returnAmount) || 0;
+      refundedCost += Number(r.costRecovered) || 0;
+      refundedProfitReversed += Number(r.profitReversed) || 0;
+      refundedDiscountReversed += Number(r.discountReversed) || 0;
+    }
   }
 
   for (const { sale } of refundedSalesInRange) {

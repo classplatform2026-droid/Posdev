@@ -1,4 +1,11 @@
-import { Sale, Product, Customer } from '../types';
+import {
+  Sale,
+  Product,
+  Customer,
+  StaffUser,
+  SubscriptionSnapshot,
+  DashboardAnalyticsSummary,
+} from '../types';
 
 export interface OfflineSaleItem {
   productId: string;
@@ -11,6 +18,7 @@ export interface OfflineSaleItem {
 
 export interface QueuedOfflineSale {
   offlineId: string;
+  storeId?: string;
   invoiceNo: string;
   createdAt: string;
   items: OfflineSaleItem[];
@@ -30,25 +38,100 @@ export interface QueuedOfflineSale {
   status: 'completed';
 }
 
-const OFFLINE_QUEUE_KEY = 'shoppos_offline_sales_queue';
-const CACHED_PRODUCTS_KEY = 'shoppos_cached_products';
+export type OfflineOperationType =
+  | 'customer_create'
+  | 'customer_payment'
+  | 'customer_due'
+  | 'stock_adjust'
+  | 'store_update';
 
-export function getOfflineSalesQueue(): QueuedOfflineSale[] {
+export interface QueuedOfflineOperation {
+  opId: string;
+  storeId?: string;
+  type: OfflineOperationType;
+  createdAt: string;
+  payload: Record<string, any>;
+}
+
+interface OfflineAuthProfile {
+  user: StaffUser;
+  token?: string | null;
+  salt: string;
+  verifier: string;
+  savedAt: string;
+}
+
+const ACTIVE_SCOPE_KEY = 'shoppos_active_offline_scope';
+const OFFLINE_AUTH_PROFILE_KEY = 'shoppos_offline_auth_profile';
+
+function getStoredUserScope(): string {
   try {
-    const raw = localStorage.getItem(OFFLINE_QUEUE_KEY);
+    const scope = localStorage.getItem(ACTIVE_SCOPE_KEY);
+    if (scope) return scope;
+    const rawUser = localStorage.getItem('shoppos_current_user');
+    if (rawUser) {
+      const parsed = JSON.parse(rawUser);
+      const derived = parsed?.storeId || parsed?.id;
+      if (derived) return String(derived);
+    }
+  } catch {}
+  return 'default';
+}
+
+export function setActiveOfflineScope(storeId?: string | null) {
+  try {
+    const clean = (storeId || '').trim() || 'default';
+    localStorage.setItem(ACTIVE_SCOPE_KEY, clean);
+    window.dispatchEvent(new CustomEvent('shoppos:offline_queue_changed'));
+  } catch {}
+}
+
+export function getActiveOfflineScope(): string {
+  return getStoredUserScope();
+}
+
+function scopedKey(base: string, explicitScope?: string): string {
+  const scope = (explicitScope || '').trim() || getStoredUserScope();
+  return `${base}_${scope}`;
+}
+
+export function getOfflineSalesQueue(explicitScope?: string): QueuedOfflineSale[] {
+  try {
+    const raw = localStorage.getItem(scopedKey('shoppos_offline_sales_queue', explicitScope));
     if (!raw) return [];
-    return JSON.parse(raw) as QueuedOfflineSale[];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
   }
 }
 
-export function saveOfflineSalesQueue(queue: QueuedOfflineSale[]) {
+export function saveOfflineSalesQueue(queue: QueuedOfflineSale[], explicitScope?: string) {
   try {
-    localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queue));
-    window.dispatchEvent(new CustomEvent('shoppos:offline_queue_changed', { detail: { count: queue.length } }));
+    localStorage.setItem(scopedKey('shoppos_offline_sales_queue', explicitScope), JSON.stringify(queue));
+    window.dispatchEvent(new CustomEvent('shoppos:offline_queue_changed', { detail: { count: getOfflineQueueCount() } }));
   } catch (e) {
-    console.warn('[OfflineQueue] Failed to save queue to localStorage:', e);
+    console.warn('[OfflineQueue] Failed to save sales queue to localStorage:', e);
+  }
+}
+
+export function getOfflineOperationsQueue(explicitScope?: string): QueuedOfflineOperation[] {
+  try {
+    const raw = localStorage.getItem(scopedKey('shoppos_offline_ops_queue', explicitScope));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveOfflineOperationsQueue(queue: QueuedOfflineOperation[], explicitScope?: string) {
+  try {
+    localStorage.setItem(scopedKey('shoppos_offline_ops_queue', explicitScope), JSON.stringify(queue));
+    window.dispatchEvent(new CustomEvent('shoppos:offline_queue_changed', { detail: { count: getOfflineQueueCount() } }));
+  } catch (e) {
+    console.warn('[OfflineQueue] Failed to save ops queue to localStorage:', e);
   }
 }
 
@@ -60,10 +143,13 @@ export function generateOfflineInvoiceNo(): string {
 
 /**
  * Queue a sale while offline.
- * Automatically generates an offline invoice, decrements local cached product stock,
+ * Preserves caller invoiceNo when provided, decrements local cached product stock,
  * and returns a standard Sale object for instant invoice printing.
  */
 export function queueOfflineSale(payload: {
+  storeId?: string;
+  invoiceNo?: string;
+  createdAt?: string;
   items: OfflineSaleItem[];
   subtotal: number;
   discountType?: 'percentage' | 'flat';
@@ -79,12 +165,17 @@ export function queueOfflineSale(payload: {
   customerName?: string;
   customerPhone?: string;
 }): Sale {
+  const scope = payload.storeId || getActiveOfflineScope();
   const offlineId = `off_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-  const invoiceNo = generateOfflineInvoiceNo();
-  const createdAt = new Date().toISOString();
+  const invoiceNo =
+    payload.invoiceNo && payload.invoiceNo.startsWith('OFF-')
+      ? payload.invoiceNo
+      : generateOfflineInvoiceNo();
+  const createdAt = payload.createdAt || new Date().toISOString();
 
   const queuedSale: QueuedOfflineSale = {
     offlineId,
+    storeId: scope !== 'default' ? scope : undefined,
     invoiceNo,
     createdAt,
     items: payload.items,
@@ -104,16 +195,15 @@ export function queueOfflineSale(payload: {
     status: 'completed',
   };
 
-  // 1. Add to offline sales queue
-  const queue = getOfflineSalesQueue();
+  // 1. Add to store-scoped offline sales queue
+  const queue = getOfflineSalesQueue(scope);
   queue.push(queuedSale);
-  saveOfflineSalesQueue(queue);
+  saveOfflineSalesQueue(queue, scope);
 
-  // 2. Decrement local product stock so inventory is visually updated right away
+  // 2. Decrement local cached product stock
   try {
-    const rawProducts = localStorage.getItem(CACHED_PRODUCTS_KEY);
-    if (rawProducts) {
-      const cachedProducts: Product[] = JSON.parse(rawProducts);
+    const cachedProducts = getLocallyCachedProducts(scope);
+    if (cachedProducts) {
       const updatedProducts = cachedProducts.map((p) => {
         const itemSold = payload.items.find((i) => i.productId === p.id);
         if (itemSold) {
@@ -121,14 +211,15 @@ export function queueOfflineSale(payload: {
         }
         return p;
       });
-      localStorage.setItem(CACHED_PRODUCTS_KEY, JSON.stringify(updatedProducts));
+      cacheProductsLocally(updatedProducts, scope);
       window.dispatchEvent(new CustomEvent('shoppos:cached_products_updated', { detail: updatedProducts }));
     }
   } catch {}
 
-  // 3. Return a full Sale object so receipt modal displays properly
+  // 3. Return a full Sale object so receipt modal & sales list display identically
   return {
     id: offlineId,
+    storeId: queuedSale.storeId,
     invoiceNo,
     createdAt,
     items: payload.items.map((it) => ({
@@ -157,27 +248,64 @@ export function queueOfflineSale(payload: {
   } as Sale & { isOfflineQueued?: boolean };
 }
 
-export function removeSyncedOfflineSales(syncedOfflineIds: string[]) {
+export function queueOfflineOperation(
+  type: OfflineOperationType,
+  payload: Record<string, any>,
+  explicitScope?: string
+): QueuedOfflineOperation {
+  const scope = (explicitScope || '').trim() || getActiveOfflineScope();
+  const op: QueuedOfflineOperation = {
+    opId: `op_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    storeId: scope !== 'default' ? scope : undefined,
+    type,
+    createdAt: new Date().toISOString(),
+    payload,
+  };
+  const current = getOfflineOperationsQueue(scope);
+  current.push(op);
+  saveOfflineOperationsQueue(current, scope);
+  return op;
+}
+
+export function removeSyncedOfflineSales(syncedOfflineIds: string[], explicitScope?: string) {
   if (!syncedOfflineIds || syncedOfflineIds.length === 0) return;
-  const current = getOfflineSalesQueue();
+  const scope = (explicitScope || '').trim() || getActiveOfflineScope();
+  const current = getOfflineSalesQueue(scope);
   const idSet = new Set(syncedOfflineIds);
   const remaining = current.filter((s) => !idSet.has(s.offlineId));
-  saveOfflineSalesQueue(remaining);
+  saveOfflineSalesQueue(remaining, scope);
 }
 
-export function getOfflineQueueCount(): number {
-  return getOfflineSalesQueue().length;
+export function removeSyncedOfflineOperations(syncedOpIds: string[], explicitScope?: string) {
+  if (!syncedOpIds || syncedOpIds.length === 0) return;
+  const scope = (explicitScope || '').trim() || getActiveOfflineScope();
+  const current = getOfflineOperationsQueue(scope);
+  const idSet = new Set(syncedOpIds);
+  const remaining = current.filter((o) => !idSet.has(o.opId));
+  saveOfflineOperationsQueue(remaining, scope);
 }
 
-export function cacheProductsLocally(products: Product[]) {
+export function getOfflineSalesQueueCount(explicitScope?: string): number {
+  return getOfflineSalesQueue(explicitScope).length;
+}
+
+export function getOfflineOperationsQueueCount(explicitScope?: string): number {
+  return getOfflineOperationsQueue(explicitScope).length;
+}
+
+export function getOfflineQueueCount(explicitScope?: string): number {
+  return getOfflineSalesQueue(explicitScope).length + getOfflineOperationsQueue(explicitScope).length;
+}
+
+export function cacheProductsLocally(products: Product[], explicitScope?: string) {
   try {
-    localStorage.setItem(CACHED_PRODUCTS_KEY, JSON.stringify(products));
+    localStorage.setItem(scopedKey('shoppos_cached_products', explicitScope), JSON.stringify(products));
   } catch {}
 }
 
-export function getLocallyCachedProducts(): Product[] | null {
+export function getLocallyCachedProducts(explicitScope?: string): Product[] | null {
   try {
-    const raw = localStorage.getItem(CACHED_PRODUCTS_KEY);
+    const raw = localStorage.getItem(scopedKey('shoppos_cached_products', explicitScope));
     if (!raw) return null;
     return JSON.parse(raw);
   } catch {
@@ -185,64 +313,168 @@ export function getLocallyCachedProducts(): Product[] | null {
   }
 }
 
-export function cacheCategoriesLocally(categories: string[]) {
+export function cacheCategoriesLocally(categories: string[], explicitScope?: string) {
   try {
-    localStorage.setItem('shoppos_cached_categories', JSON.stringify(categories));
+    localStorage.setItem(scopedKey('shoppos_cached_categories', explicitScope), JSON.stringify(categories));
   } catch {}
 }
 
-export function getLocallyCachedCategories(): string[] | null {
+export function getLocallyCachedCategories(explicitScope?: string): string[] | null {
   try {
-    const raw = localStorage.getItem('shoppos_cached_categories');
+    const raw = localStorage.getItem(scopedKey('shoppos_cached_categories', explicitScope));
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
   }
 }
 
-export function cacheStoreInfoLocally(store: any) {
+export function cacheStoreInfoLocally(store: any, explicitScope?: string) {
   try {
-    localStorage.setItem('shoppos_cached_store_info', JSON.stringify(store));
+    localStorage.setItem(scopedKey('shoppos_cached_store_info', explicitScope), JSON.stringify(store));
   } catch {}
 }
 
-export function getLocallyCachedStoreInfo(): any | null {
+export function getLocallyCachedStoreInfo(explicitScope?: string): any | null {
   try {
-    const raw = localStorage.getItem('shoppos_cached_store_info');
+    const raw = localStorage.getItem(scopedKey('shoppos_cached_store_info', explicitScope));
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
   }
 }
 
-export function cacheSalesLocally(sales: Sale[]) {
+export function cacheSalesLocally(sales: Sale[], explicitScope?: string) {
   try {
     const sliced = sales.slice(0, 200);
-    localStorage.setItem('shoppos_cached_sales', JSON.stringify(sliced));
+    localStorage.setItem(scopedKey('shoppos_cached_sales', explicitScope), JSON.stringify(sliced));
   } catch {}
 }
 
-export function getLocallyCachedSales(): Sale[] | null {
+export function getLocallyCachedSales(explicitScope?: string): Sale[] | null {
   try {
-    const raw = localStorage.getItem('shoppos_cached_sales');
+    const raw = localStorage.getItem(scopedKey('shoppos_cached_sales', explicitScope));
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
   }
 }
 
-export function cacheCustomersLocally(customers: Customer[]) {
+export function cacheCustomersLocally(customers: Customer[], explicitScope?: string) {
   try {
-    localStorage.setItem('shoppos_cached_customers', JSON.stringify(customers));
+    localStorage.setItem(scopedKey('shoppos_cached_customers', explicitScope), JSON.stringify(customers));
   } catch {}
 }
 
-export function getLocallyCachedCustomers(): Customer[] | null {
+export function getLocallyCachedCustomers(explicitScope?: string): Customer[] | null {
   try {
-    const raw = localStorage.getItem('shoppos_cached_customers');
+    const raw = localStorage.getItem(scopedKey('shoppos_cached_customers', explicitScope));
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
   }
 }
 
+export function cacheSubscriptionLocally(sub: SubscriptionSnapshot, explicitScope?: string) {
+  try {
+    localStorage.setItem(scopedKey('shoppos_cached_subscription', explicitScope), JSON.stringify(sub));
+  } catch {}
+}
+
+export function getLocallyCachedSubscription(explicitScope?: string): SubscriptionSnapshot | null {
+  try {
+    const raw = localStorage.getItem(scopedKey('shoppos_cached_subscription', explicitScope));
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function cacheAnalyticsSummaryLocally(summary: DashboardAnalyticsSummary, explicitScope?: string) {
+  try {
+    localStorage.setItem(scopedKey('shoppos_cached_analytics_summary', explicitScope), JSON.stringify(summary));
+  } catch {}
+}
+
+export function getLocallyCachedAnalyticsSummary(explicitScope?: string): DashboardAnalyticsSummary | null {
+  try {
+    const raw = localStorage.getItem(scopedKey('shoppos_cached_analytics_summary', explicitScope));
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Secure Offline Credential Verifier (salted SHA-256, never stores plaintext)
+// ---------------------------------------------------------------------------
+async function hashSaltedSecret(salt: string, secret: string): Promise<string> {
+  const input = `${salt}::${secret}`;
+  try {
+    if (typeof crypto !== 'undefined' && crypto.subtle && typeof TextEncoder !== 'undefined') {
+      const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
+      return Array.from(new Uint8Array(buf))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    }
+  } catch {}
+  // Fallback deterministic mixing if WebCrypto unavailable (e.g. non-secure HTTP LAN)
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return `${(h2 >>> 0).toString(16)}${(h1 >>> 0).toString(16)}`;
+}
+
+export async function saveOfflineAuthProfile(params: {
+  user: StaffUser;
+  token?: string | null;
+  password?: string;
+}) {
+  try {
+    if (!params.password) return;
+    const salt = `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    const verifier = await hashSaltedSecret(salt, params.password);
+    const profile: OfflineAuthProfile = {
+      user: params.user,
+      token: params.token || null,
+      salt,
+      verifier,
+      savedAt: new Date().toISOString(),
+    };
+    localStorage.setItem(OFFLINE_AUTH_PROFILE_KEY, JSON.stringify(profile));
+  } catch {}
+}
+
+export async function verifyOfflineAuthCredentials(
+  identifier: string,
+  secret: string
+): Promise<{ user: StaffUser; token?: string | null } | null> {
+  try {
+    const raw = localStorage.getItem(OFFLINE_AUTH_PROFILE_KEY);
+    if (!raw) return null;
+    const profile = JSON.parse(raw) as OfflineAuthProfile;
+    if (!profile?.user || !profile.salt || !profile.verifier) return null;
+
+    const cleanId = (identifier || '').trim().toLowerCase();
+    const userPhone = (profile.user.phone || '').trim().toLowerCase();
+    const userEmail = (profile.user.email || '').trim().toLowerCase();
+
+    const identifierMatches =
+      Boolean(cleanId) &&
+      ((userPhone && userPhone === cleanId) || (userEmail && userEmail === cleanId));
+
+    if (!identifierMatches) return null;
+
+    const candidateHash = await hashSaltedSecret(profile.salt, secret || '');
+    if (candidateHash !== profile.verifier) return null;
+
+    return { user: profile.user, token: profile.token };
+  } catch {
+    return null;
+  }
+}

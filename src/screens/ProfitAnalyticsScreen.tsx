@@ -23,6 +23,7 @@ import {
   ExcelSheetData,
   XLS_STYLE,
 } from '../utils/excelExport';
+import { clearAppPrintArtifacts, printDomElement } from '../utils/printElement';
 import {
   ProfitAnalyticsReport,
   ProfitRangePreset,
@@ -92,6 +93,12 @@ export const ProfitAnalyticsScreen: React.FC = () => {
   } = usePos();
 
   const hasStandardAccess = canUseFeature('profit_analytics');
+
+  useEffect(() => {
+    return () => {
+      clearAppPrintArtifacts();
+    };
+  }, []);
 
   const [preset, setPreset] = useState<ProfitRangePreset>('30d');
   const [customStart, setCustomStart] = useState<string>(() => {
@@ -245,7 +252,7 @@ export const ProfitAnalyticsScreen: React.FC = () => {
   }, [report?.orderBreakdown, orderSearch, orderStatusFilter]);
 
   const orderTotals = useMemo(() => {
-    const completed = filteredOrders.filter((o) => o.status === 'completed');
+    const completed = filteredOrders.filter((o) => o.status === 'completed' || o.status === 'partially_refunded');
     const revenue = completed.reduce((s, o) => s + o.revenue, 0);
     const cost = completed.reduce((s, o) => s + o.cost, 0);
     const discount = completed.reduce((s, o) => s + o.discount, 0);
@@ -847,9 +854,10 @@ export const ProfitAnalyticsScreen: React.FC = () => {
 
       let ordItemsSum = 0;
       filteredOrders.forEach((o, idx) => {
-        if (o.status === 'completed') ordItemsSum += o.itemsCount;
+        if (o.status === 'completed' || o.status === 'partially_refunded') ordItemsSum += o.itemsCount;
         const alt = idx % 2 === 1;
         const isRefund = o.status === 'refunded';
+        const isPartial = o.status === 'partially_refunded';
         ordRows.push({
           cells: [
             { value: idx + 1, type: 'number', style: alt ? XLS_STYLE.TD_INDEX_ALT : XLS_STYLE.TD_INDEX },
@@ -858,8 +866,8 @@ export const ProfitAnalyticsScreen: React.FC = () => {
             { value: o.customerName, style: alt ? XLS_STYLE.TD_TEXT_ALT : XLS_STYLE.TD_TEXT },
             { value: o.paymentMethod, style: alt ? XLS_STYLE.TD_TEXT_CENTER_ALT : XLS_STYLE.TD_TEXT_CENTER },
             {
-              value: isRefund ? 'Refunded' : 'Completed',
-              style: isRefund ? XLS_STYLE.TD_STATUS_WARN : XLS_STYLE.TD_STATUS_OK,
+              value: isRefund ? 'Refunded' : isPartial ? 'Partial Refund' : 'Completed',
+              style: isRefund || isPartial ? XLS_STYLE.TD_STATUS_WARN : XLS_STYLE.TD_STATUS_OK,
             },
             { value: o.itemsCount, type: 'number', style: alt ? XLS_STYLE.TD_INT_ALT : XLS_STYLE.TD_INT },
             { value: o.revenue, type: 'number', style: alt ? XLS_STYLE.TD_MONEY_ALT : XLS_STYLE.TD_MONEY },
@@ -1242,7 +1250,13 @@ export const ProfitAnalyticsScreen: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => window.print()}
+            onClick={() =>
+              printDomElement('printable-profit-report', {
+                pageSize: 'A4',
+                margin: '10mm',
+                variantClassName: 'print-variant-report',
+              })
+            }
             disabled={!report || loading}
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
           >
@@ -2447,7 +2461,7 @@ export const ProfitAnalyticsScreen: React.FC = () => {
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredProducts.slice(0, 60).map((p) => (
+                      {filteredProducts.map((p) => (
                         <tr key={p.productId}>
                           <td className="border border-slate-300 px-2 py-1">{p.name}</td>
                           <td className="border border-slate-300 px-2 py-1">{p.category}</td>

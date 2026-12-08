@@ -47,85 +47,214 @@
   background: #94a3b8;
 }
 
-/* Print thermal receipt styles */
+/* Hidden on screen; visible only inside print preview */
+#app-print-root {
+  display: none;
+}
+
+/* Unified print styles for Receipt, Due Ledger/Voucher, Profit Report & Barcode Labels */
 @media print {
-  body {
+  html, body {
     background: white !important;
     margin: 0 !important;
     padding: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
 
-  body * {
+  /* Portal-based printing (ReceiptModal, DueScreen, ProfitAnalyticsScreen) */
+  body.is-printing-portal #root,
+  body.has-barcode-print-modal #root {
+    display: none !important;
+  }
+
+  body.is-printing-portal #app-print-root {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: white !important;
+    color: #000000 !important;
+    visibility: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body.is-printing-portal #app-print-root * {
+    visibility: visible !important;
+  }
+
+  /* Barcode print portal */
+  body.has-barcode-print-modal #printable-barcode-sheet {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: white !important;
+    color: #000000 !important;
+    visibility: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body.has-barcode-print-modal #printable-barcode-sheet * {
+    visibility: visible !important;
+  }
+
+  body.has-barcode-print-modal .barcode-label-card {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  /* Receipt print formatting (58mm / 80mm / A4) */
+  #app-print-root.print-variant-receipt #printable-receipt {
+    position: static !important;
+    margin: 0 auto !important;
+    background: white !important;
+    color: #000000 !important;
+    box-shadow: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    max-width: 100% !important;
+  }
+
+  #app-print-root.print-variant-receipt.print-format-58mm #printable-receipt {
+    width: 54mm !important;
+    max-width: 54mm !important;
+    padding: 1.5mm 1mm !important;
+    font-size: 9.5px !important;
+    line-height: 1.25 !important;
+  }
+
+  #app-print-root.print-variant-receipt.print-format-58mm #printable-receipt h2 {
+    font-size: 13px !important;
+  }
+
+  #app-print-root.print-variant-receipt.print-format-58mm #printable-receipt .receipt-total {
+    font-size: 12px !important;
+  }
+
+  #app-print-root.print-variant-receipt.print-format-80mm #printable-receipt {
+    width: 74mm !important;
+    max-width: 74mm !important;
+    padding: 2mm 1.5mm !important;
+    font-size: 11px !important;
+    line-height: 1.35 !important;
+  }
+
+  #app-print-root.print-variant-receipt.print-format-80mm #printable-receipt h2 {
+    font-size: 15px !important;
+  }
+
+  #app-print-root.print-variant-receipt.print-format-A4 #printable-receipt {
+    width: 100% !important;
+    max-width: 190mm !important;
+    padding: 0 !important;
+    font-size: 13px !important;
+    line-height: 1.45 !important;
+  }
+
+  #app-print-root.print-variant-receipt.print-format-A4 #printable-receipt h2 {
+    font-size: 20px !important;
+  }
+
+  #app-print-root.print-variant-receipt .receipt-item-row {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  /* Crisp black ink for thermal printers (58mm & 80mm) */
+  #app-print-root.print-format-58mm *,
+  #app-print-root.print-format-80mm * {
+    color: #000000 !important;
+    border-color: #334155 !important;
+  }
+
+  /* Due Ledger & Money Receipt print formatting */
+  #app-print-root.print-variant-due {
+    font-family: var(--font-mono), monospace, sans-serif !important;
+  }
+
+  #app-print-root.print-variant-due.print-format-58mm > * {
+    width: 54mm !important;
+    max-width: 54mm !important;
+    margin: 0 auto !important;
+    padding: 1.5mm 1mm !important;
+    font-size: 9.5px !important;
+    line-height: 1.3 !important;
+  }
+
+  #app-print-root.print-variant-due.print-format-80mm > * {
+    width: 74mm !important;
+    max-width: 74mm !important;
+    margin: 0 auto !important;
+    padding: 2mm 1.5mm !important;
+    font-size: 11px !important;
+    line-height: 1.35 !important;
+  }
+
+  #app-print-root.print-variant-due.print-format-A4 > * {
+    width: 100% !important;
+    max-width: 190mm !important;
+    margin: 0 auto !important;
+    padding: 0 !important;
+    font-size: 12.5px !important;
+    line-height: 1.45 !important;
+  }
+
+  #app-print-root.print-variant-due .due-print-row {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  /* Profit Analytics Report A4 formatting */
+  #app-print-root.print-variant-report #printable-profit-report {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    max-width: 190mm !important;
+    margin: 0 auto !important;
+    padding: 0 !important;
+    background: white !important;
+    color: #0f172a !important;
+  }
+
+  #app-print-root.print-variant-report table thead {
+    display: table-header-group !important;
+  }
+
+  #app-print-root.print-variant-report table tr {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  /* Fallback if user triggers browser Ctrl+P directly without print button */
+  body:not(.has-barcode-print-modal):not(.is-printing-portal) * {
     visibility: hidden;
   }
 
-  #printable-receipt, #printable-receipt *,
-  #printable-profit-report, #printable-profit-report * {
+  body:not(.has-barcode-print-modal):not(.is-printing-portal) #printable-receipt,
+  body:not(.has-barcode-print-modal):not(.is-printing-portal) #printable-receipt *,
+  body:not(.has-barcode-print-modal):not(.is-printing-portal) #printable-profit-report,
+  body:not(.has-barcode-print-modal):not(.is-printing-portal) #printable-profit-report * {
     visibility: visible;
   }
 
-  #printable-receipt {
+  body:not(.has-barcode-print-modal):not(.is-printing-portal) #printable-receipt,
+  body:not(.has-barcode-print-modal):not(.is-printing-portal) #printable-profit-report {
     position: absolute;
     left: 0;
     top: 0;
-    margin: 0;
+    width: 100% !important;
     background: white !important;
     color: black !important;
     box-shadow: none !important;
     border: none !important;
-    -webkit-print-color-adjust: exact;
-    print-color-adjust: exact;
-  }
-
-  #printable-profit-report {
-    display: block !important;
-    position: absolute;
-    left: 0;
-    top: 0;
-    width: 100% !important;
-    max-width: 210mm !important;
-    margin: 0 auto !important;
-    padding: 8mm 10mm !important;
-    background: white !important;
-    color: #0f172a !important;
-    box-shadow: none !important;
-    border: none !important;
-    -webkit-print-color-adjust: exact;
-    print-color-adjust: exact;
-  }
-
-  /* 58mm Thermal Printer Roll (2-inch Mini) */
-  #printable-receipt.print-format-58mm {
-    width: 58mm !important;
-    max-width: 58mm !important;
-    padding: 2.5mm 2mm !important;
-    font-size: 10px !important;
-    line-height: 1.25 !important;
-  }
-
-  #printable-receipt.print-format-58mm h2 {
-    font-size: 13px !important;
-  }
-
-  /* 80mm Thermal Printer Roll (3-inch Standard) */
-  #printable-receipt.print-format-80mm {
-    width: 80mm !important;
-    max-width: 80mm !important;
-    padding: 5mm 4mm !important;
-    font-size: 12px !important;
-    line-height: 1.35 !important;
-  }
-
-  #printable-receipt.print-format-80mm h2 {
-    font-size: 16px !important;
-  }
-
-  /* A4 Full Page Invoice */
-  #printable-receipt.print-format-A4 {
-    width: 100% !important;
-    max-width: 210mm !important;
-    padding: 10mm !important;
-    font-size: 13px !important;
-    margin: 0 auto !important;
   }
 }
