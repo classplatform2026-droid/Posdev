@@ -1756,7 +1756,7 @@
         "Barcode & Receipt Printing"
       ],
       "createdAt": "2026-06-01T00:00:00.000Z",
-      "updatedAt": "2026-12-07T09:11:22.494Z"
+      "updatedAt": "2026-12-07T12:01:20.320Z"
     },
     {
       "_id": "plan_standard",
@@ -1779,7 +1779,7 @@
         "Priority Support"
       ],
       "createdAt": "2026-06-01T00:00:00.000Z",
-      "updatedAt": "2026-12-07T09:11:22.494Z",
+      "updatedAt": "2026-12-07T12:01:20.320Z",
       "customerLimit": 300,
       "monthlySalesLimit": -1,
       "retentionDays": 150,
@@ -1822,7 +1822,7 @@
         "profit_analytics": false,
         "priority_support": false
       },
-      "updatedAt": "2026-12-07T09:11:22.494Z",
+      "updatedAt": "2026-12-07T12:01:20.320Z",
       "createdAt": "2026-12-07T04:35:12.179Z"
     }
   ],
