@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from 'express';
-import { PlatformSettingsRepo, PlansRepo, AccountRequestsRepo } from '../db.ts';
+import { PlatformSettingsRepo, PlansRepo, AccountRequestsRepo, LandingVisitorsRepo } from '../db.ts';
 import { PLAN_CATALOG } from '../services/subscriptionService.ts';
 import { cache } from '../cache.ts';
 import {
@@ -20,6 +20,127 @@ import {
 export const publicRouter = Router();
 
 const demoRequestsByIp: Map<string, { count: number; resetTime: number }> = new Map();
+const visitorTrackByIp: Map<string, { count: number; resetTime: number }> = new Map();
+
+const ALLOWED_VISITOR_ACTIONS = new Set([
+  'page_view',
+  'engagement',
+  'clicked_demo_cta',
+  'clicked_login',
+  'selected_plan_free',
+  'selected_plan_standard',
+  'clicked_whatsapp',
+  'clicked_call',
+  'clicked_email',
+  'opened_refund_modal',
+  'submitted_demo_request',
+  'page_exit',
+]);
+
+function checkVisitorRateLimit(ip: string): boolean {
+  const now = Date.now();
+  if (visitorTrackByIp.size > 5000) {
+    for (const [k, v] of visitorTrackByIp.entries()) {
+      if (now > v.resetTime) visitorTrackByIp.delete(k);
+    }
+  }
+  const record = visitorTrackByIp.get(ip);
+  if (!record || now > record.resetTime) {
+    visitorTrackByIp.set(ip, { count: 1, resetTime: now + 5 * 60 * 1000 });
+    return true;
+  }
+  if (record.count >= 90) {
+    return false;
+  }
+  record.count += 1;
+  return true;
+}
+
+function extractClientIp(req: Request): string {
+  const forwarded = req.headers['x-forwarded-for'];
+  let candidate = '';
+  if (typeof forwarded === 'string' && forwarded.trim()) {
+    candidate = forwarded.split(',')[0].trim();
+  } else if (Array.isArray(forwarded) && forwarded.length > 0) {
+    candidate = String(forwarded[0]).split(',')[0].trim();
+  } else {
+    candidate = req.ip || req.socket.remoteAddress || 'unknown';
+  }
+  return candidate.replace(/^::ffff:/, '').slice(0, 64) || 'unknown';
+}
+
+function extractGeoFromHeaders(req: Request): { country?: string; city?: string } {
+  const pick = (headerName: string) => {
+    const val = req.headers[headerName];
+    return typeof val === 'string' ? val.trim().slice(0, 60) : '';
+  };
+  const country = pick('cf-ipcountry') || pick('x-vercel-ip-country') || pick('x-appengine-country');
+  const city = pick('cf-ipcity') || pick('x-vercel-ip-city') || pick('x-appengine-city');
+  return {
+    ...(country && country !== 'XX' && country !== 'ZZ' ? { country } : {}),
+    ...(city ? { city: decodeURIComponent(city).slice(0, 60) } : {}),
+  };
+}
+
+function parseUserAgentSummary(rawUa: string): {
+  deviceType: 'mobile' | 'tablet' | 'desktop';
+  os: string;
+  browser: string;
+} {
+  const ua = (rawUa || '').toLowerCase();
+  const isTablet = /ipad|tablet|playbook|silk|(android(?!.*mobile))/i.test(rawUa);
+  const isMobile = !isTablet && /mobi|iphone|ipod|android.*mobile|opera mini|iemobile|blackberry/i.test(rawUa);
+  const deviceType: 'mobile' | 'tablet' | 'desktop' = isTablet ? 'tablet' : isMobile ? 'mobile' : 'desktop';
+
+  let os = 'Other';
+  if (ua.includes('android')) os = 'Android';
+  else if (ua.includes('iphone') || ua.includes('ipad') || ua.includes('ipod')) os = 'iOS';
+  else if (ua.includes('windows')) os = 'Windows';
+  else if (ua.includes('mac os x') || ua.includes('macintosh')) os = 'macOS';
+  else if (ua.includes('linux')) os = 'Linux';
+
+  let browser = 'Other';
+  if (ua.includes('fban') || ua.includes('fbav')) browser = 'Facebook App';
+  else if (ua.includes('instagram')) browser = 'Instagram App';
+  else if (ua.includes('edg/') || ua.includes('edga/') || ua.includes('edgios/')) browser = 'Edge';
+  else if (ua.includes('opr/') || ua.includes('opera')) browser = 'Opera';
+  else if (ua.includes('samsungbrowser')) browser = 'Samsung Internet';
+  else if (ua.includes('chrome') || ua.includes('crios')) browser = 'Chrome';
+  else if (ua.includes('firefox') || ua.includes('fxios')) browser = 'Firefox';
+  else if (ua.includes('safari')) browser = 'Safari';
+
+  return { deviceType, os, browser };
+}
+
+function parseReferrerSummary(rawReferrer: string, currentHost?: string): { referrer: string; referrerHost: string } {
+  const clean = (rawReferrer || '').replace(/[\r\n\t\0]/g, '').trim().slice(0, 500);
+  if (!clean) {
+    return { referrer: 'Direct', referrerHost: 'Direct' };
+  }
+  try {
+    const parsed = new URL(clean);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return { referrer: 'Direct', referrerHost: 'Direct' };
+    }
+    const host = parsed.hostname.replace(/^www\./i, '').toLowerCase().slice(0, 120);
+    if (!host || (currentHost && host === currentHost.split(':')[0].replace(/^www\./i, '').toLowerCase())) {
+      return { referrer: 'Direct', referrerHost: 'Direct' };
+    }
+    return { referrer: clean, referrerHost: host };
+  } catch {
+    return { referrer: 'Direct', referrerHost: 'Direct' };
+  }
+}
+
+function sanitizeTrackingToken(raw: unknown, maxLen = 64): string {
+  if (typeof raw !== 'string') return '';
+  return raw.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, maxLen);
+}
+
+function sanitizePlainText(raw: unknown, maxLen = 100): string {
+  if (typeof raw !== 'string') return '';
+  return raw.replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, maxLen);
+}
 
 function checkDemoRateLimit(ip: string): boolean {
   const now = Date.now();
@@ -138,6 +259,12 @@ publicRouter.post('/demo-request', async (req: Request, res: Response) => {
     const planLabel = preferredPlan === 'standard' ? 'Standard (৳৩৯৯/মাস)' : 'Free (৳০/মাস)';
     const displayOwner = ownerName || shopName;
 
+    const visitorSessionId = sanitizeTrackingToken(req.body?.visitorSessionId, 64);
+    const utmSource = sanitizePlainText(req.body?.utmSource, 80);
+    const utmCampaign = sanitizePlainText(req.body?.utmCampaign, 80);
+    const referrerHost = sanitizePlainText(req.body?.referrerHost, 100);
+    const uaSummary = parseUserAgentSummary(String(req.headers['user-agent'] || ''));
+
     const existingPending = await AccountRequestsRepo.findPendingByPhone(validPhone);
     let requestRecord = existingPending;
     let alreadyPending = false;
@@ -150,6 +277,11 @@ publicRouter.post('/demo-request', async (req: Request, res: Response) => {
         storeType,
         preferredPlan,
         ...(note ? { note } : {}),
+        ...(visitorSessionId ? { visitorSessionId } : {}),
+        ...(referrerHost ? { sourceHost: referrerHost } : {}),
+        ...(utmSource ? { utmSource } : {}),
+        ...(utmCampaign ? { utmCampaign } : {}),
+        deviceType: uaSummary.deviceType,
       });
       if (updated) requestRecord = updated;
       emitToAdmin('ACCOUNT_REQUEST_UPDATED', {
@@ -164,11 +296,24 @@ publicRouter.post('/demo-request', async (req: Request, res: Response) => {
         storeType,
         preferredPlan,
         note: note || undefined,
+        ...(visitorSessionId ? { visitorSessionId } : {}),
+        ...(referrerHost ? { sourceHost: referrerHost } : {}),
+        ...(utmSource ? { utmSource } : {}),
+        ...(utmCampaign ? { utmCampaign } : {}),
+        deviceType: uaSummary.deviceType,
       });
       emitToAdmin('ACCOUNT_REQUEST_CREATED', {
         requestId: requestRecord._id,
         request: requestRecord,
       });
+    }
+
+    if (visitorSessionId && requestRecord?._id) {
+      await LandingVisitorsRepo.linkConversion(visitorSessionId, {
+        requestId: requestRecord._id,
+        shopName,
+        ownerPhone: validPhone,
+      }).catch(() => {});
     }
 
     const settings = await PlatformSettingsRepo.getSettings().catch(() => null);
@@ -190,6 +335,100 @@ publicRouter.post('/demo-request', async (req: Request, res: Response) => {
   } catch (err) {
     console.error('Demo request error:', err);
     return res.status(500).json({ error: 'অনুরোধ জমা দিতে সমস্যা হয়েছে। অনুগ্রহ করে WhatsApp-এ মেসেজ দিন।' });
+  }
+});
+
+publicRouter.post('/visitor-track', async (req: Request, res: Response) => {
+  try {
+    const ipAddress = extractClientIp(req);
+    if (!checkVisitorRateLimit(ipAddress)) {
+      return res.status(429).json({ success: false, error: 'Too many tracking events.' });
+    }
+
+    let body = req.body;
+    if (typeof body === 'string') {
+      try {
+        body = JSON.parse(body);
+      } catch {
+        body = {};
+      }
+    }
+    if (!body || typeof body !== 'object') body = {};
+
+    const sessionId = sanitizeTrackingToken(body.sessionId, 64);
+    const visitorId = sanitizeTrackingToken(body.visitorId, 64) || sessionId;
+    if (!sessionId || sessionId.length < 6) {
+      return res.status(400).json({ success: false, error: 'Valid sessionId required.' });
+    }
+
+    const rawUa = String(req.headers['user-agent'] || '');
+    const { deviceType, os, browser } = parseUserAgentSummary(rawUa);
+    const reqHost = (req.headers['x-forwarded-host'] as string | undefined) || req.headers.host;
+    const { referrer, referrerHost } = parseReferrerSummary(
+      typeof body.referrer === 'string' ? body.referrer : '',
+      reqHost
+    );
+    const geo = extractGeoFromHeaders(req);
+
+    const rawAction = typeof body.actionType === 'string' ? body.actionType.trim() : 'page_view';
+    const actionType = ALLOWED_VISITOR_ACTIONS.has(rawAction) ? rawAction : 'engagement';
+    const actionLabel = sanitizePlainText(body.actionLabel, 120) || undefined;
+
+    const rawPlan = typeof body.selectedPlanInterest === 'string' ? body.selectedPlanInterest.trim().toLowerCase() : '';
+    const selectedPlanInterest: 'free' | 'standard' | undefined =
+      rawPlan === 'free' ? 'free' : rawPlan === 'standard' ? 'standard' : undefined;
+
+    const landingPath = sanitizePlainText(body.landingPath, 200) || '/';
+    const screenResolution = sanitizePlainText(body.screenResolution, 32) || undefined;
+    const language = sanitizePlainText(body.language, 32) || undefined;
+    const timezone = sanitizePlainText(body.timezone, 64) || undefined;
+    const utmSource = sanitizePlainText(body.utmSource, 80) || undefined;
+    const utmMedium = sanitizePlainText(body.utmMedium, 80) || undefined;
+    const utmCampaign = sanitizePlainText(body.utmCampaign, 80) || undefined;
+    const utmContent = sanitizePlainText(body.utmContent, 80) || undefined;
+
+    const result = await LandingVisitorsRepo.upsertSession({
+      visitorId,
+      sessionId,
+      landingPath,
+      referrer,
+      referrerHost,
+      utmSource,
+      utmMedium,
+      utmCampaign,
+      utmContent,
+      deviceType,
+      os,
+      browser,
+      userAgent: rawUa.slice(0, 240),
+      screenResolution,
+      language,
+      timezone,
+      ipAddress,
+      country: geo.country,
+      city: geo.city,
+      scrollPercent: Number(body.scrollPercent) || 0,
+      durationSeconds: Number(body.durationSeconds) || 0,
+      selectedPlanInterest,
+      actionType,
+      actionLabel,
+    });
+
+    if (result.isNewSession || actionType === 'clicked_whatsapp' || actionType === 'submitted_demo_request') {
+      emitToAdmin('LANDING_VISITOR_UPDATED', {
+        visitorId: result.doc._id,
+        isNewSession: result.isNewSession,
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      id: result.doc._id,
+      isReturning: result.doc.isReturning,
+    });
+  } catch (err) {
+    console.warn('Visitor track warning:', err);
+    return res.status(200).json({ success: false });
   }
 });
 

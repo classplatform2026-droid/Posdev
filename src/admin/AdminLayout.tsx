@@ -52,6 +52,9 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
   const [pendingPaymentsCount, setPendingPaymentsCount] = useState(0);
   const [openTicketsCount, setOpenTicketsCount] = useState(0);
   const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
+  const [renewalAlertsCount, setRenewalAlertsCount] = useState(0);
+  const [shopsHealthFilter, setShopsHealthFilter] = useState<string>('all');
+  const [shopsStatusFilter, setShopsStatusFilter] = useState<string>('all');
   const [selectedRequestId, setSelectedRequestId] = useState<string | null>(() =>
     initialParsed.zone === 'admin' && initialParsed.adminTab === 'requests' ? initialParsed.adminItemId : null
   );
@@ -63,13 +66,28 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
     navigateToUrl(getAdminPath('support', { itemId: ticketId || null }));
   }, []);
 
-  const handleNavigateToShops = useCallback((shopId?: string) => {
-    if (shopId) {
-      setSelectedShopIdForDetails(shopId);
-    }
-    setCurrentTabState('shops');
-    navigateToUrl(getAdminPath('shops', { itemId: shopId || null }));
-  }, []);
+  const handleNavigateToShops = useCallback(
+    (shopId?: string, options?: { healthFilter?: string; statusFilter?: string }) => {
+      if (shopId) {
+        setSelectedShopIdForDetails(shopId);
+      } else {
+        setSelectedShopIdForDetails(null);
+      }
+      if (options?.healthFilter !== undefined) {
+        setShopsHealthFilter(options.healthFilter);
+      } else if (!shopId) {
+        setShopsHealthFilter('all');
+      }
+      if (options?.statusFilter !== undefined) {
+        setShopsStatusFilter(options.statusFilter);
+      } else if (!shopId) {
+        setShopsStatusFilter('all');
+      }
+      setCurrentTabState('shops');
+      navigateToUrl(getAdminPath('shops', { itemId: shopId || null }));
+    },
+    []
+  );
 
   const handleNavigateToBilling = useCallback((subTab: 'payments' | 'plans' = 'payments', payment?: any, openAdd?: boolean) => {
     setBillingSubTab(subTab);
@@ -103,6 +121,24 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
 
       const pendingRequestsList = metricsRes?.pendingAccountRequestsList || [];
       setPendingRequestsCount(metricsRes?.stats?.pendingAccountRequests ?? pendingRequestsList.length);
+
+      const renewalQueueList: any[] = metricsRes?.renewalQueue || [];
+      setRenewalAlertsCount(metricsRes?.stats?.renewalAlertsCount ?? renewalQueueList.length);
+
+      renewalQueueList.forEach((s: any) => {
+        const isExpired = s.subscriptionHealth === 'expired';
+        notifs.push({
+          id: `exp-${s._id || s.id}-${s.subscriptionHealth}-${s.daysRemaining ?? 0}`,
+          title: isExpired ? `Expired Plan: ${s.name}` : `Expiring Soon: ${s.name}`,
+          message: isExpired
+            ? `${s.plan || 'Standard'} plan expired · Owner: ${s.ownerName || 'Owner'} (${s.phone || ''})`
+            : `Expires in ${Math.max(1, s.daysRemaining || 1)}d · ${s.plan || 'Standard'} (${s.phone || ''})`,
+          type: 'subscription',
+          time: isExpired ? 'Expired' : `${Math.max(1, s.daysRemaining || 1)}d left`,
+          actionLabel: 'Manage Renewal',
+          onAction: () => handleNavigateToShops(s._id || s.id),
+        });
+      });
 
       pendingRequestsList.forEach((r: any) => {
         notifs.push({
@@ -149,7 +185,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
     } catch {
       // Non-blocking fallback
     }
-  }, [handleNavigateToBilling, handleNavigateToRequests, handleNavigateToSupport]);
+  }, [handleNavigateToBilling, handleNavigateToRequests, handleNavigateToShops, handleNavigateToSupport]);
 
   useEffect(() => {
     refreshAdminAlerts();
@@ -165,6 +201,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
     const unsubTicketCreated = subscribeToRealtimeEvent('ticket:created', handleRealtimeRefresh);
     const unsubTicketLegacy = subscribeToRealtimeEvent('ticket:updated', handleRealtimeRefresh);
     const unsubStoreStatus = subscribeToRealtimeEvent('STORE_STATUS_CHANGED', handleRealtimeRefresh);
+    const unsubStoreUpdated = subscribeToRealtimeEvent('STORE_UPDATED', handleRealtimeRefresh);
     const unsubReqCreated = subscribeToRealtimeEvent('ACCOUNT_REQUEST_CREATED', handleRealtimeRefresh);
     const unsubReqUpdated = subscribeToRealtimeEvent('ACCOUNT_REQUEST_UPDATED', handleRealtimeRefresh);
 
@@ -194,6 +231,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
       unsubTicketCreated();
       unsubTicketLegacy();
       unsubStoreStatus();
+      unsubStoreUpdated();
       unsubReqCreated();
       unsubReqUpdated();
     };
@@ -254,6 +292,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
         openTicketsCount={openTicketsCount}
         pendingPaymentsCount={pendingPaymentsCount}
         pendingRequestsCount={pendingRequestsCount}
+        renewalAlertsCount={renewalAlertsCount}
         onLogout={logoutUser}
         onSwitchToOwnerPos={onSwitchToOwnerPos}
       />
@@ -274,7 +313,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
           {currentTab === 'dashboard' && (
             <AdminDashboardScreen
               searchQuery={headerSearch}
-              onNavigateToShops={(shopId) => handleNavigateToShops(shopId)}
+              onNavigateToShops={(shopId, options) => handleNavigateToShops(shopId, options)}
               onCreateShop={() => {
                 setSelectedShopIdForDetails(null);
                 setOpenShopCreateModal(true);
@@ -286,6 +325,8 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
               onReviewPayment={(payment) => handleNavigateToBilling('payments', payment)}
               onAddPayment={() => handleNavigateToBilling('payments', undefined, true)}
               onSendBroadcast={() => handleNavigateToSupport(true)}
+              onShowToast={showToast}
+              onAlertsChanged={refreshAdminAlerts}
             />
           )}
 
@@ -304,11 +345,16 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
             <AdminShopsScreen
               initialSelectedShopId={selectedShopIdForDetails}
               initialOpenCreateModal={openShopCreateModal}
+              initialHealthFilter={shopsHealthFilter}
+              initialStatusFilter={shopsStatusFilter}
               searchQuery={headerSearch}
+              onHealthFilterChange={setShopsHealthFilter}
+              onStatusFilterChange={setShopsStatusFilter}
               onClearSelectedShop={() => setSelectedShopIdForDetails(null)}
               onClearCreateModal={() => setOpenShopCreateModal(false)}
               onShowToast={showToast}
               onSwitchToOwnerPos={onSwitchToOwnerPos}
+              onAlertsChanged={refreshAdminAlerts}
             />
           )}
 
@@ -324,6 +370,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
               }}
               onClearAddModal={() => setOpenPaymentAddModal(false)}
               onClearReviewPayment={() => setSelectedPaymentForReview(null)}
+              onNavigateToShop={(shopId) => handleNavigateToShops(shopId)}
               onShowToast={showToast}
               onAlertsChanged={refreshAdminAlerts}
             />
@@ -336,6 +383,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
               initialSelectedTicketId={selectedTicketIdForSupport}
               onClearNoticeModal={() => setOpenSupportNoticeModal(false)}
               onClearSelectedTicket={() => setSelectedTicketIdForSupport(null)}
+              onNavigateToShop={(shopId) => handleNavigateToShops(shopId)}
               onShowToast={showToast}
               onAlertsChanged={refreshAdminAlerts}
             />
@@ -354,7 +402,14 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
           )}
         </main>
 
-        <AdminMobileBottomNav currentTab={currentTab} onSelectTab={handleSelectTab} />
+        <AdminMobileBottomNav
+          currentTab={currentTab}
+          onSelectTab={handleSelectTab}
+          openTicketsCount={openTicketsCount}
+          pendingPaymentsCount={pendingPaymentsCount}
+          pendingRequestsCount={pendingRequestsCount}
+          renewalAlertsCount={renewalAlertsCount}
+        />
       </div>
 
       {toast && (

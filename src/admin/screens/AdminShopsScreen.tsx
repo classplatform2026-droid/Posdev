@@ -27,20 +27,53 @@ import {
   CalendarPlus,
   UserPlus,
   Shield,
+  MessageCircle,
 } from 'lucide-react';
-import { api } from '../../services/api';
+import { api, invalidateClientCache } from '../../services/api';
 import { usePos } from '../../context/PosContext';
 import { AdminNoticeItem, AdminStoreItem, FeatureDefinition } from '../types';
 import { getAdminPath, navigateToUrl, parseRoute } from '../../utils/router';
 
+function toClientWhatsappDigits(rawPhone?: string): string {
+  const digits = String(rawPhone || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('880') && digits.length >= 13) return digits;
+  if (digits.startsWith('01') && digits.length === 11) return `88${digits}`;
+  if (digits.startsWith('1') && digits.length === 10) return `880${digits}`;
+  return digits;
+}
+
+function buildShopWhatsappHref(shop: AdminStoreItem): string {
+  const waDigits = shop.whatsappPhone || toClientWhatsappDigits(shop.ownerPhone || shop.phone);
+  if (!waDigits) return '';
+  const owner = shop.ownerName || shop.name;
+  const plan = shop.subscription?.plan || 'Standard';
+  if (shop.subscriptionHealth === 'expired') {
+    const text = `আসসালামু আলাইকুম ${owner},\nআপনার "${shop.name}" দোকানের ShopPOS সাবস্ক্রিপশন মেয়াদ শেষ হয়ে গেছে। নিরবচ্ছিন্ন POS ও ড্যাশবোর্ড সেবা চালু রাখতে অনুগ্রহ করে রিনিউ করুন।`;
+    return `https://wa.me/${waDigits}?text=${encodeURIComponent(text)}`;
+  }
+  if (shop.subscriptionHealth === 'expiring_soon') {
+    const daysLeft = Math.max(1, shop.daysRemaining || 1);
+    const text = `আসসালামু আলাইকুম ${owner},\nআপনার "${shop.name}" দোকানের ShopPOS (${plan} প্ল্যান) সাবস্ক্রিপশনের মেয়াদ ${daysLeft} দিনের মধ্যে শেষ হবে। সময়মতো রিনিউ করতে এই মেসেজে রিপ্লাই দিন।`;
+    return `https://wa.me/${waDigits}?text=${encodeURIComponent(text)}`;
+  }
+  const text = `আসসালামু আলাইকুম ${owner},\nShopPOS সাপোর্ট টিম থেকে "${shop.name}" সম্পর্কে যোগাযোগ করছি।`;
+  return `https://wa.me/${waDigits}?text=${encodeURIComponent(text)}`;
+}
+
 interface AdminShopsScreenProps {
   initialSelectedShopId?: string | null;
   initialOpenCreateModal?: boolean;
+  initialHealthFilter?: string;
+  initialStatusFilter?: string;
   searchQuery?: string;
+  onHealthFilterChange?: (val: string) => void;
+  onStatusFilterChange?: (val: string) => void;
   onClearSelectedShop?: () => void;
   onClearCreateModal?: () => void;
   onShowToast?: (msg: string, type?: 'success' | 'danger') => void;
   onSwitchToOwnerPos?: () => void;
+  onAlertsChanged?: () => void;
 }
 
 type ShopDrawerTab = 'overview' | 'billing' | 'features' | 'staff' | 'notice';
@@ -48,19 +81,33 @@ type ShopDrawerTab = 'overview' | 'billing' | 'features' | 'staff' | 'notice';
 export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
   initialSelectedShopId,
   initialOpenCreateModal,
+  initialHealthFilter = 'all',
+  initialStatusFilter = 'all',
   searchQuery = '',
+  onHealthFilterChange,
+  onStatusFilterChange,
   onClearSelectedShop,
   onClearCreateModal,
   onShowToast,
   onSwitchToOwnerPos,
+  onAlertsChanged,
 }) => {
   const { impersonateStore } = usePos();
   const [stores, setStores] = useState<AdminStoreItem[]>([]);
+  const [storesSummary, setStoresSummary] = useState({
+    total: 0,
+    expiringSoon: 0,
+    expired: 0,
+    paidActive: 0,
+    free: 0,
+  });
   const [loading, setLoading] = useState(true);
+  const [rowExtendingId, setRowExtendingId] = useState<string | null>(null);
   const [localSearch, setLocalSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState(initialStatusFilter);
   const [typeFilter, setTypeFilter] = useState('all');
   const [planFilter, setPlanFilter] = useState('all');
+  const [healthFilter, setHealthFilter] = useState(initialHealthFilter);
 
   const [selectedShopId, setSelectedShopId] = useState<string | null>(initialSelectedShopId || null);
   const [shopDetails, setShopDetails] = useState<any | null>(null);
@@ -119,6 +166,14 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
   const [resetNewPin, setResetNewPin] = useState('');
   const [showResetPassword, setShowResetPassword] = useState(false);
   const [resettingCreds, setResettingCreds] = useState(false);
+  const [resetCredResult, setResetCredResult] = useState<{
+    userName: string;
+    userRole: string;
+    loginIdentifier: string;
+    newPassword?: string;
+    newPin?: string;
+    whatsappShareUrl?: string;
+  } | null>(null);
 
   // Add Staff modal
   const [addStaffModalOpen, setAddStaffModalOpen] = useState(false);
@@ -172,6 +227,7 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
   // Post-creation Credentials Modal
   const [credentialsModalOpen, setCredentialsModalOpen] = useState(false);
   const [createdCredentials, setCreatedCredentials] = useState<any | null>(null);
+  const [createdWhatsappUrl, setCreatedWhatsappUrl] = useState<string>('');
 
   // Suspend Modal State
   const [suspendModalOpen, setSuspendModalOpen] = useState(false);
@@ -187,6 +243,14 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
 
   const combinedSearch = (searchQuery || localSearch).trim();
 
+  useEffect(() => {
+    setHealthFilter(initialHealthFilter || 'all');
+  }, [initialHealthFilter]);
+
+  useEffect(() => {
+    setStatusFilter(initialStatusFilter || 'all');
+  }, [initialStatusFilter]);
+
   const fetchStores = async () => {
     try {
       setLoading(true);
@@ -195,9 +259,13 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
         status: statusFilter,
         type: typeFilter,
         plan: planFilter,
+        health: healthFilter,
       });
       if (res?.stores) {
         setStores(res.stores);
+      }
+      if (res?.summary) {
+        setStoresSummary(res.summary);
       }
     } catch (err) {
       console.warn('Fetch stores notice:', err);
@@ -208,7 +276,7 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
 
   useEffect(() => {
     fetchStores();
-  }, [combinedSearch, statusFilter, typeFilter, planFilter]);
+  }, [combinedSearch, statusFilter, typeFilter, planFilter, healthFilter]);
 
   const loadShopDetails = async (id: string) => {
     try {
@@ -318,12 +386,34 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
     setNewShop((prev) => ({ ...prev, storeType: type, taxRate: defTax }));
   };
 
+  const handleQuickExtendRow = async (store: AdminStoreItem) => {
+    const id = store._id || store.id;
+    if (!id || rowExtendingId) return;
+    setRowExtendingId(id);
+    try {
+      const res = await api.adminExtendSubscription(id, 30);
+      invalidateClientCache('/api/admin');
+      onShowToast?.(res.message || `Extended "${store.name}" by 30 days.`, 'success');
+      await fetchStores();
+      onAlertsChanged?.();
+      if (selectedShopId === id) {
+        await loadShopDetails(id);
+      }
+    } catch (err: any) {
+      onShowToast?.(err?.message || 'Failed to extend subscription.', 'danger');
+    } finally {
+      setRowExtendingId(null);
+    }
+  };
+
   const handleToggleSuspend = async (store: any) => {
     try {
       if (store.status === 'suspended') {
         await api.adminActivateStore(store._id);
+        invalidateClientCache('/api/admin');
         onShowToast?.(`Store "${store.name}" activated.`, 'success');
         fetchStores();
+        onAlertsChanged?.();
         if (selectedShopId === store._id) loadShopDetails(store._id);
       } else {
         setTargetShopForSuspend(store);
@@ -338,9 +428,11 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
     if (!targetShopForSuspend) return;
     try {
       await api.adminSuspendStore(targetShopForSuspend._id, suspendReason);
+      invalidateClientCache('/api/admin');
       onShowToast?.(`Store "${targetShopForSuspend.name}" suspended.`, 'danger');
       setSuspendModalOpen(false);
       fetchStores();
+      onAlertsChanged?.();
       if (selectedShopId === targetShopForSuspend._id) loadShopDetails(targetShopForSuspend._id);
     } catch (err) {
       onShowToast?.((err as Error).message || 'Failed to suspend store.', 'danger');
@@ -368,6 +460,7 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
     try {
       setDeleteLoading(true);
       const res = await api.deleteAdminStore(targetShopForDelete._id, deleteAdminPassword);
+      invalidateClientCache('/api/admin');
       onShowToast?.(res.message || `Store "${targetShopForDelete.name}" deleted.`, 'success');
       setDeleteModalOpen(false);
       setTargetShopForDelete(null);
@@ -376,6 +469,7 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
         onClearSelectedShop?.();
       }
       fetchStores();
+      onAlertsChanged?.();
     } catch (err: any) {
       onShowToast?.(err.message || 'Failed to delete store.', 'danger');
     } finally {
@@ -429,24 +523,32 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
         plan: newShop.plan || 'Free',
       };
       const res = await api.createAdminStore(payload);
+      invalidateClientCache('/api/admin');
       onShowToast?.(`Shop "${newShop.name}" created.`, 'success');
       setAddModalOpen(false);
       setShowAdvancedOptions(false);
-      setCreatedCredentials(
-        res.credentials || {
-          shopId: res.store?._id,
-          shopName: newShop.name,
-          branch: newShop.branch || 'Main Branch',
-          ownerName: newShop.ownerName,
-          loginPhone: cleanPhone,
-          loginPassword: newShop.ownerPassword || '123456',
-          pin: newShop.pin || '1234',
-          plan: newShop.plan || 'Free',
-        }
-      );
+      const creds = res.credentials || {
+        shopId: res.store?._id,
+        shopName: newShop.name,
+        branch: newShop.branch || 'Main Branch',
+        ownerName: newShop.ownerName,
+        loginPhone: cleanPhone,
+        loginPassword: newShop.ownerPassword || '123456',
+        pin: newShop.pin || '1234',
+        plan: newShop.plan || 'Free',
+      };
+      setCreatedCredentials(creds);
+      const waDigits = toClientWhatsappDigits(creds.loginPhone);
+      const fallbackWa = waDigits
+        ? `https://wa.me/${waDigits}?text=${encodeURIComponent(
+            `আসসালামু আলাইকুম ${creds.ownerName},\nআপনার "${creds.shopName}" দোকানের ShopPOS (${creds.plan} প্ল্যান) অ্যাকাউন্ট তৈরি করা হয়েছে!\n\nলগইন মোবাইল: ${creds.loginPhone}\nপাসওয়ার্ড: ${creds.loginPassword}\nস্টাফ PIN: ${creds.pin}\nলগইন লিংক: ${window.location.origin}`
+          )}`
+        : '';
+      setCreatedWhatsappUrl(res.whatsappShareUrl || fallbackWa);
       setCredentialsModalOpen(true);
       setNewShop(initialShopForm);
       fetchStores();
+      onAlertsChanged?.();
     } catch (err) {
       onShowToast?.((err as Error).message || 'Failed to create shop.', 'danger');
     } finally {
@@ -731,7 +833,14 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
         newPin: resetNewPin.trim() || undefined,
       });
       onShowToast?.(res.message || 'Credentials updated.', 'success');
-      setResetCredModal(null);
+      if (res.resetSummary) {
+        setResetCredResult({
+          ...res.resetSummary,
+          whatsappShareUrl: res.whatsappShareUrl || '',
+        });
+      } else {
+        setResetCredModal(null);
+      }
       setResetNewPassword('');
       setResetNewPin('');
       await loadShopDetails(selectedShopId);
@@ -885,6 +994,35 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {(() => {
+              const drawerWa = buildShopWhatsappHref({
+                ...store,
+                ownerName: owner?.name || store.ownerName,
+                ownerPhone: owner?.phone || store.phone,
+              });
+              return drawerWa ? (
+                <a
+                  href={drawerWa}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 transition-colors"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  <span>WhatsApp</span>
+                </a>
+              ) : null;
+            })()}
+
+            <button
+              type="button"
+              disabled={billingActionLoading}
+              onClick={() => handleExtendDays(30)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <CalendarPlus className="w-3.5 h-3.5" />
+              <span>+30d Renew</span>
+            </button>
+
             <button
               type="button"
               onClick={() => handleOpenStorePos(store._id)}
@@ -1743,6 +1881,7 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
                     setResetNewPassword('');
                     setResetNewPin('');
                     setShowResetPassword(false);
+                    setResetCredResult(null);
                     setResetCredModal({
                       open: true,
                       userId: owner?._id || store.ownerId,
@@ -1818,6 +1957,7 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
                             setResetNewPassword('');
                             setResetNewPin('');
                             setShowResetPassword(false);
+                            setResetCredResult(null);
                             setResetCredModal({
                               open: true,
                               userId: u._id,
@@ -1957,74 +2097,145 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
             <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-sm w-full p-5 space-y-4">
               <div className="flex items-center justify-between pb-3 border-b border-slate-100">
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900">Reset Credentials</h3>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    {resetCredResult ? 'Credentials Updated' : 'Reset Credentials'}
+                  </h3>
                   <p className="text-[11px] text-slate-500">
                     {resetCredModal.userName} ({resetCredModal.userRole})
                   </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setResetCredModal(null)}
+                  onClick={() => {
+                    setResetCredModal(null);
+                    setResetCredResult(null);
+                  }}
                   className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
-              <form onSubmit={handleResetCredentialsSubmit} className="space-y-3 text-xs">
-                <div>
-                  <label className="font-semibold text-slate-700 block mb-1">
-                    New Password (min 6 chars)
-                  </label>
-                  <div className="relative">
-                    <input
-                      type={showResetPassword ? 'text' : 'password'}
-                      value={resetNewPassword}
-                      onChange={(e) => setResetNewPassword(e.target.value)}
-                      placeholder="Leave blank to keep unchanged"
-                      className="w-full pl-3 pr-9 py-2 bg-slate-50 border border-slate-200 rounded-lg font-mono focus:bg-white focus:outline-none focus:border-blue-500"
-                    />
+              {resetCredResult ? (
+                <div className="space-y-3 text-xs">
+                  <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3.5 space-y-2">
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Login ID</span>
+                      <span className="font-mono font-semibold text-blue-700">{resetCredResult.loginIdentifier}</span>
+                    </div>
+                    {resetCredResult.newPassword && (
+                      <div className="flex justify-between">
+                        <span className="text-slate-500">New Password</span>
+                        <span className="font-mono font-semibold text-slate-900">{resetCredResult.newPassword}</span>
+                      </div>
+                    )}
+                    {resetCredResult.newPin && (
+                      <div className="flex justify-between">
+                        <span className="text-slate-500">New PIN</span>
+                        <span className="font-mono font-semibold text-slate-900">{resetCredResult.newPin}</span>
+                      </div>
+                    )}
+                  </div>
+                  <div className="space-y-2">
+                    {resetCredResult.whatsappShareUrl && (
+                      <a
+                        href={resetCredResult.whatsappShareUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="w-full py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        <span>Send via WhatsApp</span>
+                      </a>
+                    )}
                     <button
                       type="button"
-                      onClick={() => setShowResetPassword(!showResetPassword)}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                      onClick={() => {
+                        const text = [
+                          `ShopPOS Credentials Updated`,
+                          `User: ${resetCredResult.userName} (${resetCredResult.userRole})`,
+                          `Login: ${resetCredResult.loginIdentifier}`,
+                          ...(resetCredResult.newPassword ? [`Password: ${resetCredResult.newPassword}`] : []),
+                          ...(resetCredResult.newPin ? [`PIN: ${resetCredResult.newPin}`] : []),
+                        ].join('\n');
+                        copyToClipboard(text, 'Updated credentials');
+                      }}
+                      className="w-full py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
                     >
-                      {showResetPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Copy Updated Credentials</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setResetCredModal(null);
+                        setResetCredResult(null);
+                      }}
+                      className="w-full py-2 border border-slate-200 text-slate-700 rounded-lg text-xs font-semibold cursor-pointer"
+                    >
+                      Done
                     </button>
                   </div>
                 </div>
+              ) : (
+                <form onSubmit={handleResetCredentialsSubmit} className="space-y-3 text-xs">
+                  <div>
+                    <label className="font-semibold text-slate-700 block mb-1">
+                      New Password (min 6 chars)
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showResetPassword ? 'text' : 'password'}
+                        value={resetNewPassword}
+                        onChange={(e) => setResetNewPassword(e.target.value)}
+                        placeholder="Leave blank to keep unchanged"
+                        className="w-full pl-3 pr-9 py-2 bg-slate-50 border border-slate-200 rounded-lg font-mono focus:bg-white focus:outline-none focus:border-blue-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowResetPassword(!showResetPassword)}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                      >
+                        {showResetPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                  </div>
 
-                <div>
-                  <label className="font-semibold text-slate-700 block mb-1">
-                    New POS PIN (4–6 digits)
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={6}
-                    value={resetNewPin}
-                    onChange={(e) => setResetNewPin(e.target.value.replace(/\D/g, ''))}
-                    placeholder="Leave blank to keep unchanged"
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg font-mono focus:bg-white focus:outline-none focus:border-blue-500"
-                  />
-                </div>
+                  <div>
+                    <label className="font-semibold text-slate-700 block mb-1">
+                      New POS PIN (4–6 digits)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={6}
+                      value={resetNewPin}
+                      onChange={(e) => setResetNewPin(e.target.value.replace(/\D/g, ''))}
+                      placeholder="Leave blank to keep unchanged"
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg font-mono focus:bg-white focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
 
-                <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
-                  <button
-                    type="button"
-                    onClick={() => setResetCredModal(null)}
-                    className="px-3.5 py-2 border border-slate-200 rounded-lg text-slate-600 font-semibold cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={resettingCreds}
-                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-lg font-semibold cursor-pointer"
-                  >
-                    {resettingCreds ? 'Updating...' : 'Save Reset'}
-                  </button>
-                </div>
-              </form>
+                  <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setResetCredModal(null);
+                        setResetCredResult(null);
+                      }}
+                      className="px-3.5 py-2 border border-slate-200 rounded-lg text-slate-600 font-semibold cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={resettingCreds}
+                      className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-lg font-semibold cursor-pointer"
+                    >
+                      {resettingCreds ? 'Updating...' : 'Save Reset'}
+                    </button>
+                  </div>
+                </form>
+              )}
             </div>
           </div>
         )}
@@ -2272,191 +2483,371 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
         </button>
       </div>
 
-      {/* Filters */}
-      <div className="bg-white border border-slate-200/80 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="relative flex-1 min-w-[200px]">
-          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={localSearch}
-            onChange={(e) => setLocalSearch(e.target.value)}
-            placeholder="Filter by shop name, owner, or phone..."
-            className="w-full pl-9 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-blue-500"
-          />
+      {/* Subscription Health Tabs + Filters */}
+      <div className="space-y-2.5">
+        <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-xs font-medium overflow-x-auto">
+          {[
+            { id: 'all', label: `All (${storesSummary.total})` },
+            {
+              id: 'needs_renewal',
+              label: `Needs Renewal (${storesSummary.expiringSoon + storesSummary.expired})`,
+              warn: storesSummary.expiringSoon + storesSummary.expired > 0,
+            },
+            { id: 'expiring_soon', label: `Expiring ≤7d (${storesSummary.expiringSoon})` },
+            { id: 'expired', label: `Expired (${storesSummary.expired})` },
+            { id: 'paid_active', label: `Paid Active (${storesSummary.paidActive})` },
+            { id: 'free', label: `Free (${storesSummary.free})` },
+          ].map((tab) => {
+            const active = healthFilter === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  setHealthFilter(tab.id);
+                  onHealthFilterChange?.(tab.id);
+                }}
+                className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-white text-slate-900 font-semibold shadow-2xs'
+                    : tab.warn
+                      ? 'text-rose-700 hover:text-rose-900'
+                      : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
         </div>
-        <div className="flex items-center gap-2 overflow-x-auto">
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-700 focus:outline-none"
-          >
-            <option value="all">All Status</option>
-            <option value="active">Active</option>
-            <option value="suspended">Suspended</option>
-          </select>
-          <select
-            value={typeFilter}
-            onChange={(e) => setTypeFilter(e.target.value)}
-            className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-700 focus:outline-none"
-          >
-            <option value="all">All Categories</option>
-            <option value="grocery">Grocery</option>
-            <option value="fashion">Fashion</option>
-            <option value="electronics">Electronics</option>
-            <option value="pharmacy">Pharmacy</option>
-            <option value="restaurant">Restaurant</option>
-            <option value="general">General</option>
-          </select>
-          <select
-            value={planFilter}
-            onChange={(e) => setPlanFilter(e.target.value)}
-            className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-700 focus:outline-none"
-          >
-            <option value="all">All Plans</option>
-            <option value="free">Free</option>
-            <option value="standard">Standard</option>
-          </select>
+
+        <div className="bg-white border border-slate-200/80 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="relative flex-1 min-w-[200px]">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={localSearch}
+              onChange={(e) => setLocalSearch(e.target.value)}
+              placeholder="Filter by shop name, owner, or phone..."
+              className="w-full pl-9 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-blue-500"
+            />
+          </div>
+          <div className="flex items-center gap-2 overflow-x-auto">
+            <select
+              value={statusFilter}
+              onChange={(e) => {
+                setStatusFilter(e.target.value);
+                onStatusFilterChange?.(e.target.value);
+              }}
+              className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-700 focus:outline-none"
+            >
+              <option value="all">All Status</option>
+              <option value="active">Active</option>
+              <option value="suspended">Suspended</option>
+            </select>
+            <select
+              value={typeFilter}
+              onChange={(e) => setTypeFilter(e.target.value)}
+              className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-700 focus:outline-none"
+            >
+              <option value="all">All Categories</option>
+              <option value="grocery">Grocery</option>
+              <option value="fashion">Fashion</option>
+              <option value="electronics">Electronics</option>
+              <option value="pharmacy">Pharmacy</option>
+              <option value="restaurant">Restaurant</option>
+              <option value="general">General</option>
+            </select>
+            <select
+              value={planFilter}
+              onChange={(e) => setPlanFilter(e.target.value)}
+              className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-700 focus:outline-none"
+            >
+              <option value="all">All Plans</option>
+              <option value="free">Free</option>
+              <option value="standard">Standard</option>
+            </select>
+            <button
+              type="button"
+              onClick={fetchStores}
+              disabled={loading}
+              className="p-1.5 bg-white border border-slate-200 rounded-lg text-slate-500 hover:text-slate-800 cursor-pointer"
+              title="Refresh"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-blue-600' : ''}`} />
+            </button>
+          </div>
         </div>
       </div>
 
       {/* Stores Table */}
       {loading ? (
-        <div className="p-12 text-center text-slate-400 text-xs">Loading shops...</div>
+        <div className="bg-white border border-slate-200/80 rounded-xl divide-y divide-slate-100">
+          {[0, 1, 2, 3, 4].map((i) => (
+            <div key={i} className="px-4 py-3.5 flex items-center justify-between gap-4 animate-pulse">
+              <div className="space-y-1.5">
+                <div className="h-3.5 w-36 bg-slate-100 rounded" />
+                <div className="h-3 w-48 bg-slate-100 rounded" />
+              </div>
+              <div className="h-7 w-44 bg-slate-100 rounded-lg" />
+            </div>
+          ))}
+        </div>
       ) : stores.length === 0 ? (
         <div className="bg-white border border-slate-200/80 rounded-xl p-10 text-center space-y-3">
           <Store className="w-8 h-8 text-slate-300 mx-auto" />
           <h2 className="text-sm font-semibold text-slate-800">No Shops Found</h2>
           <p className="text-xs text-slate-500 max-w-sm mx-auto">
-            {combinedSearch || statusFilter !== 'all' || typeFilter !== 'all'
+            {combinedSearch || statusFilter !== 'all' || typeFilter !== 'all' || healthFilter !== 'all' || planFilter !== 'all'
               ? 'No stores match your current search and filters.'
               : 'Create your first shop with owner login credentials.'}
           </p>
+          {(combinedSearch || statusFilter !== 'all' || typeFilter !== 'all' || healthFilter !== 'all' || planFilter !== 'all') && (
+            <button
+              type="button"
+              onClick={() => {
+                setLocalSearch('');
+                setStatusFilter('all');
+                setTypeFilter('all');
+                setPlanFilter('all');
+                setHealthFilter('all');
+                onHealthFilterChange?.('all');
+                onStatusFilterChange?.('all');
+              }}
+              className="px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold cursor-pointer"
+            >
+              Reset Filters
+            </button>
+          )}
         </div>
       ) : (
         <div className="bg-white border border-slate-200/80 rounded-xl overflow-hidden">
           <div className="md:hidden divide-y divide-slate-100">
-            {stores.map((s) => (
-              <div key={s._id} className="p-4 space-y-2.5">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <h3 className="font-semibold text-slate-900 text-sm">{s.name}</h3>
-                    <p className="text-[11px] text-slate-500">
-                      {s.branch || 'Main Branch'} · {s.ownerName || 'Owner'} ·{' '}
-                      <span className="font-mono">{s.phone}</span>
-                    </p>
+            {stores.map((s) => {
+              const waHref = buildShopWhatsappHref(s);
+              const isRowBusy = rowExtendingId === s._id;
+              const usage = s.usageSummary;
+              return (
+                <div key={s._id} className="p-4 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <h3 className="font-semibold text-slate-900 text-sm truncate">{s.name}</h3>
+                      <p className="text-[11px] text-slate-500">
+                        {s.branch || 'Main Branch'} · {s.ownerName || 'Owner'} ·{' '}
+                        <span className="font-mono">{s.phone}</span>
+                      </p>
+                    </div>
+                    <span
+                      className={`text-[11px] font-semibold shrink-0 ${
+                        s.status === 'active' ? 'text-emerald-700' : 'text-rose-600'
+                      }`}
+                    >
+                      {s.status === 'active' ? 'Active' : 'Suspended'}
+                    </span>
                   </div>
-                  <span
-                    className={`text-[11px] font-semibold shrink-0 ${
-                      s.status === 'active' ? 'text-emerald-700' : 'text-rose-600'
-                    }`}
-                  >
-                    {s.status === 'active' ? 'Active' : 'Suspended'}
-                  </span>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
+                    <div>
+                      <span className="font-semibold text-slate-800">{s.subscription?.plan || 'Free'}</span>
+                      {s.subscriptionHealth === 'expired' && (
+                        <span className="ml-1.5 text-rose-600 font-semibold">· Expired</span>
+                      )}
+                      {s.subscriptionHealth === 'expiring_soon' && (
+                        <span className="ml-1.5 text-amber-600 font-semibold">
+                          · {Math.max(1, s.daysRemaining || 1)}d left
+                        </span>
+                      )}
+                      {s.subscriptionHealth === 'healthy' && typeof s.daysRemaining === 'number' && (
+                        <span className="ml-1.5 text-slate-500">· {s.daysRemaining}d left</span>
+                      )}
+                    </div>
+                    {usage && (
+                      <span className="text-slate-500">
+                        P {usage.productsCount}/{usage.productLimit === -1 ? '∞' : usage.productLimit} · S{' '}
+                        {usage.monthlySalesCount}/{usage.monthlySalesLimit === -1 ? '∞' : usage.monthlySalesLimit}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedShopId(s._id)}
+                      className="flex-1 py-1.5 px-2.5 text-xs font-semibold text-white bg-blue-600 rounded-lg cursor-pointer"
+                    >
+                      Manage
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(rowExtendingId)}
+                      onClick={() => handleQuickExtendRow(s)}
+                      className="px-2.5 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 rounded-lg cursor-pointer disabled:opacity-50"
+                    >
+                      {isRowBusy ? '...' : '+30d'}
+                    </button>
+                    {waHref && (
+                      <a
+                        href={waHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-2.5 py-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg inline-flex items-center gap-1"
+                      >
+                        <MessageCircle className="w-3 h-3" />
+                        <span>WA</span>
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleOpenStorePos(s._id)}
+                      className="px-2.5 py-1.5 text-xs font-semibold text-slate-700 border border-slate-200 rounded-lg cursor-pointer"
+                    >
+                      POS
+                    </button>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedShopId(s._id)}
-                    className="flex-1 py-1.5 text-xs font-semibold text-white bg-blue-600 rounded-lg cursor-pointer"
-                  >
-                    Manage
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleOpenStorePos(s._id)}
-                    className="px-3 py-1.5 text-xs font-semibold text-slate-700 border border-slate-200 rounded-lg cursor-pointer"
-                  >
-                    POS
-                  </button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 border-b border-slate-200/80 text-slate-500 font-medium text-[11px]">
                 <tr>
-                  <th className="py-3 px-4">Shop & Branch</th>
-                  <th className="py-3 px-4">Owner & Login Phone</th>
-                  <th className="py-3 px-4">Category</th>
-                  <th className="py-3 px-4">Plan</th>
-                  <th className="py-3 px-4">Status</th>
-                  <th className="py-3 px-4 text-right">Actions</th>
+                  <th className="py-2.5 px-4">Shop & Branch</th>
+                  <th className="py-2.5 px-3">Owner & Phone</th>
+                  <th className="py-2.5 px-3">Plan & Validity</th>
+                  <th className="py-2.5 px-3">Usage / Quota</th>
+                  <th className="py-2.5 px-3">Status</th>
+                  <th className="py-2.5 px-4 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {stores.map((s) => (
-                  <tr
-                    key={s._id}
-                    onClick={() => setSelectedShopId(s._id)}
-                    className="hover:bg-slate-50/80 cursor-pointer transition-colors"
-                  >
-                    <td className="py-3.5 px-4">
-                      <div className="font-semibold text-slate-900">{s.name}</div>
-                      <div className="text-[11px] text-slate-500">{s.branch || 'Main Branch'}</div>
-                    </td>
-                    <td className="py-3.5 px-4">
-                      <div className="font-medium text-slate-800">{s.ownerName || 'Owner'}</div>
-                      <div className="text-[11px] font-mono text-slate-500">{s.phone}</div>
-                    </td>
-                    <td className="py-3.5 px-4 capitalize text-slate-600">{s.storeType || 'grocery'}</td>
-                    <td className="py-3.5 px-4 font-semibold text-slate-800">
-                      {s.subscription?.plan || 'Free'}
-                    </td>
-                    <td className="py-3.5 px-4">
-                      <span
-                        className={`font-semibold ${
-                          s.status === 'active' ? 'text-emerald-700' : 'text-rose-600'
-                        }`}
-                      >
-                        {s.status === 'active' ? 'Active' : 'Suspended'}
-                      </span>
-                    </td>
-                    <td className="py-3.5 px-4 text-right" onClick={(e) => e.stopPropagation()}>
-                      <div className="flex items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDrawerTab('billing');
-                            setSelectedShopId(s._id);
-                          }}
-                          className="px-2.5 py-1 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
-                        >
-                          Subscription
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDrawerTab('overview');
-                            setSelectedShopId(s._id);
-                          }}
-                          className="px-2.5 py-1 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg cursor-pointer"
-                        >
-                          Manage
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleOpenStorePos(s._id)}
-                          className="px-2.5 py-1 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg cursor-pointer"
-                        >
-                          POS
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleToggleSuspend(s)}
-                          className={`px-2 py-1 text-xs font-medium rounded-lg cursor-pointer ${
-                            s.status === 'active'
-                              ? 'text-rose-600 hover:bg-rose-50'
-                              : 'text-emerald-700 hover:bg-emerald-50'
+                {stores.map((s) => {
+                  const waHref = buildShopWhatsappHref(s);
+                  const isRowBusy = rowExtendingId === s._id;
+                  const usage = s.usageSummary;
+                  const prodNear =
+                    usage && usage.productLimit > 0 && usage.productsCount / usage.productLimit >= 0.85;
+                  const salesNear =
+                    usage && usage.monthlySalesLimit > 0 && usage.monthlySalesCount / usage.monthlySalesLimit >= 0.85;
+
+                  return (
+                    <tr
+                      key={s._id}
+                      onClick={() => setSelectedShopId(s._id)}
+                      className="h-11 hover:bg-slate-50/80 cursor-pointer transition-colors"
+                    >
+                      <td className="py-2.5 px-4">
+                        <div className="font-semibold text-slate-900">{s.name}</div>
+                        <div className="text-[11px] text-slate-500 capitalize">
+                          {s.branch || 'Main Branch'} · {s.storeType || 'grocery'}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <div className="font-medium text-slate-800">{s.ownerName || 'Owner'}</div>
+                        <div className="text-[11px] font-mono tabular-nums text-slate-500">{s.phone}</div>
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <div className="font-semibold text-slate-800">{s.subscription?.plan || 'Free'}</div>
+                        <div
+                          className={`text-[11px] font-mono tabular-nums ${
+                            s.subscriptionHealth === 'expired'
+                              ? 'text-rose-600 font-semibold'
+                              : s.subscriptionHealth === 'expiring_soon'
+                                ? 'text-amber-600 font-semibold'
+                                : 'text-slate-500'
                           }`}
                         >
-                          {s.status === 'active' ? 'Suspend' : 'Activate'}
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                          {s.subscriptionHealth === 'expired'
+                            ? typeof s.daysRemaining === 'number' && s.daysRemaining < 0
+                              ? `Expired ${Math.abs(s.daysRemaining)}d ago`
+                              : 'Expired'
+                            : s.subscriptionHealth === 'expiring_soon'
+                              ? `${Math.max(1, s.daysRemaining || 1)}d remaining`
+                              : s.subscriptionHealth === 'healthy' && typeof s.daysRemaining === 'number'
+                                ? `${s.daysRemaining}d remaining`
+                                : 'No expiry'}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3 font-mono tabular-nums text-[11px]">
+                        {usage ? (
+                          <div className="space-y-0.5">
+                            <div className={prodNear ? 'text-rose-600 font-semibold' : 'text-slate-700'}>
+                              Prod: {usage.productsCount}/{usage.productLimit === -1 ? '∞' : usage.productLimit}
+                            </div>
+                            <div className={salesNear ? 'text-rose-600 font-semibold' : 'text-slate-500'}>
+                              Sales: {usage.monthlySalesCount}/{usage.monthlySalesLimit === -1 ? '∞' : usage.monthlySalesLimit}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <span
+                          className={`font-semibold ${
+                            s.status === 'active' ? 'text-emerald-700' : 'text-rose-600'
+                          }`}
+                        >
+                          {s.status === 'active' ? 'Active' : 'Suspended'}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-4 text-right" onClick={(e) => e.stopPropagation()}>
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            disabled={Boolean(rowExtendingId)}
+                            onClick={() => handleQuickExtendRow(s)}
+                            title="Quick extend or activate Standard +30 days"
+                            className="px-2 py-1 text-[11px] font-semibold font-mono text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                          >
+                            {isRowBusy ? '...' : '+30d'}
+                          </button>
+                          {waHref && (
+                            <a
+                              href={waHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title="Send WhatsApp message or renewal reminder"
+                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200/80 rounded-lg whitespace-nowrap"
+                            >
+                              <MessageCircle className="w-3 h-3" />
+                              <span>WA</span>
+                            </a>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDrawerTab('overview');
+                              setSelectedShopId(s._id);
+                            }}
+                            className="px-2.5 py-1 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+                          >
+                            Manage
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenStorePos(s._id)}
+                            className="px-2 py-1 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg cursor-pointer"
+                          >
+                            POS
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleSuspend(s)}
+                            className={`px-2 py-1 text-xs font-medium rounded-lg cursor-pointer ${
+                              s.status === 'active'
+                                ? 'text-rose-600 hover:bg-rose-50'
+                                : 'text-emerald-700 hover:bg-emerald-50'
+                            }`}
+                          >
+                            {s.status === 'active' ? 'Suspend' : 'Activate'}
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -2696,6 +3087,17 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
             </div>
 
             <div className="space-y-2">
+              {createdWhatsappUrl && (
+                <a
+                  href={createdWhatsappUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  <span>Send via WhatsApp</span>
+                </a>
+              )}
               <button
                 type="button"
                 onClick={copyFullCredentials}
@@ -2709,6 +3111,7 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
                 onClick={() => {
                   setCredentialsModalOpen(false);
                   setCreatedCredentials(null);
+                  setCreatedWhatsappUrl('');
                 }}
                 className="w-full py-2 border border-slate-200 text-slate-700 rounded-lg text-xs font-semibold cursor-pointer"
               >

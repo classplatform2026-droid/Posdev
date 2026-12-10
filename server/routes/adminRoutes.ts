@@ -8,6 +8,7 @@ import {
   PaymentsRepo,
   SupportRepo,
   AccountRequestsRepo,
+  LandingVisitorsRepo,
   NoticesRepo,
   PlatformSettingsRepo,
   SYSTEM_FEATURE_DEFINITIONS,
@@ -21,6 +22,99 @@ export const adminRouter = Router();
 
 adminRouter.use(authenticateToken as any, requireAdmin as any);
 
+type StoreSubscriptionHealth = 'healthy' | 'expiring_soon' | 'expired' | 'free';
+
+function getDhakaMonthKey(dateInput?: string | Date): string | null {
+  try {
+    const dt = dateInput ? new Date(dateInput) : new Date();
+    if (isNaN(dt.getTime())) return null;
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Dhaka',
+      year: 'numeric',
+      month: '2-digit',
+    })
+      .format(dt)
+      .slice(0, 7);
+  } catch {
+    return null;
+  }
+}
+
+function getPreviousDhakaMonthKey(currentMonthKey: string): string {
+  const [yearStr, monthStr] = currentMonthKey.split('-');
+  const y = Number(yearStr) || new Date().getFullYear();
+  const m = Number(monthStr) || 1;
+  if (m <= 1) return `${y - 1}-12`;
+  return `${y}-${String(m - 1).padStart(2, '0')}`;
+}
+
+function toWhatsappDigits(rawPhone?: string): string {
+  const ascii = normalizeRequestPhone(String(rawPhone || ''));
+  const digits = ascii.replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('880') && digits.length >= 13) return digits;
+  if (digits.startsWith('01') && digits.length === 11) return `88${digits}`;
+  if (digits.startsWith('1') && digits.length === 10) return `880${digits}`;
+  return digits;
+}
+
+function buildRenewalWhatsappUrl(params: {
+  phone?: string;
+  ownerName?: string;
+  shopName: string;
+  plan?: string;
+  daysRemaining: number | null;
+  subscriptionHealth: StoreSubscriptionHealth;
+}): string {
+  const waDigits = toWhatsappDigits(params.phone);
+  if (!waDigits) return '';
+  const greetingName = params.ownerName || params.shopName;
+  const msg =
+    params.subscriptionHealth === 'expired'
+      ? `আসসালামু আলাইকুম ${greetingName},\nআপনার "${params.shopName}" দোকানের ShopPOS সাবস্ক্রিপশন মেয়াদ শেষ হয়ে গেছে। নিরবচ্ছিন্ন POS ও ড্যাশবোর্ড সেবা চালু রাখতে অনুগ্রহ করে রিনিউ করুন। প্রয়োজনে এই নম্বরে রিপ্লাই দিন।`
+      : `আসসালামু আলাইকুম ${greetingName},\nআপনার "${params.shopName}" দোকানের ShopPOS (${params.plan || 'Standard'} প্ল্যান) সাবস্ক্রিপশনের মেয়াদ ${Math.max(1, params.daysRemaining || 1)} দিনের মধ্যে শেষ হতে যাচ্ছে। ঝামেলাহীনভাবে সেবা চালু রাখতে সময়মতো রিনিউ করুন।`;
+  return `https://wa.me/${waDigits}?text=${encodeURIComponent(msg)}`;
+}
+
+function computeStoreSubscriptionHealth(
+  store: any,
+  nowMs = Date.now()
+): { subscriptionHealth: StoreSubscriptionHealth; daysRemaining: number | null } {
+  const sub = store?.subscription || {};
+  const plan = String(sub.plan || 'Free');
+  const planLower = plan.toLowerCase();
+  const subStatus = String(sub.subscriptionStatus || sub.status || 'active').toLowerCase();
+  const expiryMs = sub.expiryDate ? new Date(sub.expiryDate).getTime() : 0;
+  const hasValidExpiry = !isNaN(expiryMs) && expiryMs > 0;
+
+  if (subStatus === 'expired' || subStatus === 'cancelled' || (hasValidExpiry && expiryMs <= nowMs)) {
+    const days = hasValidExpiry ? Math.ceil((expiryMs - nowMs) / 86400000) : 0;
+    return {
+      subscriptionHealth: 'expired',
+      daysRemaining: days <= 0 ? days : 0,
+    };
+  }
+
+  if (planLower !== 'free') {
+    if (hasValidExpiry) {
+      const days = Math.ceil((expiryMs - nowMs) / 86400000);
+      return {
+        subscriptionHealth: days <= 7 ? 'expiring_soon' : 'healthy',
+        daysRemaining: days,
+      };
+    }
+    return {
+      subscriptionHealth: 'healthy',
+      daysRemaining: null,
+    };
+  }
+
+  return {
+    subscriptionHealth: 'free',
+    daysRemaining: null,
+  };
+}
+
 adminRouter.get('/metrics', async (_req: AuthRequest, res: Response) => {
   try {
     const data = await cache.getOrSet('admin:metrics', async () => {
@@ -28,6 +122,11 @@ adminRouter.get('/metrics', async (_req: AuthRequest, res: Response) => {
       const payments = await PaymentsRepo.getAll();
       const supportTickets = await SupportRepo.getAll();
       const accountRequests = await AccountRequestsRepo.getAll();
+      const landingVisitors = await LandingVisitorsRepo.getAll(2000);
+
+      const ownerIds = [...new Set(stores.map((s) => s.ownerId).filter(Boolean))];
+      const owners = await UsersRepo.findByIds(ownerIds);
+      const ownerMap = new Map(owners.map((o) => [o._id, o]));
 
       const pendingPayments = payments.filter((p) => p.status === 'pending');
       const approvedPayments = payments.filter((p) => p.status === 'approved');
@@ -38,61 +137,140 @@ adminRouter.get('/metrics', async (_req: AuthRequest, res: Response) => {
       const activeCount = stores.filter((s) => s.status === 'active').length;
       const suspendedCount = stores.filter((s) => s.status === 'suspended').length;
 
-      const totalShopsActual = stores.length;
-      const activeShopsActual = activeCount;
+      const nowMs = Date.now();
+      const nowMonthKey = getDhakaMonthKey(new Date(nowMs)) || '';
+      const prevMonthKey = nowMonthKey ? getPreviousDhakaMonthKey(nowMonthKey) : '';
 
-      const nowMonthKey = new Intl.DateTimeFormat('en-CA', {
-        timeZone: 'Asia/Dhaka',
-        year: 'numeric',
-        month: '2-digit',
-      })
-        .format(new Date())
-        .slice(0, 7);
+      let paidActiveShops = 0;
+      let freeShops = 0;
+      let expiringSoonCount = 0;
+      let expiredCount = 0;
+      let thisMonthNewShops = 0;
+      let prevMonthNewShops = 0;
+
+      const renewalCandidates: Array<{
+        id: string;
+        _id: string;
+        name: string;
+        branch: string;
+        ownerName: string;
+        phone: string;
+        whatsappPhone: string;
+        whatsappUrl: string;
+        plan: string;
+        status: string;
+        expiryDate?: string;
+        daysRemaining: number | null;
+        subscriptionHealth: StoreSubscriptionHealth;
+      }> = [];
+
+      stores.forEach((st) => {
+        const owner = st.ownerId ? ownerMap.get(st.ownerId) : null;
+        const ownerName = owner?.name || 'Store Owner';
+        const contactPhone = owner?.phone || st.phone || '';
+        const { subscriptionHealth, daysRemaining } = computeStoreSubscriptionHealth(st, nowMs);
+
+        if (subscriptionHealth === 'free') {
+          freeShops += 1;
+        } else if (subscriptionHealth === 'expired') {
+          expiredCount += 1;
+        } else if (subscriptionHealth === 'expiring_soon') {
+          paidActiveShops += 1;
+          expiringSoonCount += 1;
+        } else {
+          paidActiveShops += 1;
+        }
+
+        const createdMonth = st.createdAt ? getDhakaMonthKey(st.createdAt) : null;
+        if (createdMonth === nowMonthKey) thisMonthNewShops += 1;
+        else if (createdMonth === prevMonthKey) prevMonthNewShops += 1;
+
+        if (subscriptionHealth === 'expiring_soon' || subscriptionHealth === 'expired') {
+          renewalCandidates.push({
+            id: st._id,
+            _id: st._id,
+            name: st.name,
+            branch: st.branch || 'Main Branch',
+            ownerName,
+            phone: contactPhone,
+            whatsappPhone: toWhatsappDigits(contactPhone),
+            whatsappUrl: buildRenewalWhatsappUrl({
+              phone: contactPhone,
+              ownerName,
+              shopName: st.name,
+              plan: st.subscription?.plan || 'Standard',
+              daysRemaining,
+              subscriptionHealth,
+            }),
+            plan: st.subscription?.plan || 'Standard',
+            status: st.status,
+            expiryDate: st.subscription?.expiryDate,
+            daysRemaining,
+            subscriptionHealth,
+          });
+        }
+      });
+
+      // Sort renewal queue: expired first (most recent / least negative), then expiring soonest
+      renewalCandidates.sort((a, b) => {
+        if (a.subscriptionHealth !== b.subscriptionHealth) {
+          return a.subscriptionHealth === 'expired' ? -1 : 1;
+        }
+        return (a.daysRemaining ?? 999) - (b.daysRemaining ?? 999);
+      });
 
       const totalRevenue = approvedPayments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-      const monthlyRevenue = approvedPayments
-        .filter((p) => {
-          const dt = p.approvedAt || p.submittedAt;
-          if (!dt) return false;
-          try {
-            const parsed = new Date(dt);
-            if (isNaN(parsed.getTime())) return false;
-            const monthKey = new Intl.DateTimeFormat('en-CA', {
-              timeZone: 'Asia/Dhaka',
-              year: 'numeric',
-              month: '2-digit',
-            })
-              .format(parsed)
-              .slice(0, 7);
-            return monthKey === nowMonthKey;
-          } catch {
-            return false;
-          }
-        })
-        .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-      const pendingPaymentsCount = pendingPayments.length;
+      let monthlyRevenue = 0;
+      let prevMonthRevenue = 0;
 
-      const recentShopsRaw = stores.slice(0, 5);
-      const ownerIds = [...new Set(recentShopsRaw.map((s) => s.ownerId).filter(Boolean))];
-      const owners = await UsersRepo.findByIds(ownerIds);
-      const ownerMap = new Map(owners.map((o) => [o._id, o]));
+      approvedPayments.forEach((p) => {
+        const dt = p.approvedAt || p.submittedAt;
+        const mKey = dt ? getDhakaMonthKey(dt) : null;
+        if (!mKey) return;
+        if (mKey === nowMonthKey) monthlyRevenue += Number(p.amount) || 0;
+        else if (mKey === prevMonthKey) prevMonthRevenue += Number(p.amount) || 0;
+      });
+
+      const totalShopsGrowth =
+        thisMonthNewShops > 0
+          ? `+${thisMonthNewShops} this month`
+          : prevMonthNewShops > 0
+            ? `${prevMonthNewShops} last month`
+            : 'No new shops this month';
+
+      let monthlyRevenueGrowth = '৳ 0 vs last month';
+      if (prevMonthRevenue > 0) {
+        const pct = Math.round(((monthlyRevenue - prevMonthRevenue) / prevMonthRevenue) * 100);
+        monthlyRevenueGrowth = `${pct >= 0 ? '+' : ''}${pct}% vs last month`;
+      } else if (monthlyRevenue > 0) {
+        monthlyRevenueGrowth = `+৳ ${monthlyRevenue.toLocaleString()} this month`;
+      }
+
+      const pendingPaymentsCount = pendingPayments.length;
+      const recentShopsRaw = [...stores]
+        .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime())
+        .slice(0, 5);
 
       const recentShops = recentShopsRaw.map((st) => {
         const owner = st.ownerId ? ownerMap.get(st.ownerId) : null;
+        const { subscriptionHealth, daysRemaining } = computeStoreSubscriptionHealth(st, nowMs);
         return {
           id: st._id,
           name: st.name,
           owner: owner?.name || 'Store Owner',
           plan: st.subscription?.plan || 'Free',
           status: st.status,
+          subscriptionHealth,
+          daysRemaining,
           created: st.createdAt
             ? new Date(st.createdAt).toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' })
-            : 'Oct 02, 2026',
+            : 'N/A',
         };
       });
 
       const pendingList = pendingPayments.slice(0, 5).map((p) => ({
         id: p._id,
+        storeId: p.storeId,
         shop: p.storeName || 'Shop',
         amount: `৳ ${p.amount}`,
         rawAmount: p.amount,
@@ -102,28 +280,61 @@ adminRouter.get('/metrics', async (_req: AuthRequest, res: Response) => {
         transactionId: p.transactionId,
       }));
 
+      const todayDateKey = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Dhaka',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(new Date(nowMs));
+
+      const visitorsTodayCount = landingVisitors.filter((v) => {
+        try {
+          const dKey = new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Asia/Dhaka',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+          }).format(new Date(v.lastActiveAt || v.firstSeenAt));
+          return dKey === todayDateKey;
+        } catch {
+          return false;
+        }
+      }).length;
+      const convertedVisitorsCount = landingVisitors.filter((v) => Boolean(v.convertedRequestId)).length;
+
       return {
         success: true,
         stats: {
-          totalShops: totalShopsActual,
-          totalShopsActual,
-          totalShopsGrowth: '+8.4%',
-          activeShops: activeShopsActual,
-          activeShopsActual,
-          activeShopsGrowth: '+6.2%',
+          totalShops: stores.length,
+          totalShopsActual: stores.length,
+          totalShopsGrowth,
+          thisMonthNewShops,
+          activeShops: activeCount,
+          activeShopsActual: activeCount,
+          activeShopsGrowth: `${paidActiveShops} paid · ${freeShops} free`,
+          paidActiveShops,
+          freeShops,
+          expiringSoonCount,
+          expiredCount,
+          renewalAlertsCount: expiringSoonCount + expiredCount,
           suspendedShops: suspendedCount,
           monthlyRevenue,
+          prevMonthRevenue,
           totalRevenue,
           monthlyRevenueFormatted: `৳ ${monthlyRevenue.toLocaleString()}`,
-          monthlyRevenueGrowth: '+12.9%',
+          monthlyRevenueGrowth,
           pendingPayments: pendingPaymentsCount,
           pendingLabel: pendingPaymentsCount > 0 ? 'Needs review' : 'All clear',
           openTickets: openTicketsCount,
           pendingAccountRequests: pendingRequestsCount,
+          visitorsTodayCount,
+          totalVisitorsCount: landingVisitors.length,
+          convertedVisitorsCount,
         },
         recentShops,
         pendingPayments: pendingList,
         pendingAccountRequestsList: pendingRequests.slice(0, 5),
+        renewalQueue: renewalCandidates.slice(0, 12),
       };
     }, 30000);
 
@@ -152,19 +363,42 @@ adminRouter.post('/system/cache-clear', async (_req: AuthRequest, res: Response)
 
 adminRouter.get('/stores', async (req: AuthRequest, res: Response) => {
   try {
-    const { status, type, plan, search } = req.query;
+    const { status, type, plan, health, search } = req.query;
     const enriched = await cache.getOrSet('admin:stores:enriched', async () => {
-      const stores = await StoreRepo.getAllStores();
+      const [stores, usageByStore] = await Promise.all([
+        StoreRepo.getAllStores(),
+        StoreRepo.getAdminUsageCountsByStore(),
+      ]);
       const ownerIds = [...new Set(stores.map((s) => s.ownerId).filter(Boolean))];
       const owners = await UsersRepo.findByIds(ownerIds);
       const ownerMap = new Map(owners.map((o) => [o._id, o]));
+      const nowMs = Date.now();
 
       return stores.map((s) => {
         const owner = s.ownerId ? ownerMap.get(s.ownerId) : null;
+        const ownerName = owner?.name || 'Shop Owner';
+        const contactPhone = owner?.phone || s.phone || '';
+        const { subscriptionHealth, daysRemaining } = computeStoreSubscriptionHealth(s, nowMs);
+        const sub = (s.subscription || {}) as any;
+        const isStd = (sub.plan || '').toLowerCase() === 'standard';
+        const usage = usageByStore[s._id] || { productsCount: 0, monthlySalesCount: 0, staffCount: 1 };
+
         return {
           ...s,
-          ownerName: owner?.name || 'Shop Owner',
+          ownerName,
           ownerEmail: owner?.email || '',
+          ownerPhone: contactPhone,
+          whatsappPhone: toWhatsappDigits(contactPhone),
+          subscriptionHealth,
+          daysRemaining,
+          usageSummary: {
+            productsCount: usage.productsCount,
+            productLimit: sub.productLimit ?? (isStd ? 500 : 120),
+            monthlySalesCount: usage.monthlySalesCount,
+            monthlySalesLimit: sub.monthlySalesLimit ?? (isStd ? -1 : 360),
+            staffCount: Math.max(1, usage.staffCount),
+            staffLimit: sub.staffLimit ?? (isStd ? 15 : 10),
+          },
         };
       });
     }, 45000);
@@ -172,12 +406,14 @@ adminRouter.get('/stores', async (req: AuthRequest, res: Response) => {
     let filtered = enriched;
     if (search && typeof search === 'string' && search.trim() !== '') {
       const q = search.trim().toLowerCase();
+      const qDigits = q.replace(/\D/g, '');
       filtered = filtered.filter(
         (s) =>
           s.name.toLowerCase().includes(q) ||
           s.ownerName.toLowerCase().includes(q) ||
           (s.branch && s.branch.toLowerCase().includes(q)) ||
-          s.phone.includes(q)
+          s.phone.includes(q) ||
+          (qDigits && (s.whatsappPhone || '').includes(qDigits))
       );
     }
 
@@ -196,10 +432,42 @@ adminRouter.get('/stores', async (req: AuthRequest, res: Response) => {
       });
     }
 
+    if (health && health !== 'all') {
+      const h = String(health).toLowerCase();
+      filtered = filtered.filter((s) => {
+        if (h === 'needs_renewal') {
+          return s.subscriptionHealth === 'expiring_soon' || s.subscriptionHealth === 'expired';
+        }
+        if (h === 'paid_active') {
+          return s.subscriptionHealth === 'healthy' || s.subscriptionHealth === 'expiring_soon';
+        }
+        return s.subscriptionHealth === h;
+      });
+      if (h === 'needs_renewal' || h === 'expiring_soon' || h === 'expired') {
+        filtered = [...filtered].sort((a, b) => {
+          if (a.subscriptionHealth !== b.subscriptionHealth) {
+            return a.subscriptionHealth === 'expired' ? -1 : 1;
+          }
+          return (a.daysRemaining ?? 999) - (b.daysRemaining ?? 999);
+        });
+      }
+    }
+
+    const summary = {
+      total: enriched.length,
+      active: enriched.filter((s) => s.status === 'active').length,
+      suspended: enriched.filter((s) => s.status === 'suspended').length,
+      expiringSoon: enriched.filter((s) => s.subscriptionHealth === 'expiring_soon').length,
+      expired: enriched.filter((s) => s.subscriptionHealth === 'expired').length,
+      paidActive: enriched.filter((s) => s.subscriptionHealth === 'healthy' || s.subscriptionHealth === 'expiring_soon').length,
+      free: enriched.filter((s) => s.subscriptionHealth === 'free').length,
+    };
+
     return res.json({
       success: true,
       total: enriched.length,
       count: filtered.length,
+      summary,
       stores: filtered,
     });
   } catch {
@@ -312,11 +580,17 @@ adminRouter.post('/stores', async (req: AuthRequest, res: Response) => {
 
     cache.invalidateStores();
 
+    const waDigits = toWhatsappDigits(result.owner.phone);
+    const waShareMsg = encodeURIComponent(
+      `আসসালামু আলাইকুম ${result.owner.name},\nআপনার "${result.store.name}" দোকানের ShopPOS (${result.store.subscription?.plan || 'Free'} প্ল্যান) অ্যাকাউন্ট তৈরি করা হয়েছে!\n\nলগইন মোবাইল: ${result.owner.phone}\nপাসওয়ার্ড: ${defaultPassword}\nস্টাফ PIN: ${defaultPin}\n\nপ্রথমবার লগইন করে পাসওয়ার্ড পরিবর্তন করে নিতে পারবেন।`
+    );
+
     return res.json({
       success: true,
       message: `Shop "${result.store.name}" created successfully.`,
       store: result.store,
       owner: result.owner,
+      whatsappShareUrl: waDigits ? `https://wa.me/${waDigits}?text=${waShareMsg}` : '',
       credentials: {
         shopId: result.store._id,
         shopName: result.store.name,
@@ -926,6 +1200,14 @@ adminRouter.delete('/plans/:planId', async (req: AuthRequest, res: Response) => 
 adminRouter.get('/payments', async (req: AuthRequest, res: Response) => {
   try {
     const { status, method, search } = req.query;
+    const allPayments = await PaymentsRepo.getAll();
+    const trxCounts = new Map<string, number>();
+    allPayments.forEach((p) => {
+      const key = String(p.transactionId || '').trim().toUpperCase();
+      if (!key) return;
+      trxCounts.set(key, (trxCounts.get(key) || 0) + 1);
+    });
+
     const cacheKey = `admin:payments:${status || 'all'}:${method || 'all'}`;
     let list = await cache.getOrSet(cacheKey, async () => {
       return await PaymentsRepo.getAll({
@@ -940,11 +1222,20 @@ adminRouter.get('/payments', async (req: AuthRequest, res: Response) => {
         (p) =>
           p.storeName.toLowerCase().includes(q) ||
           p.transactionId.toLowerCase().includes(q) ||
-          (p.ownerName && p.ownerName.toLowerCase().includes(q))
+          (p.ownerName && p.ownerName.toLowerCase().includes(q)) ||
+          (p.senderPhone && p.senderPhone.toLowerCase().includes(q))
       );
     }
 
-    return res.json({ success: true, payments: list, total: list.length });
+    const enrichedList = list.map((p) => {
+      const key = String(p.transactionId || '').trim().toUpperCase();
+      return {
+        ...p,
+        duplicateTransactionCount: key ? (trxCounts.get(key) || 1) : 1,
+      };
+    });
+
+    return res.json({ success: true, payments: enrichedList, total: enrichedList.length });
   } catch {
     return res.status(500).json({ error: 'Failed to retrieve payments.' });
   }
@@ -1386,7 +1677,7 @@ adminRouter.get('/notices', async (req: AuthRequest, res: Response) => {
   }
 });
 
-// POST /api/admin/notices - Send direct notice to a shop or broadcast to all shops
+// POST /api/admin/notices - Send direct notice, segment notice, or broadcast to all shops
 adminRouter.post('/notices', async (req: AuthRequest, res: Response) => {
   try {
     const rawTarget = typeof req.body?.targetStoreId === 'string' ? req.body.targetStoreId.trim() : 'all';
@@ -1405,8 +1696,37 @@ adminRouter.post('/notices', async (req: AuthRequest, res: Response) => {
       ? rawPriority
       : 'info';
 
+    const VALID_SEGMENTS = new Map<string, string>([
+      ['segment:free', 'Free Plan Shops'],
+      ['segment:standard', 'Standard Plan Shops'],
+      ['segment:expiring_soon', 'Expiring Soon (<=7d)'],
+      ['segment:expired', 'Expired Paid Shops'],
+    ]);
+
     let targetStoreName = 'All Shops';
-    if (rawTarget !== 'all') {
+    let targetStoreIds: string[] | undefined;
+    let targetSegment: string | undefined;
+
+    if (VALID_SEGMENTS.has(rawTarget)) {
+      const allStores = await StoreRepo.getAllStores();
+      const nowMs = Date.now();
+      const matched = allStores.filter((st) => {
+        const { subscriptionHealth } = computeStoreSubscriptionHealth(st, nowMs);
+        if (rawTarget === 'segment:free') return subscriptionHealth === 'free';
+        if (rawTarget === 'segment:standard') {
+          return (st.subscription?.plan || '').toLowerCase() === 'standard' && subscriptionHealth !== 'expired';
+        }
+        if (rawTarget === 'segment:expiring_soon') return subscriptionHealth === 'expiring_soon';
+        if (rawTarget === 'segment:expired') return subscriptionHealth === 'expired';
+        return false;
+      });
+      if (matched.length === 0) {
+        return res.status(400).json({ error: `No stores currently match "${VALID_SEGMENTS.get(rawTarget)}".` });
+      }
+      targetStoreIds = matched.map((st) => st._id);
+      targetSegment = rawTarget;
+      targetStoreName = `${VALID_SEGMENTS.get(rawTarget)} (${matched.length} shops)`;
+    } else if (rawTarget !== 'all') {
       const store = await StoreRepo.getStore(rawTarget);
       if (!store) {
         return res.status(404).json({ error: 'Target store not found.' });
@@ -1416,6 +1736,8 @@ adminRouter.post('/notices', async (req: AuthRequest, res: Response) => {
 
     const notice = await NoticesRepo.create({
       targetStoreId: rawTarget,
+      targetStoreIds,
+      targetSegment,
       targetStoreName,
       title: rawTitle.slice(0, 140),
       message: rawMessage.slice(0, 1000),
@@ -1425,7 +1747,7 @@ adminRouter.post('/notices', async (req: AuthRequest, res: Response) => {
     });
 
     await AuditRepo.log({
-      storeId: rawTarget === 'all' ? 'platform' : rawTarget,
+      storeId: rawTarget === 'all' || targetSegment ? 'platform' : rawTarget,
       adminId: req.user?._id || 'admin_console',
       userId: req.user?._id || 'admin_console',
       userName: req.user?.name || 'Super Admin',
@@ -1434,11 +1756,16 @@ adminRouter.post('/notices', async (req: AuthRequest, res: Response) => {
       details: `Sent ${priority} notice "${notice.title}" to ${targetStoreName}`,
     });
 
-    emitAdminNotice(rawTarget, notice);
+    emitAdminNotice(rawTarget, notice, targetStoreIds);
 
     return res.status(201).json({
       success: true,
-      message: rawTarget === 'all' ? 'Broadcast notice sent to all shops.' : `Notice sent to "${targetStoreName}".`,
+      message:
+        rawTarget === 'all'
+          ? 'Broadcast notice sent to all shops.'
+          : targetSegment
+            ? `Notice delivered to ${targetStoreName}.`
+            : `Notice sent to "${targetStoreName}".`,
       notice,
     });
   } catch (err: any) {
@@ -1512,11 +1839,30 @@ adminRouter.post('/stores/:storeId/reset-credentials', async (req: AuthRequest, 
       role: updatedUser.role,
     });
 
+    const targetPhone = updatedUser.phone || store.phone || '';
+    const waDigits = toWhatsappDigits(targetPhone);
+    const credentialLines = [
+      `আসসালামু আলাইকুম ${updatedUser.name},`,
+      `"${store.name}" এর ShopPOS লগইন তথ্য আপডেট করা হয়েছে:`,
+      `লগইন মোবাইল/ইমেইল: ${updatedUser.phone || updatedUser.email}`,
+      ...(newPassword ? [`নতুন পাসওয়ার্ড: ${newPassword}`] : []),
+      ...(newPin ? [`নতুন স্টাফ PIN: ${newPin}`] : []),
+    ];
+    const whatsappShareUrl = waDigits ? `https://wa.me/${waDigits}?text=${encodeURIComponent(credentialLines.join('\n'))}` : '';
+
     const { passwordHash: _, pinHash: __, password: ___, pin: ____, ...safeUser } = updatedUser as any;
     return res.json({
       success: true,
       message: `Reset ${changedFields.join(' & ')} for ${updatedUser.name}.`,
       user: safeUser,
+      whatsappShareUrl,
+      resetSummary: {
+        userName: updatedUser.name,
+        userRole: updatedUser.role,
+        loginIdentifier: updatedUser.phone || updatedUser.email,
+        newPassword: newPassword || undefined,
+        newPin: newPin || undefined,
+      },
     });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || 'Failed to reset credentials.' });
@@ -1884,6 +2230,163 @@ adminRouter.delete('/account-requests/:requestId', async (req: AuthRequest, res:
     return res.json({ success: true, message: 'Account request deleted.' });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || 'Failed to delete account request.' });
+  }
+});
+
+// ================= LANDING PAGE VISITOR ANALYTICS & LOGS =================
+
+function getDhakaDayKey(dateInput?: string | Date): string {
+  try {
+    const dt = dateInput ? new Date(dateInput) : new Date();
+    if (isNaN(dt.getTime())) return '';
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Dhaka',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(dt);
+  } catch {
+    return '';
+  }
+}
+
+adminRouter.get('/visitors', async (req: AuthRequest, res: Response) => {
+  try {
+    const range = typeof req.query.range === 'string' ? req.query.range.trim() : '30d';
+    const device = typeof req.query.device === 'string' ? req.query.device.trim() : 'all';
+    const conversion = typeof req.query.conversion === 'string' ? req.query.conversion.trim() : 'all';
+    const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
+    const limit = Math.min(Math.max(Number(req.query.limit) || 500, 1), 2000);
+
+    const all = await LandingVisitorsRepo.getAll(2000);
+    const nowMs = Date.now();
+    const todayKey = getDhakaDayKey(new Date(nowMs));
+
+    const rangeFiltered = all.filter((v) => {
+      const ts = v.lastActiveAt || v.firstSeenAt;
+      const ms = new Date(ts).getTime();
+      if (isNaN(ms)) return false;
+      if (range === 'today') return getDhakaDayKey(ts) === todayKey;
+      if (range === '7d') return ms >= nowMs - 7 * 86400000;
+      if (range === '30d') return ms >= nowMs - 30 * 86400000;
+      return true;
+    });
+
+    const uniqueVisitors = new Set(rangeFiltered.map((v) => v.visitorId || v.sessionId)).size;
+    const todaySessions = all.filter((v) => getDhakaDayKey(v.lastActiveAt || v.firstSeenAt) === todayKey).length;
+    const convertedCount = rangeFiltered.filter((v) => Boolean(v.convertedRequestId)).length;
+    const whatsappClicksCount = rangeFiltered.filter((v) => v.clickedWhatsapp).length;
+    const mobileCount = rangeFiltered.filter((v) => v.deviceType === 'mobile').length;
+    const totalDuration = rangeFiltered.reduce((sum, v) => sum + (Number(v.durationSeconds) || 0), 0);
+    const totalScroll = rangeFiltered.reduce((sum, v) => sum + (Number(v.maxScrollPercent) || 0), 0);
+
+    const sourceMap = new Map<string, number>();
+    let freeInterest = 0;
+    let standardInterest = 0;
+    rangeFiltered.forEach((v) => {
+      const sourceLabel = v.utmSource ? `${v.utmSource} (${v.referrerHost || 'UTM'})` : v.referrerHost || 'Direct';
+      sourceMap.set(sourceLabel, (sourceMap.get(sourceLabel) || 0) + 1);
+      if (v.selectedPlanInterest === 'free') freeInterest += 1;
+      if (v.selectedPlanInterest === 'standard') standardInterest += 1;
+    });
+
+    const topSources = Array.from(sourceMap.entries())
+      .map(([source, count]) => ({ source, count }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 6);
+
+    let filtered = rangeFiltered;
+    if (device && device !== 'all') {
+      filtered = filtered.filter((v) => v.deviceType === device);
+    }
+    if (conversion === 'converted') {
+      filtered = filtered.filter((v) => Boolean(v.convertedRequestId));
+    } else if (conversion === 'whatsapp') {
+      filtered = filtered.filter((v) => v.clickedWhatsapp || v.clickedCall);
+    } else if (conversion === 'engaged') {
+      filtered = filtered.filter(
+        (v) => v.maxScrollPercent >= 50 || v.durationSeconds >= 20 || Boolean(v.selectedPlanInterest)
+      );
+    } else if (conversion === 'bounced') {
+      filtered = filtered.filter(
+        (v) => !v.convertedRequestId && !v.clickedWhatsapp && v.maxScrollPercent < 25 && v.durationSeconds < 10
+      );
+    }
+
+    if (search) {
+      filtered = filtered.filter(
+        (v) =>
+          (v.referrerHost || '').toLowerCase().includes(search) ||
+          (v.utmSource || '').toLowerCase().includes(search) ||
+          (v.utmCampaign || '').toLowerCase().includes(search) ||
+          (v.browser || '').toLowerCase().includes(search) ||
+          (v.os || '').toLowerCase().includes(search) ||
+          (v.ipAddress || '').toLowerCase().includes(search) ||
+          (v.country || '').toLowerCase().includes(search) ||
+          (v.city || '').toLowerCase().includes(search) ||
+          (v.convertedShopName || '').toLowerCase().includes(search) ||
+          (v.convertedPhone || '').includes(search)
+      );
+    }
+
+    const totalSessions = rangeFiltered.length;
+    const conversionRate = totalSessions > 0 ? Number(((convertedCount / totalSessions) * 100).toFixed(1)) : 0;
+    const mobileSharePercent = totalSessions > 0 ? Math.round((mobileCount / totalSessions) * 100) : 0;
+    const avgDurationSeconds = totalSessions > 0 ? Math.round(totalDuration / totalSessions) : 0;
+    const avgScrollPercent = totalSessions > 0 ? Math.round(totalScroll / totalSessions) : 0;
+
+    return res.json({
+      success: true,
+      summary: {
+        totalAllTime: all.length,
+        totalSessions,
+        uniqueVisitors,
+        todaySessions,
+        convertedCount,
+        whatsappClicksCount,
+        conversionRate,
+        mobileSharePercent,
+        avgDurationSeconds,
+        avgScrollPercent,
+        topSources,
+        planInterest: {
+          free: freeInterest,
+          standard: standardInterest,
+        },
+      },
+      visitors: filtered.slice(0, limit),
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Failed to load landing visitors.' });
+  }
+});
+
+adminRouter.delete('/visitors/:visitorId', async (req: AuthRequest, res: Response) => {
+  try {
+    const { visitorId } = req.params;
+    const deleted = await LandingVisitorsRepo.delete(visitorId);
+    if (!deleted) {
+      return res.status(404).json({ error: 'Visitor record not found.' });
+    }
+    return res.json({ success: true, message: 'Visitor record deleted.' });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Failed to delete visitor record.' });
+  }
+});
+
+adminRouter.delete('/visitors', async (req: AuthRequest, res: Response) => {
+  try {
+    const olderThanDays = req.query.olderThanDays ? Number(req.query.olderThanDays) : undefined;
+    const deletedCount = await LandingVisitorsRepo.purge(olderThanDays);
+    return res.json({
+      success: true,
+      deletedCount,
+      message: olderThanDays
+        ? `Cleared ${deletedCount} visitor record(s) older than ${olderThanDays} days.`
+        : `Cleared ${deletedCount} visitor record(s).`,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Failed to clear visitor logs.' });
   }
 });
 

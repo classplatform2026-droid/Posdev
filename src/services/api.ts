@@ -1061,11 +1061,12 @@ export const api = {
     return request<any>('/api/admin/metrics', {}, 15000);
   },
 
-  async getAdminStores(params?: { status?: string; type?: string; plan?: string; search?: string }) {
+  async getAdminStores(params?: { status?: string; type?: string; plan?: string; health?: string; search?: string }) {
     const query = new URLSearchParams();
     if (params?.status) query.set('status', params.status);
     if (params?.type) query.set('type', params.type);
     if (params?.plan) query.set('plan', params.plan);
+    if (params?.health) query.set('health', params.health);
     if (params?.search) query.set('search', params.search);
     const qs = query.toString();
     return request<any>(`/api/admin/stores${qs ? `?${qs}` : ''}`, {}, 20000);
@@ -1423,7 +1424,19 @@ export const api = {
   async adminResetCredentials(
     storeId: string,
     payload: { userId?: string; newPassword?: string; newPin?: string }
-  ): Promise<{ success: boolean; message: string; user: any }> {
+  ): Promise<{
+    success: boolean;
+    message: string;
+    user: any;
+    whatsappShareUrl?: string;
+    resetSummary?: {
+      userName: string;
+      userRole: string;
+      loginIdentifier: string;
+      newPassword?: string;
+      newPin?: string;
+    };
+  }> {
     return request<any>(`/api/admin/stores/${storeId}/reset-credentials`, {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -1463,6 +1476,10 @@ export const api = {
     storeType: string;
     preferredPlan: 'free' | 'standard';
     note?: string;
+    visitorSessionId?: string;
+    utmSource?: string;
+    utmCampaign?: string;
+    referrerHost?: string;
   }): Promise<{
     success: boolean;
     referenceId: string;
@@ -1472,6 +1489,96 @@ export const api = {
     return request<any>('/api/public/demo-request', {
       method: 'POST',
       body: JSON.stringify(payload),
+    });
+  },
+
+  trackPublicVisitor(
+    payload: {
+      visitorId: string;
+      sessionId: string;
+      landingPath?: string;
+      referrer?: string;
+      utmSource?: string;
+      utmMedium?: string;
+      utmCampaign?: string;
+      utmContent?: string;
+      screenResolution?: string;
+      language?: string;
+      timezone?: string;
+      scrollPercent?: number;
+      durationSeconds?: number;
+      selectedPlanInterest?: 'free' | 'standard';
+      actionType?: string;
+      actionLabel?: string;
+    },
+    useBeacon = false
+  ): void {
+    try {
+      const url = resolveApiUrl('/api/public/visitor-track');
+      const bodyStr = JSON.stringify(payload);
+      if (useBeacon && typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+        const blob = new Blob([bodyStr], { type: 'application/json' });
+        const sent = navigator.sendBeacon(url, blob);
+        if (sent) return;
+      }
+      if (typeof fetch === 'function') {
+        fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: bodyStr,
+          keepalive: true,
+        }).catch(() => {});
+      }
+    } catch {
+      // Never block landing page interactions
+    }
+  },
+
+  // Admin Landing Visitors Analytics & Logs APIs
+  async getAdminVisitors(filters?: {
+    range?: 'today' | '7d' | '30d' | 'all';
+    device?: 'all' | 'mobile' | 'tablet' | 'desktop';
+    conversion?: 'all' | 'converted' | 'whatsapp' | 'engaged' | 'bounced';
+    search?: string;
+    limit?: number;
+  }): Promise<{
+    success: boolean;
+    summary: {
+      totalAllTime: number;
+      totalSessions: number;
+      uniqueVisitors: number;
+      todaySessions: number;
+      convertedCount: number;
+      whatsappClicksCount: number;
+      conversionRate: number;
+      mobileSharePercent: number;
+      avgDurationSeconds: number;
+      avgScrollPercent: number;
+      topSources: Array<{ source: string; count: number }>;
+      planInterest: { free: number; standard: number };
+    };
+    visitors: any[];
+  }> {
+    const params = new URLSearchParams();
+    if (filters?.range) params.append('range', filters.range);
+    if (filters?.device && filters.device !== 'all') params.append('device', filters.device);
+    if (filters?.conversion && filters.conversion !== 'all') params.append('conversion', filters.conversion);
+    if (filters?.search) params.append('search', filters.search);
+    if (filters?.limit) params.append('limit', String(filters.limit));
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    return request<any>(`/api/admin/visitors${qs}`);
+  },
+
+  async deleteAdminVisitor(visitorId: string): Promise<{ success: boolean; message: string }> {
+    return request<any>(`/api/admin/visitors/${encodeURIComponent(visitorId)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async purgeAdminVisitors(olderThanDays?: number): Promise<{ success: boolean; deletedCount: number; message: string }> {
+    const qs = olderThanDays ? `?olderThanDays=${encodeURIComponent(String(olderThanDays))}` : '';
+    return request<any>(`/api/admin/visitors${qs}`, {
+      method: 'DELETE',
     });
   },
 

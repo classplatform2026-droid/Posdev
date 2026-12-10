@@ -10,9 +10,12 @@ import {
   Trash2,
   AlertCircle,
   AlertTriangle,
+  Download,
+  ExternalLink,
 } from 'lucide-react';
 import { api, invalidateClientCache } from '../../services/api';
 import { subscribeToRealtimeEvent } from '../../services/socket';
+import { downloadXlsxWorkbook, ExcelSheetData, XLS_STYLE } from '../../utils/excelExport';
 import { AdminPaymentItem, AdminPlanItem } from '../types';
 
 interface AdminBillingScreenProps {
@@ -23,6 +26,7 @@ interface AdminBillingScreenProps {
   onSubTabChange?: (tab: 'payments' | 'plans') => void;
   onClearAddModal?: () => void;
   onClearReviewPayment?: () => void;
+  onNavigateToShop?: (shopId: string) => void;
   onShowToast?: (msg: string, type?: 'success' | 'danger') => void;
   onAlertsChanged?: () => void;
 }
@@ -35,6 +39,7 @@ export const AdminBillingScreen: React.FC<AdminBillingScreenProps> = ({
   onSubTabChange,
   onClearAddModal,
   onClearReviewPayment,
+  onNavigateToShop,
   onShowToast,
   onAlertsChanged,
 }) => {
@@ -52,6 +57,8 @@ export const AdminBillingScreen: React.FC<AdminBillingScreenProps> = ({
   const [statusFilter, setStatusFilter] = useState('all');
   const [methodFilter, setMethodFilter] = useState('all');
   const [selectedPayment, setSelectedPayment] = useState<AdminPaymentItem | null>(null);
+  const [actionPaymentId, setActionPaymentId] = useState<string | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
 
   // Add Payment Modal State
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -215,6 +222,7 @@ export const AdminBillingScreen: React.FC<AdminBillingScreenProps> = ({
         senderPhone: senderPhone.trim() || undefined,
         notes: notes.trim() || undefined,
       });
+      invalidateClientCache('/api/admin');
       onShowToast?.(`Payment of ৳${amount} recorded.`, 'success');
       setIsAddModalOpen(false);
       fetchPayments();
@@ -226,32 +234,174 @@ export const AdminBillingScreen: React.FC<AdminBillingScreenProps> = ({
     }
   };
 
-  const handleConfirmApprove = async () => {
-    if (!selectedPayment) return;
+  const handleApprovePayment = async (payment: AdminPaymentItem) => {
+    if (!payment || actionPaymentId) return;
     try {
-      await api.approveAdminPayment(selectedPayment._id);
-      onShowToast?.('Payment approved and subscription activated.', 'success');
-      setSelectedPayment(null);
-      onClearReviewPayment?.();
-      fetchPayments();
+      setActionPaymentId(payment._id);
+      await api.approveAdminPayment(payment._id);
+      invalidateClientCache('/api/admin');
+      onShowToast?.(`Payment ${payment.transactionId} approved and plan activated.`, 'success');
+      if (selectedPayment?._id === payment._id) {
+        setSelectedPayment(null);
+        setRejectReason('');
+        onClearReviewPayment?.();
+      }
+      await fetchPayments();
       onAlertsChanged?.();
     } catch (err: any) {
       onShowToast?.(err.message || 'Failed to approve payment.', 'danger');
+    } finally {
+      setActionPaymentId(null);
     }
   };
 
-  const handleConfirmReject = async () => {
-    if (!selectedPayment) return;
+  const handleRejectPayment = async (payment: AdminPaymentItem, reasonText?: string) => {
+    if (!payment || actionPaymentId) return;
     try {
-      await api.rejectAdminPayment(selectedPayment._id, 'Payment rejected by administrator.');
-      onShowToast?.(`Payment ${selectedPayment.transactionId} rejected.`, 'danger');
-      setSelectedPayment(null);
-      onClearReviewPayment?.();
-      fetchPayments();
+      setActionPaymentId(payment._id);
+      const finalReason = reasonText?.trim() || 'Payment rejected by administrator.';
+      await api.rejectAdminPayment(payment._id, finalReason);
+      invalidateClientCache('/api/admin');
+      onShowToast?.(`Payment ${payment.transactionId} rejected.`, 'danger');
+      if (selectedPayment?._id === payment._id) {
+        setSelectedPayment(null);
+        setRejectReason('');
+        onClearReviewPayment?.();
+      }
+      await fetchPayments();
       onAlertsChanged?.();
     } catch (err: any) {
       onShowToast?.(err.message || 'Failed to reject payment.', 'danger');
+    } finally {
+      setActionPaymentId(null);
     }
+  };
+
+  const handleExportPaymentsExcel = () => {
+    if (payments.length === 0) {
+      onShowToast?.('No payment records to export.', 'danger');
+      return;
+    }
+
+    const totalListedAmount = payments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+    const totalApprovedAmount = payments
+      .filter((p) => p.status === 'approved')
+      .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+    const nowLabel = new Date().toLocaleString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+
+    const dataRows = payments.map((p, idx) => {
+      const alt = idx % 2 === 1;
+      const textStyle = alt ? XLS_STYLE.TD_TEXT_ALT : XLS_STYLE.TD_TEXT;
+      const indexStyle = alt ? XLS_STYLE.TD_INDEX_ALT : XLS_STYLE.TD_INDEX;
+      const moneyStyle = alt ? XLS_STYLE.TD_MONEY_ALT : XLS_STYLE.TD_MONEY;
+      const intStyle = alt ? XLS_STYLE.TD_INT_ALT : XLS_STYLE.TD_INT;
+      const statusStyle =
+        p.status === 'approved'
+          ? XLS_STYLE.TD_STATUS_OK
+          : p.status === 'rejected'
+          ? XLS_STYLE.TD_PROFIT_NEG
+          : XLS_STYLE.TD_STATUS_WARN;
+      const dupCount = p.duplicateTransactionCount || 1;
+      const submittedStr = p.submittedAt
+        ? new Date(p.submittedAt).toLocaleString('en-GB', {
+            day: '2-digit',
+            month: 'short',
+            year: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+          })
+        : '';
+
+      return {
+        height: 20,
+        cells: [
+          { value: idx + 1, type: 'number' as const, style: indexStyle },
+          { value: p.storeName || 'Shop', style: textStyle },
+          { value: p.planName || 'Standard', style: textStyle },
+          { value: p.transactionId || '', style: textStyle },
+          { value: dupCount > 1 ? `Duplicate (x${dupCount})` : 'Unique', style: dupCount > 1 ? XLS_STYLE.TD_STATUS_WARN : textStyle },
+          { value: Number(p.amount) || 0, type: 'number' as const, style: moneyStyle },
+          { value: p.method || '', style: textStyle },
+          { value: p.senderPhone || '-', style: textStyle },
+          { value: (p.status || 'pending').toUpperCase(), style: statusStyle },
+          { value: submittedStr, style: textStyle },
+          { value: p.notes || '', style: textStyle },
+        ],
+      };
+    });
+
+    const sheet: ExcelSheetData = {
+      name: 'Subscription Payments',
+      tabColor: '2563EB',
+      showGridLines: true,
+      freezeRow: 3,
+      landscape: true,
+      colWidths: [6, 26, 14, 22, 16, 14, 12, 16, 13, 20, 28],
+      merges: [
+        { startRow: 1, startCol: 1, endRow: 1, endCol: 11 },
+        { startRow: 2, startCol: 1, endRow: 2, endCol: 11 },
+      ],
+      rows: [
+        {
+          height: 28,
+          cells: [
+            { value: 'ShopPOS Admin — Subscription Payments Report', style: XLS_STYLE.TITLE_BANNER },
+          ],
+        },
+        {
+          height: 20,
+          cells: [
+            {
+              value: `Exported: ${nowLabel} | Status: ${statusFilter} | Method: ${methodFilter} | Approved Total: ৳${totalApprovedAmount.toLocaleString()}`,
+              style: XLS_STYLE.SUBTITLE_BANNER,
+            },
+          ],
+        },
+        {
+          height: 24,
+          cells: [
+            { value: '#', style: XLS_STYLE.TH_CENTER },
+            { value: 'Shop', style: XLS_STYLE.TH_LEFT },
+            { value: 'Plan', style: XLS_STYLE.TH_LEFT },
+            { value: 'Transaction ID', style: XLS_STYLE.TH_LEFT },
+            { value: 'Trx Check', style: XLS_STYLE.TH_CENTER },
+            { value: 'Amount', style: XLS_STYLE.TH_RIGHT },
+            { value: 'Method', style: XLS_STYLE.TH_LEFT },
+            { value: 'Sender Phone', style: XLS_STYLE.TH_LEFT },
+            { value: 'Status', style: XLS_STYLE.TH_CENTER },
+            { value: 'Submitted At', style: XLS_STYLE.TH_LEFT },
+            { value: 'Notes', style: XLS_STYLE.TH_LEFT },
+          ],
+        },
+        ...dataRows,
+        {
+          height: 24,
+          cells: [
+            { value: '', style: XLS_STYLE.TOTAL_LABEL },
+            { value: `Total Listed (${payments.length})`, style: XLS_STYLE.TOTAL_LABEL },
+            { value: '', style: XLS_STYLE.TOTAL_LABEL },
+            { value: '', style: XLS_STYLE.TOTAL_LABEL },
+            { value: '', style: XLS_STYLE.TOTAL_LABEL },
+            { value: totalListedAmount, type: 'number', style: XLS_STYLE.TOTAL_MONEY },
+            { value: '', style: XLS_STYLE.TOTAL_LABEL },
+            { value: '', style: XLS_STYLE.TOTAL_LABEL },
+            { value: '', style: XLS_STYLE.TOTAL_LABEL },
+            { value: '', style: XLS_STYLE.TOTAL_LABEL },
+            { value: '', style: XLS_STYLE.TOTAL_LABEL },
+          ],
+        },
+      ],
+    };
+
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    downloadXlsxWorkbook(`shoppos-payments-${dateStamp}.xlsx`, [sheet], '৳');
+    onShowToast?.(`Exported ${payments.length} payment record(s) to Excel.`, 'success');
   };
 
   const openCreatePlanModal = () => {
@@ -444,9 +594,20 @@ export const AdminBillingScreen: React.FC<AdminBillingScreenProps> = ({
 
               <button
                 type="button"
+                onClick={handleExportPaymentsExcel}
+                disabled={loadingPayments || payments.length === 0}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-50 rounded-lg text-xs font-semibold text-slate-700 cursor-pointer shrink-0"
+                title="Export filtered payments to Excel"
+              >
+                <Download className="w-3.5 h-3.5 text-slate-500" />
+                <span className="hidden md:inline">Export Excel</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={fetchPayments}
                 disabled={loadingPayments}
-                className="p-1.5 bg-white border border-slate-200 rounded-lg text-slate-500 hover:text-slate-800 cursor-pointer"
+                className="p-1.5 bg-white border border-slate-200 rounded-lg text-slate-500 hover:text-slate-800 cursor-pointer shrink-0"
                 title="Refresh"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${loadingPayments ? 'animate-spin text-blue-600' : ''}`} />
@@ -464,84 +625,227 @@ export const AdminBillingScreen: React.FC<AdminBillingScreenProps> = ({
                     <th className="py-3 px-4">Amount</th>
                     <th className="py-3 px-4">Method</th>
                     <th className="py-3 px-4">Status</th>
-                    <th className="py-3 px-4 text-right">Action</th>
+                    <th className="py-3 px-4 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {payments.length === 0 ? (
+                  {loadingPayments && payments.length === 0 ? (
+                    Array.from({ length: 5 }).map((_, idx) => (
+                      <tr key={`pay-skel-${idx}`} className="animate-pulse">
+                        <td className="py-3.5 px-4"><div className="h-3.5 w-32 bg-slate-100 rounded" /></td>
+                        <td className="py-3.5 px-4"><div className="h-3.5 w-24 bg-slate-100 rounded" /></td>
+                        <td className="py-3.5 px-4"><div className="h-3.5 w-14 bg-slate-100 rounded" /></td>
+                        <td className="py-3.5 px-4"><div className="h-3.5 w-16 bg-slate-100 rounded" /></td>
+                        <td className="py-3.5 px-4"><div className="h-3.5 w-16 bg-slate-100 rounded" /></td>
+                        <td className="py-3.5 px-4"><div className="h-7 w-28 bg-slate-100 rounded ml-auto" /></td>
+                      </tr>
+                    ))
+                  ) : payments.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="py-12 text-center text-slate-400">
                         <CreditCard className="w-7 h-7 mx-auto mb-2 text-slate-300" />
                         <p className="font-semibold text-slate-600">No payment records found</p>
+                        {(statusFilter !== 'all' || methodFilter !== 'all' || combinedSearch) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setStatusFilter('all');
+                              setMethodFilter('all');
+                              setLocalSearch('');
+                            }}
+                            className="mt-2 px-3 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-md text-[11px] font-semibold cursor-pointer"
+                          >
+                            Reset Filters
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ) : (
-                    payments.map((p) => (
-                      <tr key={p._id} className="hover:bg-slate-50/70">
-                        <td className="py-3.5 px-4 font-semibold text-slate-900">{p.storeName}</td>
-                        <td className="py-3.5 px-4 font-mono text-slate-700">{p.transactionId}</td>
-                        <td className="py-3.5 px-4 font-mono font-semibold text-slate-900 tabular-nums">
-                          ৳ {p.amount}
-                        </td>
-                        <td className="py-3.5 px-4 text-slate-700">{p.method}</td>
-                        <td className="py-3.5 px-4">
-                          <span
-                            className={`font-semibold capitalize ${
-                              p.status === 'approved'
-                                ? 'text-emerald-700'
-                                : p.status === 'rejected'
-                                ? 'text-rose-600'
-                                : 'text-amber-600'
-                            }`}
-                          >
-                            {p.status}
-                          </span>
-                        </td>
-                        <td className="py-3.5 px-4 text-right">
-                          <button
-                            type="button"
-                            onClick={() => setSelectedPayment(p)}
-                            className="px-3 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold cursor-pointer"
-                          >
-                            Review
-                          </button>
-                        </td>
-                      </tr>
-                    ))
+                    payments.map((p) => {
+                      const dupCount = p.duplicateTransactionCount || 1;
+                      const isActionBusy = actionPaymentId === p._id;
+                      return (
+                        <tr key={p._id} className="hover:bg-slate-50/70">
+                          <td className="py-3.5 px-4">
+                            {p.storeId && onNavigateToShop ? (
+                              <button
+                                type="button"
+                                onClick={() => onNavigateToShop(p.storeId)}
+                                className="inline-flex items-center gap-1 font-semibold text-slate-900 hover:text-blue-600 hover:underline cursor-pointer text-left"
+                              >
+                                <span>{p.storeName}</span>
+                                <ExternalLink className="w-3 h-3 text-slate-400" />
+                              </button>
+                            ) : (
+                              <span className="font-semibold text-slate-900">{p.storeName}</span>
+                            )}
+                            <p className="text-[11px] text-slate-500 mt-0.5">{p.planName || 'Standard'}</p>
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <span className="font-mono text-slate-800 font-medium">{p.transactionId}</span>
+                            {dupCount > 1 && (
+                              <div className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200 text-[10px] font-semibold text-rose-700">
+                                <AlertTriangle className="w-3 h-3 shrink-0" />
+                                <span>Duplicate TrxID (×{dupCount})</span>
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-4 font-mono font-semibold text-slate-900 tabular-nums">
+                            ৳ {p.amount}
+                          </td>
+                          <td className="py-3.5 px-4 text-slate-700">
+                            <span>{p.method}</span>
+                            {p.senderPhone && (
+                              <p className="text-[11px] font-mono text-slate-400">{p.senderPhone}</p>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <span
+                              className={`font-semibold capitalize ${
+                                p.status === 'approved'
+                                  ? 'text-emerald-700'
+                                  : p.status === 'rejected'
+                                  ? 'text-rose-600'
+                                  : 'text-amber-600'
+                              }`}
+                            >
+                              {p.status}
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-4 text-right">
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              {p.status === 'pending' && (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={Boolean(actionPaymentId)}
+                                    onClick={() => handleApprovePayment(p)}
+                                    className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-md text-[11px] font-semibold cursor-pointer"
+                                  >
+                                    {isActionBusy ? '...' : 'Approve'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={Boolean(actionPaymentId)}
+                                    onClick={() => handleRejectPayment(p)}
+                                    className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 border border-rose-200 disabled:opacity-50 text-rose-700 rounded-md text-[11px] font-semibold cursor-pointer"
+                                  >
+                                    Reject
+                                  </button>
+                                </>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRejectReason('');
+                                  setSelectedPayment(p);
+                                }}
+                                className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-md text-[11px] font-semibold cursor-pointer"
+                              >
+                                Review
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>
             </div>
 
             <div className="sm:hidden divide-y divide-slate-100">
-              {payments.length === 0 ? (
-                <div className="py-10 text-center text-xs text-slate-400">No payments found</div>
-              ) : (
-                payments.map((p) => (
-                  <div
-                    key={p._id}
-                    onClick={() => setSelectedPayment(p)}
-                    className="p-4 flex items-center justify-between gap-3 cursor-pointer"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-slate-900 truncate">{p.storeName}</p>
-                      <p className="text-[11px] font-mono text-slate-500 mt-0.5">
-                        ৳{p.amount} · {p.method} · {p.transactionId}
-                      </p>
-                    </div>
-                    <span
-                      className={`text-[11px] font-semibold capitalize shrink-0 ${
-                        p.status === 'approved'
-                          ? 'text-emerald-700'
-                          : p.status === 'rejected'
-                          ? 'text-rose-600'
-                          : 'text-amber-600'
-                      }`}
-                    >
-                      {p.status}
-                    </span>
+              {loadingPayments && payments.length === 0 ? (
+                Array.from({ length: 4 }).map((_, idx) => (
+                  <div key={`pay-m-skel-${idx}`} className="p-4 space-y-2 animate-pulse">
+                    <div className="h-3.5 w-32 bg-slate-100 rounded" />
+                    <div className="h-3 w-48 bg-slate-100 rounded" />
                   </div>
                 ))
+              ) : payments.length === 0 ? (
+                <div className="py-10 text-center text-xs text-slate-400">No payments found</div>
+              ) : (
+                payments.map((p) => {
+                  const dupCount = p.duplicateTransactionCount || 1;
+                  const isActionBusy = actionPaymentId === p._id;
+                  return (
+                    <div
+                      key={p._id}
+                      onClick={() => {
+                        setRejectReason('');
+                        setSelectedPayment(p);
+                      }}
+                      className="p-4 space-y-2.5 cursor-pointer hover:bg-slate-50/70"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          {p.storeId && onNavigateToShop ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onNavigateToShop(p.storeId);
+                              }}
+                              className="inline-flex items-center gap-1 text-xs font-semibold text-slate-900 hover:text-blue-600 truncate text-left"
+                            >
+                              <span className="truncate">{p.storeName}</span>
+                              <ExternalLink className="w-3 h-3 text-slate-400 shrink-0" />
+                            </button>
+                          ) : (
+                            <p className="text-xs font-semibold text-slate-900 truncate">{p.storeName}</p>
+                          )}
+                          <p className="text-[11px] font-mono text-slate-500 mt-0.5">
+                            ৳{p.amount} · {p.method} · {p.transactionId}
+                          </p>
+                          {dupCount > 1 && (
+                            <p className="inline-flex items-center gap-1 mt-1 text-[10px] font-semibold text-rose-700">
+                              <AlertTriangle className="w-3 h-3 shrink-0" />
+                              <span>Duplicate TrxID (×{dupCount})</span>
+                            </p>
+                          )}
+                        </div>
+                        <span
+                          className={`text-[11px] font-semibold capitalize shrink-0 ${
+                            p.status === 'approved'
+                              ? 'text-emerald-700'
+                              : p.status === 'rejected'
+                              ? 'text-rose-600'
+                              : 'text-amber-600'
+                          }`}
+                        >
+                          {p.status}
+                        </span>
+                      </div>
+
+                      {p.status === 'pending' && (
+                        <div className="flex items-center gap-2 pt-1">
+                          <button
+                            type="button"
+                            disabled={Boolean(actionPaymentId)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleApprovePayment(p);
+                            }}
+                            className="flex-1 py-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-lg text-[11px] font-semibold cursor-pointer"
+                          >
+                            {isActionBusy ? 'Working...' : 'Approve'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={Boolean(actionPaymentId)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleRejectPayment(p);
+                            }}
+                            className="flex-1 py-1.5 bg-rose-50 hover:bg-rose-100 border border-rose-200 disabled:opacity-50 text-rose-700 rounded-lg text-[11px] font-semibold cursor-pointer"
+                          >
+                            Reject
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
               )}
             </div>
           </div>
@@ -620,6 +924,7 @@ export const AdminBillingScreen: React.FC<AdminBillingScreenProps> = ({
                 type="button"
                 onClick={() => {
                   setSelectedPayment(null);
+                  setRejectReason('');
                   onClearReviewPayment?.();
                 }}
                 className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
@@ -628,10 +933,43 @@ export const AdminBillingScreen: React.FC<AdminBillingScreenProps> = ({
               </button>
             </div>
 
+            {(selectedPayment.duplicateTransactionCount || 1) > 1 && (
+              <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600 mt-0.5" />
+                <div>
+                  <p className="font-semibold">Duplicate Transaction ID Warning</p>
+                  <p className="text-[11px] text-rose-700 mt-0.5">
+                    TrxID <span className="font-mono font-semibold">{selectedPayment.transactionId}</span> appears{' '}
+                    {selectedPayment.duplicateTransactionCount} times across payment records. Verify carefully before approving.
+                  </p>
+                </div>
+              </div>
+            )}
+
             <div className="bg-slate-50 border border-slate-200/70 rounded-xl p-3.5 space-y-2 text-xs">
-              <div className="flex justify-between">
+              <div className="flex justify-between items-center gap-2">
                 <span className="text-slate-500">Shop</span>
-                <span className="font-semibold text-slate-900">{selectedPayment.storeName}</span>
+                {selectedPayment.storeId && onNavigateToShop ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetStore = selectedPayment.storeId;
+                      setSelectedPayment(null);
+                      onClearReviewPayment?.();
+                      onNavigateToShop(targetStore);
+                    }}
+                    className="inline-flex items-center gap-1 font-semibold text-blue-700 hover:underline cursor-pointer"
+                  >
+                    <span>{selectedPayment.storeName}</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </button>
+                ) : (
+                  <span className="font-semibold text-slate-900">{selectedPayment.storeName}</span>
+                )}
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Plan</span>
+                <span className="font-semibold text-slate-800">{selectedPayment.planName || 'Standard'}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-500">Amount</span>
@@ -651,6 +989,12 @@ export const AdminBillingScreen: React.FC<AdminBillingScreenProps> = ({
                   <span className="font-mono text-slate-800">{selectedPayment.senderPhone}</span>
                 </div>
               )}
+              {selectedPayment.notes && (
+                <div className="flex justify-between gap-3">
+                  <span className="text-slate-500 shrink-0">Notes</span>
+                  <span className="text-slate-700 text-right">{selectedPayment.notes}</span>
+                </div>
+              )}
               <div className="flex justify-between pt-1 border-t border-slate-200/70">
                 <span className="text-slate-500">Status</span>
                 <span className="font-semibold capitalize">{selectedPayment.status}</span>
@@ -658,21 +1002,37 @@ export const AdminBillingScreen: React.FC<AdminBillingScreenProps> = ({
             </div>
 
             {selectedPayment.status === 'pending' && (
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={handleConfirmReject}
-                  className="flex-1 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold rounded-lg text-xs cursor-pointer"
-                >
-                  Reject
-                </button>
-                <button
-                  type="button"
-                  onClick={handleConfirmApprove}
-                  className="flex-1 py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg text-xs cursor-pointer"
-                >
-                  Approve & Activate
-                </button>
+              <div className="space-y-3">
+                <div>
+                  <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                    Rejection Note (optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={rejectReason}
+                    onChange={(e) => setRejectReason(e.target.value)}
+                    placeholder="e.g. TrxID not matched in bKash statement"
+                    className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:bg-white focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={Boolean(actionPaymentId)}
+                    onClick={() => handleRejectPayment(selectedPayment, rejectReason)}
+                    className="flex-1 py-2 bg-rose-50 hover:bg-rose-100 disabled:opacity-50 text-rose-700 font-semibold rounded-lg text-xs cursor-pointer"
+                  >
+                    {actionPaymentId === selectedPayment._id ? 'Working...' : 'Reject'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(actionPaymentId)}
+                    onClick={() => handleApprovePayment(selectedPayment)}
+                    className="flex-1 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-semibold rounded-lg text-xs cursor-pointer"
+                  >
+                    {actionPaymentId === selectedPayment._id ? 'Working...' : 'Approve & Activate'}
+                  </button>
+                </div>
               </div>
             )}
           </div>

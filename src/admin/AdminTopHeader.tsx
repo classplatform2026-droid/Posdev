@@ -10,6 +10,7 @@ import {
   X,
   LogOut,
   UserPlus,
+  AlertTriangle,
 } from 'lucide-react';
 import { ShopMasterLogo } from '../components/ShopMasterLogo';
 
@@ -207,12 +208,16 @@ export const AdminTopHeader: React.FC<AdminTopHeaderProps> = ({
                         <div className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 relative ${
                           n.type === 'payment'
                             ? 'bg-amber-50 text-amber-600'
+                            : n.type === 'subscription'
+                            ? 'bg-rose-50 text-rose-600'
                             : n.type === 'request'
                             ? 'bg-emerald-50 text-emerald-600'
                             : 'bg-blue-50 text-blue-600'
                         }`}>
                           {n.type === 'payment' ? (
                             <CreditCard className="w-3.5 h-3.5" />
+                          ) : n.type === 'subscription' ? (
+                            <AlertTriangle className="w-3.5 h-3.5" />
                           ) : n.type === 'request' ? (
                             <UserPlus className="w-3.5 h-3.5" />
                           ) : (

@@ -129,6 +129,7 @@ class CacheService {
     }
     this.del('admin:metrics');
     this.del('admin:stores:all');
+    this.del('admin:stores:enriched');
   }
 
   invalidateCategories(storeId?: string): void {
@@ -147,6 +148,7 @@ class CacheService {
       this.invalidatePattern('customers:');
       this.invalidatePattern('customer:');
     }
+    this.del('admin:stores:enriched');
   }
 
   invalidateSales(storeId?: string): void {
@@ -158,6 +160,7 @@ class CacheService {
       this.invalidatePattern('sale:');
     }
     this.del('admin:metrics');
+    this.del('admin:stores:enriched');
   }
 
   invalidateUsers(storeId?: string): void {
@@ -169,6 +172,7 @@ class CacheService {
       this.invalidatePattern('user:');
     }
     this.del('admin:stores:all');
+    this.del('admin:stores:enriched');
     this.del('admin:metrics');
   }
 
@@ -202,6 +206,11 @@ class CacheService {
 
   invalidateAccountRequests(): void {
     this.invalidatePattern('admin:account_requests');
+    this.del('admin:metrics');
+  }
+
+  invalidateLandingVisitors(): void {
+    this.invalidatePattern('admin:landing_visitors');
     this.del('admin:metrics');
   }
 

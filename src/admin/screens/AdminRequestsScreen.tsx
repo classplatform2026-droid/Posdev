@@ -20,10 +20,23 @@ import {
   FileText,
   Crown,
   RotateCcw,
+  Users,
+  Globe,
+  Smartphone,
+  Monitor,
+  Tablet,
+  Download,
+  Activity,
+  MapPin,
 } from 'lucide-react';
 import { api, invalidateClientCache } from '../../services/api';
 import { subscribeToRealtimeEvent } from '../../services/socket';
-import { AdminAccountRequestItem } from '../types';
+import { downloadXlsxWorkbook, buildSimpleExcelSheet } from '../../utils/excelExport';
+import {
+  AdminAccountRequestItem,
+  LandingVisitorItem,
+  LandingVisitorsSummary,
+} from '../types';
 
 interface AdminRequestsScreenProps {
   searchQuery?: string;
@@ -86,6 +99,7 @@ export const AdminRequestsScreen: React.FC<AdminRequestsScreenProps> = ({
   onShowToast,
   onAlertsChanged,
 }) => {
+  const [activeSubTab, setActiveSubTab] = useState<'requests' | 'visitors'>('requests');
   const [requests, setRequests] = useState<AdminAccountRequestItem[]>([]);
   const [counts, setCounts] = useState({
     total: 0,
@@ -98,6 +112,34 @@ export const AdminRequestsScreen: React.FC<AdminRequestsScreenProps> = ({
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'contacted' | 'approved' | 'rejected'>('all');
   const [planFilter, setPlanFilter] = useState<'all' | 'free' | 'standard'>('all');
   const [localSearch, setLocalSearch] = useState('');
+
+  // Landing Visitors state
+  const [visitors, setVisitors] = useState<LandingVisitorItem[]>([]);
+  const [visitorSummary, setVisitorSummary] = useState<LandingVisitorsSummary>({
+    totalAllTime: 0,
+    totalSessions: 0,
+    uniqueVisitors: 0,
+    todaySessions: 0,
+    convertedCount: 0,
+    whatsappClicksCount: 0,
+    conversionRate: 0,
+    mobileSharePercent: 0,
+    avgDurationSeconds: 0,
+    avgScrollPercent: 0,
+    topSources: [],
+    planInterest: { free: 0, standard: 0 },
+  });
+  const [visitorsLoading, setVisitorsLoading] = useState(false);
+  const [visitorsError, setVisitorsError] = useState<string | null>(null);
+  const [visitorRange, setVisitorRange] = useState<'today' | '7d' | '30d' | 'all'>('30d');
+  const [visitorDevice, setVisitorDevice] = useState<'all' | 'mobile' | 'tablet' | 'desktop'>('all');
+  const [visitorConversion, setVisitorConversion] = useState<'all' | 'converted' | 'whatsapp' | 'engaged' | 'bounced'>('all');
+  const [visitorSearch, setVisitorSearch] = useState('');
+  const [selectedVisitor, setSelectedVisitor] = useState<LandingVisitorItem | null>(null);
+  const [deleteVisitorTarget, setDeleteVisitorTarget] = useState<LandingVisitorItem | null>(null);
+  const [deletingVisitor, setDeletingVisitor] = useState(false);
+  const [purgeModalOpen, setPurgeModalOpen] = useState(false);
+  const [purgingVisitors, setPurgingVisitors] = useState(false);
 
   // Approve & Create Account modal state
   const [approveTarget, setApproveTarget] = useState<AdminAccountRequestItem | null>(null);
@@ -170,6 +212,17 @@ export const AdminRequestsScreen: React.FC<AdminRequestsScreenProps> = ({
     return () => clearTimeout(timer);
   }, [combinedSearch]);
 
+  const visitorsFetchSeqRef = useRef(0);
+  const combinedVisitorSearch = [searchQuery.trim(), visitorSearch.trim()].filter(Boolean).join(' ').trim();
+  const [debouncedVisitorSearch, setDebouncedVisitorSearch] = useState(combinedVisitorSearch);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedVisitorSearch(combinedVisitorSearch);
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [combinedVisitorSearch]);
+
   const fetchRequests = useCallback(async () => {
     const reqId = ++fetchSeqRef.current;
     try {
@@ -195,9 +248,41 @@ export const AdminRequestsScreen: React.FC<AdminRequestsScreenProps> = ({
     }
   }, [statusFilter, planFilter, debouncedSearch]);
 
+  const fetchVisitors = useCallback(async () => {
+    const seqId = ++visitorsFetchSeqRef.current;
+    try {
+      setVisitorsLoading(true);
+      setVisitorsError(null);
+      const res = await api.getAdminVisitors({
+        range: visitorRange,
+        device: visitorDevice,
+        conversion: visitorConversion,
+        search: debouncedVisitorSearch,
+        limit: 500,
+      });
+      if (seqId !== visitorsFetchSeqRef.current) return;
+      if (res?.summary) setVisitorSummary(res.summary);
+      if (Array.isArray(res?.visitors)) {
+        setVisitors(res.visitors);
+      }
+    } catch (err: any) {
+      if (seqId !== visitorsFetchSeqRef.current) return;
+      const msg = err?.message || 'Failed to load landing visitor logs.';
+      setVisitorsError(msg);
+    } finally {
+      if (seqId === visitorsFetchSeqRef.current) {
+        setVisitorsLoading(false);
+      }
+    }
+  }, [visitorRange, visitorDevice, visitorConversion, debouncedVisitorSearch]);
+
   useEffect(() => {
     fetchRequests();
   }, [fetchRequests]);
+
+  useEffect(() => {
+    fetchVisitors();
+  }, [fetchVisitors]);
 
   useEffect(() => {
     const handleRealtime = () => {
@@ -205,13 +290,20 @@ export const AdminRequestsScreen: React.FC<AdminRequestsScreenProps> = ({
       fetchRequests();
       onAlertsChangedRef.current?.();
     };
+    const handleVisitorRealtime = () => {
+      invalidateClientCache('/api/admin/visitors');
+      invalidateClientCache('/api/admin/metrics');
+      fetchVisitors();
+    };
     const unsubCreated = subscribeToRealtimeEvent('ACCOUNT_REQUEST_CREATED', handleRealtime);
     const unsubUpdated = subscribeToRealtimeEvent('ACCOUNT_REQUEST_UPDATED', handleRealtime);
+    const unsubVisitor = subscribeToRealtimeEvent('LANDING_VISITOR_UPDATED', handleVisitorRealtime);
     return () => {
       unsubCreated();
       unsubUpdated();
+      unsubVisitor();
     };
-  }, [fetchRequests]);
+  }, [fetchRequests, fetchVisitors]);
 
   const openApproveModal = useCallback((reqItem: AdminAccountRequestItem) => {
     setApproveTarget(reqItem);
@@ -236,6 +328,9 @@ export const AdminRequestsScreen: React.FC<AdminRequestsScreenProps> = ({
 
   useEffect(() => {
     if (!initialSelectedRequestId || loading) return;
+    if (activeSubTab !== 'requests') {
+      setActiveSubTab('requests');
+    }
 
     const match = requests.find((r) => r._id === initialSelectedRequestId);
     if (match) {
@@ -262,6 +357,7 @@ export const AdminRequestsScreen: React.FC<AdminRequestsScreenProps> = ({
     }
   }, [
     initialSelectedRequestId,
+    activeSubTab,
     loading,
     requests,
     statusFilter,
@@ -275,7 +371,13 @@ export const AdminRequestsScreen: React.FC<AdminRequestsScreenProps> = ({
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (deleteTarget && !deleting) {
+      if (purgeModalOpen && !purgingVisitors) {
+        setPurgeModalOpen(false);
+      } else if (deleteVisitorTarget && !deletingVisitor) {
+        setDeleteVisitorTarget(null);
+      } else if (selectedVisitor) {
+        setSelectedVisitor(null);
+      } else if (deleteTarget && !deleting) {
         setDeleteTarget(null);
       } else if (noteModalTarget && !savingNote) {
         setNoteModalTarget(null);
@@ -285,7 +387,19 @@ export const AdminRequestsScreen: React.FC<AdminRequestsScreenProps> = ({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [approveTarget, approving, noteModalTarget, savingNote, deleteTarget, deleting]);
+  }, [
+    approveTarget,
+    approving,
+    noteModalTarget,
+    savingNote,
+    deleteTarget,
+    deleting,
+    selectedVisitor,
+    deleteVisitorTarget,
+    deletingVisitor,
+    purgeModalOpen,
+    purgingVisitors,
+  ]);
 
   const handleMarkStatus = async (
     reqItem: AdminAccountRequestItem,
@@ -446,6 +560,101 @@ export const AdminRequestsScreen: React.FC<AdminRequestsScreenProps> = ({
     }
   };
 
+  const handleDeleteVisitorConfirm = async () => {
+    if (!deleteVisitorTarget) return;
+    setDeletingVisitor(true);
+    try {
+      await api.deleteAdminVisitor(deleteVisitorTarget._id);
+      onShowToastRef.current?.('Visitor log removed.', 'success');
+      if (selectedVisitor?._id === deleteVisitorTarget._id) {
+        setSelectedVisitor(null);
+      }
+      setDeleteVisitorTarget(null);
+      invalidateClientCache('/api/admin');
+      await fetchVisitors();
+    } catch (err: any) {
+      onShowToastRef.current?.(err?.message || 'Failed to delete visitor log.', 'danger');
+    } finally {
+      setDeletingVisitor(false);
+    }
+  };
+
+  const handlePurgeVisitors = async (olderThanDays?: number) => {
+    setPurgingVisitors(true);
+    try {
+      const res = await api.purgeAdminVisitors(olderThanDays);
+      onShowToastRef.current?.(res.message || 'Visitor logs cleared.', 'success');
+      setPurgeModalOpen(false);
+      invalidateClientCache('/api/admin');
+      await fetchVisitors();
+    } catch (err: any) {
+      onShowToastRef.current?.(err?.message || 'Failed to clear visitor logs.', 'danger');
+    } finally {
+      setPurgingVisitors(false);
+    }
+  };
+
+  const handleExportVisitorsExcel = () => {
+    if (visitors.length === 0) {
+      onShowToastRef.current?.('No visitor sessions to export for current filter.', 'danger');
+      return;
+    }
+    const headers = [
+      'Session Time',
+      'Visitor ID',
+      'Returning',
+      'Referrer Host',
+      'UTM Source',
+      'UTM Medium',
+      'UTM Campaign',
+      'Device',
+      'OS',
+      'Browser',
+      'Resolution',
+      'IP Address',
+      'Location',
+      'Timezone',
+      'Duration (sec)',
+      'Max Scroll (%)',
+      'Plan Interest',
+      'Clicked WhatsApp',
+      'Clicked Call',
+      'Clicked Login',
+      'Converted Shop',
+      'Converted Phone',
+      'Actions Count',
+    ];
+    const rows = visitors.map((v) => [
+      v.lastActiveAt || v.firstSeenAt,
+      v.visitorId,
+      v.isReturning ? `Returning (#${v.visitCount})` : 'New',
+      v.referrerHost || 'Direct',
+      v.utmSource || '',
+      v.utmMedium || '',
+      v.utmCampaign || '',
+      v.deviceType,
+      v.os,
+      v.browser,
+      v.screenResolution || '',
+      v.ipAddress,
+      [v.city, v.country].filter(Boolean).join(', ') || '',
+      v.timezone || '',
+      Number(v.durationSeconds) || 0,
+      Number(v.maxScrollPercent) || 0,
+      v.selectedPlanInterest || '',
+      v.clickedWhatsapp ? 'Yes' : 'No',
+      v.clickedCall ? 'Yes' : 'No',
+      v.clickedLogin ? 'Yes' : 'No',
+      v.convertedShopName || '',
+      v.convertedPhone || '',
+      v.actions?.length || 0,
+    ]);
+    const sheet = buildSimpleExcelSheet('Landing Visitors', headers, rows, '0052FF');
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    downloadXlsxWorkbook(`shoppos_landing_visitors_${visitorRange}_${dateStamp}.xlsx`, [sheet], '৳');
+    onShowToastRef.current?.(`Exported ${visitors.length} visitor session(s) to Excel.`, 'success');
+  };
+
   const formatDateTime = (iso?: string) => {
     if (!iso) return '—';
     try {
@@ -458,6 +667,45 @@ export const AdminRequestsScreen: React.FC<AdminRequestsScreenProps> = ({
       });
     } catch {
       return iso;
+    }
+  };
+
+  const formatDurationShort = (sec?: number) => {
+    const s = Math.max(0, Math.round(Number(sec) || 0));
+    if (s < 60) return `${s}s`;
+    const mins = Math.floor(s / 60);
+    const rem = s % 60;
+    return `${mins}m ${rem}s`;
+  };
+
+  const formatActionLabel = (type: string) => {
+    switch (type) {
+      case 'page_view':
+        return 'Visited landing page';
+      case 'engagement':
+        return 'Active reading milestone';
+      case 'clicked_demo_cta':
+        return 'Clicked Free Demo CTA';
+      case 'clicked_login':
+        return 'Clicked Login';
+      case 'selected_plan_free':
+        return 'Selected Free plan';
+      case 'selected_plan_standard':
+        return 'Selected Standard plan';
+      case 'clicked_whatsapp':
+        return 'Opened WhatsApp chat';
+      case 'clicked_call':
+        return 'Clicked phone call';
+      case 'clicked_email':
+        return 'Clicked support email';
+      case 'opened_refund_modal':
+        return 'Viewed 7-day refund policy';
+      case 'submitted_demo_request':
+        return 'Submitted demo/account form';
+      case 'page_exit':
+        return 'Left / minimized page';
+      default:
+        return type;
     }
   };
 
@@ -496,30 +744,102 @@ export const AdminRequestsScreen: React.FC<AdminRequestsScreenProps> = ({
 
   return (
     <div className="p-4 sm:p-6 space-y-5 max-w-7xl mx-auto">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      {/* Header & Segmented Sub-Tab */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
-            Account & Demo Requests
+            {activeSubTab === 'visitors' ? 'Landing Page Visitors' : 'Account & Demo Requests'}
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Review free and standard account requests from the landing page and create shops in 1 click
+            {activeSubTab === 'visitors'
+              ? 'Silent visitor telemetry, traffic sources, scroll engagement, and conversion attribution'
+              : 'Review free and standard account requests from the landing page and create shops in 1 click'}
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            invalidateClientCache('/api/admin/account-requests');
-            fetchRequests();
-          }}
-          disabled={loading}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-50 border border-slate-200/80 rounded-lg text-xs font-semibold text-slate-700 cursor-pointer self-start sm:self-auto"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-blue-600' : ''}`} />
-          <span>Refresh</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start lg:self-auto">
+          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg text-xs font-medium">
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('requests')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md cursor-pointer transition-colors whitespace-nowrap ${
+                activeSubTab === 'requests'
+                  ? 'bg-white text-slate-900 font-semibold shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <UserPlus className="w-3.5 h-3.5 text-blue-600" />
+              <span>Requests</span>
+              <span className="font-mono tabular-nums text-[11px] text-slate-500">
+                ({counts.pending > 0 ? `${counts.pending} pending` : counts.total})
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('visitors')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md cursor-pointer transition-colors whitespace-nowrap ${
+                activeSubTab === 'visitors'
+                  ? 'bg-white text-slate-900 font-semibold shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5 text-emerald-600" />
+              <span>Visitors</span>
+              <span className="font-mono tabular-nums text-[11px] text-slate-500">
+                ({visitorSummary.totalAllTime})
+              </span>
+            </button>
+          </div>
+
+          {activeSubTab === 'visitors' && (
+            <>
+              <button
+                type="button"
+                onClick={handleExportVisitorsExcel}
+                disabled={visitors.length === 0}
+                className="inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 disabled:opacity-50 border border-slate-200/80 rounded-lg text-xs font-semibold text-slate-700 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Export Excel</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPurgeModalOpen(true)}
+                disabled={visitorSummary.totalAllTime === 0}
+                className="inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 disabled:opacity-50 border border-slate-200/80 rounded-lg text-xs font-semibold text-slate-700 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Clear Logs</span>
+              </button>
+            </>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              if (activeSubTab === 'visitors') {
+                invalidateClientCache('/api/admin/visitors');
+                fetchVisitors();
+              } else {
+                invalidateClientCache('/api/admin/account-requests');
+                fetchRequests();
+              }
+            }}
+            disabled={activeSubTab === 'visitors' ? visitorsLoading : loading}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-50 border border-slate-200/80 rounded-lg text-xs font-semibold text-slate-700 cursor-pointer"
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${
+                (activeSubTab === 'visitors' ? visitorsLoading : loading) ? 'animate-spin text-blue-600' : ''
+              }`}
+            />
+            <span>Refresh</span>
+          </button>
+        </div>
       </div>
+
+      {activeSubTab === 'requests' ? (
+        <>
 
       {/* Summary Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
@@ -685,6 +1005,12 @@ export const AdminRequestsScreen: React.FC<AdminRequestsScreenProps> = ({
                           : ''}
                         {reqItem.storeType}
                       </p>
+                      {(reqItem.utmSource || reqItem.sourceHost || reqItem.deviceType) && (
+                        <p className="text-[11px] text-slate-400 font-mono tabular-nums mt-0.5">
+                          via {reqItem.utmSource ? `${reqItem.utmSource}${reqItem.utmCampaign ? ` / ${reqItem.utmCampaign}` : ''}` : reqItem.sourceHost || 'Landing'}
+                          {reqItem.deviceType ? ` · ${reqItem.deviceType}` : ''}
+                        </p>
+                      )}
                       {reqItem.adminNote && (
                         <p className="mt-1 text-[11px] text-slate-600 bg-slate-100/80 px-2 py-1 rounded inline-block">
                           Note: {reqItem.adminNote}
@@ -829,6 +1155,415 @@ export const AdminRequestsScreen: React.FC<AdminRequestsScreenProps> = ({
           </div>
         )}
       </div>
+        </>
+      ) : (
+        <div className="space-y-5">
+          {/* Unified 4-Column Visitor KPI Strip */}
+          <div className="bg-white border border-slate-200/80 rounded-xl grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-100">
+            <div className="p-4 sm:p-5">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>Total Visits</span>
+                <Users className="w-4 h-4 text-blue-600" />
+              </div>
+              <p className="mt-2 text-2xl font-bold text-slate-900 font-mono tabular-nums">
+                {visitorSummary.totalSessions.toLocaleString()}
+              </p>
+              <p className="mt-1 text-[11px] text-slate-500 font-mono tabular-nums">
+                {visitorSummary.uniqueVisitors.toLocaleString()} unique visitor(s)
+              </p>
+            </div>
+
+            <div className="p-4 sm:p-5">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>Today&apos;s Visits</span>
+                <Clock className="w-4 h-4 text-emerald-600" />
+              </div>
+              <p className="mt-2 text-2xl font-bold text-slate-900 font-mono tabular-nums">
+                {visitorSummary.todaySessions.toLocaleString()}
+              </p>
+              <p className="mt-1 text-[11px] text-slate-500 font-mono tabular-nums">
+                {visitorSummary.totalAllTime.toLocaleString()} all-time recorded
+              </p>
+            </div>
+
+            <div className="p-4 sm:p-5">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>Leads &amp; WhatsApp</span>
+                <MessageCircle className="w-4 h-4 text-emerald-600" />
+              </div>
+              <p className="mt-2 text-2xl font-bold text-emerald-700 font-mono tabular-nums">
+                {visitorSummary.convertedCount} <span className="text-sm font-semibold text-slate-400">/ {visitorSummary.whatsappClicksCount} WA</span>
+              </p>
+              <p className="mt-1 text-[11px] text-slate-500 font-mono tabular-nums">
+                {visitorSummary.conversionRate}% form conversion rate
+              </p>
+            </div>
+
+            <div className="p-4 sm:p-5">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>Engagement &amp; Mobile</span>
+                <Activity className="w-4 h-4 text-blue-600" />
+              </div>
+              <p className="mt-2 text-2xl font-bold text-slate-900 font-mono tabular-nums">
+                {formatDurationShort(visitorSummary.avgDurationSeconds)}
+              </p>
+              <p className="mt-1 text-[11px] text-slate-500 font-mono tabular-nums">
+                {visitorSummary.avgScrollPercent}% avg scroll · {visitorSummary.mobileSharePercent}% mobile
+              </p>
+            </div>
+          </div>
+
+          {/* Sources & Plan Interest Breakdown */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <div className="lg:col-span-8 bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5">
+              <div className="flex items-center justify-between mb-3">
+                <h2 className="text-xs font-semibold text-slate-900">Top Traffic Sources</h2>
+                <span className="text-[11px] text-slate-400 font-mono tabular-nums">
+                  {visitorSummary.totalSessions} session(s) in range
+                </span>
+              </div>
+              {visitorSummary.topSources.length === 0 ? (
+                <p className="text-xs text-slate-400 py-3">No source attribution data recorded for this period yet.</p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2.5">
+                  {visitorSummary.topSources.map((src) => {
+                    const pct = visitorSummary.totalSessions > 0
+                      ? Math.round((src.count / visitorSummary.totalSessions) * 100)
+                      : 0;
+                    return (
+                      <div key={src.source} className="space-y-1">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-medium text-slate-700 truncate pr-2">{src.source}</span>
+                          <span className="font-mono tabular-nums text-slate-500 shrink-0">
+                            {src.count} ({pct}%)
+                          </span>
+                        </div>
+                        <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                          <div
+                            className="h-full bg-blue-600 rounded-full"
+                            style={{ width: `${Math.max(4, pct)}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="lg:col-span-4 bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 flex flex-col justify-between gap-3">
+              <div>
+                <h2 className="text-xs font-semibold text-slate-900">Plan Interest Breakdown</h2>
+                <p className="text-[11px] text-slate-500 mt-0.5">Clicks on pricing &amp; form toggles</p>
+              </div>
+              <div className="space-y-2.5 text-xs">
+                <div className="flex items-center justify-between py-1.5 border-b border-slate-100">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-slate-700">
+                    <Crown className="w-3.5 h-3.5 text-blue-600" />
+                    <span>Standard Plan (৳399)</span>
+                  </span>
+                  <span className="font-mono tabular-nums font-bold text-blue-700">
+                    {visitorSummary.planInterest.standard}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between py-1.5">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-slate-700">
+                    <Store className="w-3.5 h-3.5 text-slate-500" />
+                    <span>Free Plan (৳0)</span>
+                  </span>
+                  <span className="font-mono tabular-nums font-bold text-slate-900">
+                    {visitorSummary.planInterest.free}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Visitors Filter Toolbar */}
+          <div className="bg-white border border-slate-200/80 rounded-xl p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg text-xs font-medium overflow-x-auto">
+              {[
+                { id: 'today' as const, label: 'Today' },
+                { id: '7d' as const, label: '7 Days' },
+                { id: '30d' as const, label: '30 Days' },
+                { id: 'all' as const, label: 'All Time' },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setVisitorRange(tab.id)}
+                  className={`px-3 py-1.5 rounded-md whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    visitorRange === tab.id
+                      ? 'bg-white text-slate-900 font-semibold shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={visitorDevice}
+                onChange={(e) => setVisitorDevice(e.target.value as any)}
+                aria-label="Filter visitors by device"
+                className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-700 focus:bg-white focus:outline-none focus:border-blue-500"
+              >
+                <option value="all">All Devices</option>
+                <option value="mobile">Mobile</option>
+                <option value="desktop">Desktop</option>
+                <option value="tablet">Tablet</option>
+              </select>
+
+              <select
+                value={visitorConversion}
+                onChange={(e) => setVisitorConversion(e.target.value as any)}
+                aria-label="Filter visitors by outcome"
+                className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-700 focus:bg-white focus:outline-none focus:border-blue-500"
+              >
+                <option value="all">All Outcomes</option>
+                <option value="converted">Form Submitted</option>
+                <option value="whatsapp">WhatsApp / Call Clicks</option>
+                <option value="engaged">Engaged (50%+ / 20s+)</option>
+                <option value="bounced">Quick Bounce</option>
+              </select>
+
+              <div className="relative min-w-[210px] flex-1 sm:flex-initial">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={visitorSearch}
+                  onChange={(e) => setVisitorSearch(e.target.value)}
+                  placeholder="Search source, UTM, IP, OS, shop..."
+                  className="w-full pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:bg-white focus:outline-none focus:border-blue-500"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Visitors Log Table / Mobile List */}
+          <div className="bg-white border border-slate-200/80 rounded-xl overflow-hidden">
+            {visitorsLoading && visitors.length === 0 ? (
+              <div className="divide-y divide-slate-100">
+                {[1, 2, 3, 4].map((i) => (
+                  <div key={i} className="p-4 flex items-center justify-between gap-4 animate-pulse">
+                    <div className="space-y-2 flex-1">
+                      <div className="h-3.5 w-44 bg-slate-200 rounded" />
+                      <div className="h-3 w-72 bg-slate-100 rounded" />
+                    </div>
+                    <div className="h-7 w-24 bg-slate-100 rounded-lg" />
+                  </div>
+                ))}
+              </div>
+            ) : visitorsError && visitors.length === 0 ? (
+              <div className="py-12 px-4 text-center space-y-3">
+                <AlertCircle className="w-8 h-8 text-rose-400 mx-auto" />
+                <div>
+                  <p className="text-sm font-semibold text-slate-800">Could not load landing visitor logs</p>
+                  <p className="text-xs text-slate-500 max-w-md mx-auto mt-1">{visitorsError}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => fetchVisitors()}
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Retry</span>
+                </button>
+              </div>
+            ) : visitors.length === 0 ? (
+              <div className="py-12 px-4 text-center space-y-2">
+                <Globe className="w-8 h-8 text-slate-300 mx-auto" />
+                <p className="text-sm font-semibold text-slate-800">No landing visitors recorded yet</p>
+                <p className="text-xs text-slate-500 max-w-md mx-auto">
+                  Visitor sessions, traffic referrers, device info, scroll depth, and conversion journeys will appear here automatically as people visit the landing page.
+                </p>
+              </div>
+            ) : (
+              <>
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-50/80 border-b border-slate-200/80 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                        <th className="py-3 px-4">Time &amp; Session</th>
+                        <th className="py-3 px-4">Source / UTM</th>
+                        <th className="py-3 px-4">Device &amp; Browser</th>
+                        <th className="py-3 px-4">IP &amp; Location</th>
+                        <th className="py-3 px-4">Engagement</th>
+                        <th className="py-3 px-4">Interest &amp; Outcome</th>
+                        <th className="py-3 px-4 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {visitors.map((v) => {
+                        const DeviceIcon = v.deviceType === 'mobile' ? Smartphone : v.deviceType === 'tablet' ? Tablet : Monitor;
+                        const loc = [v.city, v.country].filter(Boolean).join(', ');
+                        return (
+                          <tr
+                            key={v._id}
+                            onClick={() => setSelectedVisitor(v)}
+                            className="hover:bg-slate-50/70 transition-colors cursor-pointer"
+                          >
+                            <td className="py-3 px-4 whitespace-nowrap align-top">
+                              <p className="font-mono tabular-nums font-semibold text-slate-900">
+                                {formatDateTime(v.lastActiveAt || v.firstSeenAt)}
+                              </p>
+                              <p className="text-[11px] mt-0.5 font-mono tabular-nums">
+                                <span className={v.isReturning ? 'text-blue-600 font-semibold' : 'text-slate-400'}>
+                                  {v.isReturning ? `Returning (#${v.visitCount})` : 'New visitor'}
+                                </span>
+                                <span className="text-slate-300"> · </span>
+                                <span className="text-slate-400">{v.visitorId.slice(0, 10)}</span>
+                              </p>
+                            </td>
+
+                            <td className="py-3 px-4 align-top max-w-[200px]">
+                              <p className="font-semibold text-slate-800 truncate">
+                                {v.utmSource || v.referrerHost || 'Direct'}
+                              </p>
+                              <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                                {v.utmCampaign
+                                  ? `Campaign: ${v.utmCampaign}`
+                                  : v.referrerHost && v.referrerHost !== 'Direct'
+                                  ? v.referrerHost
+                                  : v.landingPath || '/'}
+                              </p>
+                            </td>
+
+                            <td className="py-3 px-4 whitespace-nowrap align-top">
+                              <div className="flex items-center gap-1.5 font-medium text-slate-800">
+                                <DeviceIcon className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                                <span className="capitalize">{v.deviceType}</span>
+                                <span className="text-slate-300">·</span>
+                                <span>{v.os}</span>
+                              </div>
+                              <p className="text-[11px] text-slate-500 mt-0.5">
+                                {v.browser}{v.screenResolution ? ` · ${v.screenResolution}` : ''}
+                              </p>
+                            </td>
+
+                            <td className="py-3 px-4 whitespace-nowrap align-top">
+                              <p className="font-mono tabular-nums text-slate-800">{v.ipAddress}</p>
+                              <p className="text-[11px] text-slate-500 mt-0.5 truncate max-w-[160px]">
+                                {loc || v.timezone || v.language || '—'}
+                              </p>
+                            </td>
+
+                            <td className="py-3 px-4 whitespace-nowrap align-top">
+                              <p className="font-mono tabular-nums font-semibold text-slate-800">
+                                {formatDurationShort(v.durationSeconds)} · {v.maxScrollPercent}% scroll
+                              </p>
+                              <p className="text-[11px] text-slate-400 mt-0.5 font-mono tabular-nums">
+                                {v.actions?.length || 1} event(s)
+                              </p>
+                            </td>
+
+                            <td className="py-3 px-4 align-top">
+                              {v.convertedRequestId ? (
+                                <div>
+                                  <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
+                                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                    <span>Submitted · {v.convertedShopName || 'Lead'}</span>
+                                  </span>
+                                  {v.convertedPhone && (
+                                    <p className="text-[11px] text-slate-500 font-mono tabular-nums mt-0.5">
+                                      {v.convertedPhone}
+                                    </p>
+                                  )}
+                                </div>
+                              ) : v.clickedWhatsapp ? (
+                                <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
+                                  <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                                  <span>Clicked WhatsApp</span>
+                                </span>
+                              ) : v.clickedCall ? (
+                                <span className="inline-flex items-center gap-1 font-semibold text-blue-700">
+                                  <PhoneCall className="w-3.5 h-3.5 shrink-0" />
+                                  <span>Clicked Call</span>
+                                </span>
+                              ) : v.selectedPlanInterest ? (
+                                <span className="font-semibold text-blue-700 capitalize">
+                                  Interested: {v.selectedPlanInterest}
+                                </span>
+                              ) : (
+                                <span className="text-slate-500">
+                                  {v.clickedLogin ? 'Clicked Login' : 'Browsed'}
+                                </span>
+                              )}
+                            </td>
+
+                            <td className="py-3 px-4 whitespace-nowrap align-top text-right" onClick={(e) => e.stopPropagation()}>
+                              <div className="inline-flex items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedVisitor(v)}
+                                  className="px-2.5 py-1.5 border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-lg font-semibold cursor-pointer"
+                                >
+                                  Details
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setDeleteVisitorTarget(v)}
+                                  title="Delete visitor log"
+                                  className="p-1.5 border border-slate-200 hover:border-rose-300 hover:bg-rose-50 text-slate-400 hover:text-rose-600 rounded-lg cursor-pointer transition-colors"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Mobile Visitor Cards */}
+                <div className="md:hidden divide-y divide-slate-100">
+                  {visitors.map((v) => (
+                    <div
+                      key={v._id}
+                      onClick={() => setSelectedVisitor(v)}
+                      className="p-4 space-y-2 hover:bg-slate-50/60 cursor-pointer text-xs"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <p className="font-semibold text-slate-900">
+                            {v.utmSource || v.referrerHost || 'Direct'} · <span className="capitalize">{v.deviceType}</span>
+                          </p>
+                          <p className="text-[11px] text-slate-500 font-mono tabular-nums">
+                            {formatDateTime(v.lastActiveAt || v.firstSeenAt)} · {v.os} / {v.browser}
+                          </p>
+                        </div>
+                        <span className="font-mono tabular-nums text-[11px] font-semibold text-slate-700">
+                          {formatDurationShort(v.durationSeconds)} · {v.maxScrollPercent}%
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="font-mono text-slate-500">
+                          {v.ipAddress}
+                          {v.country ? ` · ${v.country}` : ''}
+                        </span>
+                        {v.convertedRequestId ? (
+                          <span className="font-semibold text-emerald-700">Submitted: {v.convertedShopName}</span>
+                        ) : v.clickedWhatsapp ? (
+                          <span className="font-semibold text-emerald-700">WhatsApp Click</span>
+                        ) : v.selectedPlanInterest ? (
+                          <span className="font-semibold text-blue-700 capitalize">{v.selectedPlanInterest} interest</span>
+                        ) : (
+                          <span className="text-slate-400">{v.isReturning ? 'Returning' : 'New'}</span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* APPROVE & PROVISION ACCOUNT MODAL */}
       {approveTarget && (
@@ -1208,6 +1943,322 @@ export const AdminRequestsScreen: React.FC<AdminRequestsScreenProps> = ({
                 className="px-4 py-2 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white rounded-lg font-semibold cursor-pointer"
               >
                 {deleting ? 'Deleting...' : 'Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* VISITOR SESSION DETAIL MODAL */}
+      {selectedVisitor && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setSelectedVisitor(null)}
+        >
+          <div
+            className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-2xl w-full overflow-hidden max-h-[90vh] flex flex-col text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h2 className="text-sm font-bold text-slate-900">Visitor Session Details</h2>
+                  <span
+                    className={`text-[11px] font-semibold ${
+                      selectedVisitor.isReturning ? 'text-blue-700' : 'text-slate-500'
+                    }`}
+                  >
+                    {selectedVisitor.isReturning
+                      ? `Returning Visitor (#${selectedVisitor.visitCount})`
+                      : 'First Visit'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 font-mono tabular-nums mt-0.5">
+                  Session {selectedVisitor.sessionId.slice(0, 14)} · Last active {formatDateTime(selectedVisitor.lastActiveAt)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedVisitor(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-5">
+              {selectedVisitor.convertedRequestId && (
+                <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <p className="font-bold text-emerald-900">Converted to Account Request</p>
+                    <p className="text-emerald-700 mt-0.5">
+                      Shop: <strong>{selectedVisitor.convertedShopName}</strong> · Phone:{' '}
+                      <span className="font-mono tabular-nums">{selectedVisitor.convertedPhone}</span>
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const phone = selectedVisitor.convertedPhone || '';
+                      setSelectedVisitor(null);
+                      setActiveSubTab('requests');
+                      setStatusFilter('all');
+                      if (phone) setLocalSearch(phone);
+                    }}
+                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-semibold inline-flex items-center gap-1 cursor-pointer self-start sm:self-auto"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>View Request</span>
+                  </button>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-4 space-y-2">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    Traffic &amp; Attribution
+                  </p>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-slate-500">Source Host</span>
+                    <span className="font-semibold text-slate-900 text-right">{selectedVisitor.referrerHost || 'Direct'}</span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-slate-500">Landing Path</span>
+                    <span className="font-mono text-slate-800 text-right truncate max-w-[180px]">{selectedVisitor.landingPath}</span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-slate-500">UTM Source / Med</span>
+                    <span className="font-mono text-slate-800 text-right">
+                      {[selectedVisitor.utmSource, selectedVisitor.utmMedium].filter(Boolean).join(' / ') || '—'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-slate-500">UTM Campaign</span>
+                    <span className="font-mono text-slate-800 text-right">{selectedVisitor.utmCampaign || '—'}</span>
+                  </div>
+                  {selectedVisitor.referrer && selectedVisitor.referrer !== 'Direct' && (
+                    <div className="pt-1 border-t border-slate-200/70">
+                      <span className="text-slate-500 block mb-0.5">Referrer URL</span>
+                      <p className="font-mono text-[11px] text-slate-700 break-all">{selectedVisitor.referrer}</p>
+                    </div>
+                  )}
+                </div>
+
+                <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-4 space-y-2">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    Device, IP &amp; Location
+                  </p>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-slate-500">Device / OS</span>
+                    <span className="font-semibold text-slate-900 capitalize">
+                      {selectedVisitor.deviceType} · {selectedVisitor.os}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-slate-500">Browser</span>
+                    <span className="text-slate-800">{selectedVisitor.browser}</span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-slate-500">Screen / Lang</span>
+                    <span className="font-mono text-slate-800">
+                      {selectedVisitor.screenResolution || '—'} · {selectedVisitor.language || '—'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-slate-500">IP Address</span>
+                    <span className="font-mono tabular-nums font-semibold text-slate-900">{selectedVisitor.ipAddress}</span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-slate-500">Region / TZ</span>
+                    <span className="inline-flex items-center gap-1 text-slate-800 text-right">
+                      <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
+                      <span>
+                        {[selectedVisitor.city, selectedVisitor.country].filter(Boolean).join(', ') || selectedVisitor.timezone || 'Unknown'}
+                      </span>
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="border border-slate-200/80 rounded-xl p-3">
+                  <p className="text-[11px] text-slate-500">Time on Page</p>
+                  <p className="mt-1 text-base font-bold font-mono tabular-nums text-slate-900">
+                    {formatDurationShort(selectedVisitor.durationSeconds)}
+                  </p>
+                </div>
+                <div className="border border-slate-200/80 rounded-xl p-3">
+                  <p className="text-[11px] text-slate-500">Max Scroll Depth</p>
+                  <p className="mt-1 text-base font-bold font-mono tabular-nums text-slate-900">
+                    {selectedVisitor.maxScrollPercent}%
+                  </p>
+                </div>
+                <div className="border border-slate-200/80 rounded-xl p-3">
+                  <p className="text-[11px] text-slate-500">Plan Interest</p>
+                  <p className="mt-1 text-base font-bold capitalize text-blue-700">
+                    {selectedVisitor.selectedPlanInterest || 'None yet'}
+                  </p>
+                </div>
+                <div className="border border-slate-200/80 rounded-xl p-3">
+                  <p className="text-[11px] text-slate-500">Contact Clicks</p>
+                  <p className="mt-1 text-xs font-semibold text-slate-800">
+                    {[
+                      selectedVisitor.clickedWhatsapp && 'WhatsApp',
+                      selectedVisitor.clickedCall && 'Phone',
+                      selectedVisitor.clickedLogin && 'Login',
+                    ]
+                      .filter(Boolean)
+                      .join(', ') || 'None'}
+                  </p>
+                </div>
+              </div>
+
+              <div>
+                <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2.5">
+                  Session Journey Timeline ({selectedVisitor.actions?.length || 0})
+                </h3>
+                <div className="border border-slate-200/80 rounded-xl divide-y divide-slate-100">
+                  {(selectedVisitor.actions || []).slice().reverse().map((act, idx) => (
+                    <div key={`${act.type}-${act.at}-${idx}`} className="px-4 py-2.5 flex items-center justify-between gap-3">
+                      <div>
+                        <p className="font-semibold text-slate-800">{formatActionLabel(act.type)}</p>
+                        {act.label && <p className="text-[11px] text-slate-500">{act.label}</p>}
+                      </div>
+                      <span className="font-mono tabular-nums text-[11px] text-slate-400 shrink-0">
+                        {formatDateTime(act.at)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-slate-100 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setDeleteVisitorTarget(selectedVisitor)}
+                className="px-3 py-1.5 border border-rose-200 hover:bg-rose-50 text-rose-700 rounded-lg font-semibold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete Log</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedVisitor(null)}
+                className="px-4 py-1.5 bg-slate-900 text-white rounded-lg font-semibold cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* DELETE VISITOR LOG MODAL */}
+      {deleteVisitorTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-sm w-full p-5 space-y-4 text-xs">
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+                <Trash2 className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Delete Visitor Log?</h3>
+                <p className="text-slate-600 mt-1 leading-relaxed">
+                  Remove session from <strong>{deleteVisitorTarget.referrerHost || 'Direct'}</strong> ({deleteVisitorTarget.ipAddress})?
+                </p>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setDeleteVisitorTarget(null)}
+                className="px-3.5 py-2 border border-slate-200 rounded-lg font-semibold text-slate-600 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingVisitor}
+                onClick={handleDeleteVisitorConfirm}
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white rounded-lg font-semibold cursor-pointer"
+              >
+                {deletingVisitor ? 'Deleting...' : 'Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* PURGE VISITOR LOGS MODAL */}
+      {purgeModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-md w-full p-5 space-y-4 text-xs">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Clear Visitor Logs</h3>
+                <p className="text-[11px] text-slate-500">
+                  Choose whether to remove older visitor logs or clear all {visitorSummary.totalAllTime} records.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPurgeModalOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <button
+                type="button"
+                disabled={purgingVisitors}
+                onClick={() => handlePurgeVisitors(30)}
+                className="w-full p-3 text-left border border-slate-200 hover:bg-slate-50 rounded-xl flex items-center justify-between cursor-pointer"
+              >
+                <div>
+                  <p className="font-semibold text-slate-900">Clear logs older than 30 days</p>
+                  <p className="text-[11px] text-slate-500">Keeps the last 30 days of visitor telemetry</p>
+                </div>
+                <span className="font-mono text-slate-500">30d+</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={purgingVisitors}
+                onClick={() => handlePurgeVisitors(7)}
+                className="w-full p-3 text-left border border-slate-200 hover:bg-slate-50 rounded-xl flex items-center justify-between cursor-pointer"
+              >
+                <div>
+                  <p className="font-semibold text-slate-900">Clear logs older than 7 days</p>
+                  <p className="text-[11px] text-slate-500">Keeps only the past week</p>
+                </div>
+                <span className="font-mono text-slate-500">7d+</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={purgingVisitors}
+                onClick={() => handlePurgeVisitors(undefined)}
+                className="w-full p-3 text-left border border-rose-200 bg-rose-50/50 hover:bg-rose-50 rounded-xl flex items-center justify-between cursor-pointer"
+              >
+                <div>
+                  <p className="font-semibold text-rose-700">Clear all visitor logs</p>
+                  <p className="text-[11px] text-rose-600">Removes all {visitorSummary.totalAllTime} visitor sessions (account requests are kept)</p>
+                </div>
+                <Trash2 className="w-4 h-4 text-rose-600 shrink-0" />
+              </button>
+            </div>
+
+            <div className="flex justify-end pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setPurgeModalOpen(false)}
+                className="px-4 py-2 border border-slate-200 rounded-lg font-semibold text-slate-600 cursor-pointer"
+              >
+                Cancel
               </button>
             </div>
           </div>

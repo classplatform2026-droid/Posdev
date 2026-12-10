@@ -1986,5 +1986,10 @@
     "maintenanceMode": false,
     "sessionTimeoutMinutes": 60,
     "updatedAt": "2026-10-04T00:00:00.000Z"
+  },
+  "counters": {
+    "invoice_store_1796871576888_419": 1001,
+    "invoice_store_1796871581269_36": 1001,
+    "invoice_store_1796871581808_956": 1002
   }
 }

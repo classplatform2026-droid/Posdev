@@ -430,19 +430,25 @@ export function emitFeaturesUpdated(storeId: string, features: Record<string, bo
   emitToAdmin('FEATURES_UPDATED', { storeId, features });
 }
 
-export function emitAdminNotice(targetStoreId: string, notice: any) {
+export function emitAdminNotice(targetStoreId: string, notice: any, targetStoreIds?: string[]) {
   if (!io) return;
   console.log(`[Realtime Event] Emitting ADMIN_NOTICE for target=${targetStoreId}`);
+  const safeNotice = notice ? { ...notice, targetStoreIds: undefined } : notice;
   if (targetStoreId === 'all') {
     io.emit('ADMIN_NOTICE', {
       event: 'ADMIN_NOTICE',
       storeId: 'all',
       timestamp: new Date().toISOString(),
-      notice,
+      notice: safeNotice,
     });
+  } else if (Array.isArray(targetStoreIds) && targetStoreIds.length > 0) {
+    targetStoreIds.forEach((sid) => {
+      if (sid) emitToStore(sid, 'ADMIN_NOTICE', { notice: safeNotice });
+    });
+    emitToAdmin('ADMIN_NOTICE', { storeId: targetStoreId, notice: safeNotice });
   } else {
-    emitToStore(targetStoreId, 'ADMIN_NOTICE', { notice });
-    emitToAdmin('ADMIN_NOTICE', { storeId: targetStoreId, notice });
+    emitToStore(targetStoreId, 'ADMIN_NOTICE', { notice: safeNotice });
+    emitToAdmin('ADMIN_NOTICE', { storeId: targetStoreId, notice: safeNotice });
   }
 }
 

@@ -10,10 +10,11 @@ import {
   MessageCircle,
   Megaphone,
   X,
+  ExternalLink,
 } from 'lucide-react';
 import { api, invalidateClientCache } from '../../services/api';
 import { subscribeToRealtimeEvent } from '../../services/socket';
-import { AdminNoticeItem, AdminTicketItem } from '../types';
+import { AdminNoticeItem, AdminStoreItem, AdminTicketItem } from '../types';
 import { getAdminPath, navigateToUrl, parseRoute } from '../../utils/router';
 
 interface AdminSupportScreenProps {
@@ -22,8 +23,37 @@ interface AdminSupportScreenProps {
   initialSelectedTicketId?: string | null;
   onClearNoticeModal?: () => void;
   onClearSelectedTicket?: () => void;
+  onNavigateToShop?: (shopId: string) => void;
   onShowToast?: (msg: string, type?: 'success' | 'danger') => void;
   onAlertsChanged?: () => void;
+}
+
+const QUICK_REPLY_TEMPLATES = [
+  {
+    label: 'Payment Activated',
+    text: 'Your subscription payment has been verified and your Standard plan is now active. Please refresh your POS once to sync updated limits.',
+  },
+  {
+    label: 'Offline Sync Guide',
+    text: 'Offline sales are saved safely in this browser and will sync automatically when internet returns. Please keep the same browser open while online and avoid clearing browser data before sync completes.',
+  },
+  {
+    label: 'Credentials Reset',
+    text: 'We have updated your ShopPOS login password / staff PIN. Please sign in with your updated credentials and feel free to update them anytime from Settings.',
+  },
+  {
+    label: 'Resolved Confirmation',
+    text: 'We have resolved this issue from our side. Please reload your ShopPOS tab and let us know if you need any further assistance.',
+  },
+];
+
+function toWhatsappDigits(phone?: string): string {
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('880') && digits.length >= 13) return digits;
+  if (digits.startsWith('0') && digits.length === 11) return `88${digits}`;
+  if (digits.length === 10 && digits.startsWith('1')) return `880${digits}`;
+  return digits;
 }
 
 export const AdminSupportScreen: React.FC<AdminSupportScreenProps> = ({
@@ -32,13 +62,14 @@ export const AdminSupportScreen: React.FC<AdminSupportScreenProps> = ({
   initialSelectedTicketId = null,
   onClearNoticeModal,
   onClearSelectedTicket,
+  onNavigateToShop,
   onShowToast,
   onAlertsChanged,
 }) => {
   const [activeView, setActiveView] = useState<'tickets' | 'notices'>('tickets');
   const [tickets, setTickets] = useState<AdminTicketItem[]>([]);
   const [notices, setNotices] = useState<AdminNoticeItem[]>([]);
-  const [stores, setStores] = useState<any[]>([]);
+  const [stores, setStores] = useState<AdminStoreItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [localSearch, setLocalSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'open' | 'in_progress' | 'resolved'>('all');
@@ -148,6 +179,7 @@ export const AdminSupportScreen: React.FC<AdminSupportScreenProps> = ({
     setReplySubmitting(true);
     try {
       const res = await api.sendAdminSupportReply(selectedTicket._id, replyText.trim());
+      invalidateClientCache('/api/admin');
       if (res?.ticket) setSelectedTicket(res.ticket);
       setReplyText('');
       onShowToast?.('Reply sent.', 'success');
@@ -165,6 +197,7 @@ export const AdminSupportScreen: React.FC<AdminSupportScreenProps> = ({
     setStatusSubmitting(true);
     try {
       const res = await api.updateAdminSupportStatus(selectedTicket._id, newStatus);
+      invalidateClientCache('/api/admin');
       if (res?.ticket) setSelectedTicket(res.ticket);
       onShowToast?.(`Ticket marked as ${newStatus.replace('_', ' ')}.`, 'success');
       fetchTickets();
@@ -190,6 +223,7 @@ export const AdminSupportScreen: React.FC<AdminSupportScreenProps> = ({
         title: noticeForm.title.trim(),
         message: noticeForm.message.trim(),
       });
+      invalidateClientCache('/api/admin');
       onShowToast?.(res.message || 'Admin notice sent.', 'success');
       setNoticeModalOpen(false);
       setNoticeForm({ targetStoreId: 'all', priority: 'info', title: '', message: '' });
@@ -223,6 +257,15 @@ export const AdminSupportScreen: React.FC<AdminSupportScreenProps> = ({
 
   // TICKET DETAIL VIEW
   if (selectedTicket) {
+    const matchedStore = stores.find((s) => (s._id || s.id) === selectedTicket.storeId);
+    const ownerPhone = matchedStore?.whatsappPhone || matchedStore?.ownerPhone || matchedStore?.phone || '';
+    const waDigits = toWhatsappDigits(ownerPhone);
+    const waUrl = waDigits
+      ? `https://wa.me/${waDigits}?text=${encodeURIComponent(
+          `আসসালামু আলাইকুম ${selectedTicket.ownerName || ''}, আপনার "${selectedTicket.storeName}" দোকানের ShopPOS সাপোর্ট টিকেট #${selectedTicket._id.slice(-6).toUpperCase()} ("${selectedTicket.subject}") সম্পর্কে যোগাযোগ করছি।`
+        )}`
+      : '';
+
     return (
       <div className="p-4 sm:p-6 space-y-4 max-w-4xl mx-auto">
         <div className="flex items-center justify-between">
@@ -238,6 +281,7 @@ export const AdminSupportScreen: React.FC<AdminSupportScreenProps> = ({
             type="button"
             onClick={fetchTickets}
             className="p-1.5 text-slate-500 hover:text-slate-800 bg-white border border-slate-200 rounded-lg cursor-pointer"
+            title="Refresh ticket"
           >
             <RefreshCw className="w-3.5 h-3.5" />
           </button>
@@ -302,15 +346,41 @@ export const AdminSupportScreen: React.FC<AdminSupportScreenProps> = ({
             </div>
           </div>
 
-          <div className="pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs text-slate-600">
-            <div className="flex items-center gap-1.5">
-              <Store className="w-3.5 h-3.5 text-slate-400" />
-              <span className="font-semibold text-slate-800">{selectedTicket.storeName}</span>
+          <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs text-slate-600 flex-1">
+              <div className="flex items-center gap-1.5">
+                <Store className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <span className="font-semibold text-slate-800 truncate">{selectedTicket.storeName}</span>
+              </div>
+              <div className="truncate">Owner: {selectedTicket.ownerName}</div>
+              <div className="flex items-center gap-1.5 truncate">
+                <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <span className="truncate">{selectedTicket.ownerEmail}</span>
+              </div>
             </div>
-            <div>Owner: {selectedTicket.ownerName}</div>
-            <div className="flex items-center gap-1.5 truncate">
-              <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-              <span className="truncate">{selectedTicket.ownerEmail}</span>
+
+            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+              {waUrl && (
+                <a
+                  href={waUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 rounded-lg text-[11px] font-semibold"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  <span>WhatsApp Owner</span>
+                </a>
+              )}
+              {selectedTicket.storeId && onNavigateToShop && (
+                <button
+                  type="button"
+                  onClick={() => onNavigateToShop(selectedTicket.storeId)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 rounded-lg text-[11px] font-semibold cursor-pointer"
+                >
+                  <span>Manage Shop</span>
+                  <ExternalLink className="w-3 h-3 text-slate-400" />
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -350,6 +420,23 @@ export const AdminSupportScreen: React.FC<AdminSupportScreenProps> = ({
           </div>
 
           <form onSubmit={handleSendReply} className="pt-3 border-t border-slate-100 space-y-2.5">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="text-[11px] font-medium text-slate-500 mr-1">Quick Replies:</span>
+              {QUICK_REPLY_TEMPLATES.map((tpl) => (
+                <button
+                  key={tpl.label}
+                  type="button"
+                  disabled={replySubmitting}
+                  onClick={() =>
+                    setReplyText((prev) => (prev.trim() ? `${prev.trim()}\n\n${tpl.text}` : tpl.text))
+                  }
+                  className="px-2.5 py-1 bg-slate-100 hover:bg-blue-50 hover:text-blue-700 border border-slate-200/80 hover:border-blue-200 rounded-md text-[11px] font-medium text-slate-700 cursor-pointer transition-colors"
+                >
+                  {tpl.label}
+                </button>
+              ))}
+            </div>
+
             <textarea
               value={replyText}
               onChange={(e) => setReplyText(e.target.value)}
@@ -463,12 +550,31 @@ export const AdminSupportScreen: React.FC<AdminSupportScreenProps> = ({
           </div>
 
           <div className="bg-white border border-slate-200/80 rounded-xl overflow-hidden">
-            {loading ? (
-              <div className="py-10 text-center text-xs text-slate-400">Loading tickets...</div>
+            {loading && tickets.length === 0 ? (
+              <div className="divide-y divide-slate-100">
+                {Array.from({ length: 4 }).map((_, idx) => (
+                  <div key={`ticket-skel-${idx}`} className="p-4 space-y-2 animate-pulse">
+                    <div className="h-3 w-40 bg-slate-100 rounded" />
+                    <div className="h-4 w-64 bg-slate-100 rounded" />
+                  </div>
+                ))}
+              </div>
             ) : tickets.length === 0 ? (
-              <div className="py-10 text-center space-y-1.5">
+              <div className="py-10 text-center space-y-2">
                 <MessageCircle className="w-7 h-7 text-slate-300 mx-auto" />
                 <p className="text-xs font-semibold text-slate-700">No support tickets found</p>
+                {(statusFilter !== 'all' || combinedSearch) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStatusFilter('all');
+                      setLocalSearch('');
+                    }}
+                    className="px-3 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-md text-[11px] font-semibold cursor-pointer"
+                  >
+                    Reset Filters
+                  </button>
+                )}
               </div>
             ) : (
               <div className="divide-y divide-slate-100">
@@ -581,19 +687,41 @@ export const AdminSupportScreen: React.FC<AdminSupportScreenProps> = ({
 
             <form onSubmit={handleSendNotice} className="space-y-3 text-xs">
               <div>
-                <label className="font-semibold text-slate-700 block mb-1">Recipient</label>
+                <label className="font-semibold text-slate-700 block mb-1">Recipient / Audience</label>
                 <select
                   value={noticeForm.targetStoreId}
                   onChange={(e) => setNoticeForm({ ...noticeForm, targetStoreId: e.target.value })}
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg font-medium"
                 >
-                  <option value="all">All Shops (Broadcast)</option>
-                  {stores.map((s) => (
-                    <option key={s._id} value={s._id}>
-                      {s.name} ({s.branch || 'Main'})
+                  <optgroup label="Broadcast & Targeted Segments">
+                    <option value="all">All Shops (Broadcast · {stores.length})</option>
+                    <option value="segment:expiring_soon">
+                      Expiring Soon (≤7d · {stores.filter((s) => s.subscriptionHealth === 'expiring_soon').length})
                     </option>
-                  ))}
+                    <option value="segment:expired">
+                      Expired Paid Shops ({stores.filter((s) => s.subscriptionHealth === 'expired').length})
+                    </option>
+                    <option value="segment:standard">
+                      Active Standard Plan Shops (
+                      {stores.filter((s) => (s.subscription?.plan || '').toLowerCase() === 'standard' && s.subscriptionHealth !== 'expired').length})
+                    </option>
+                    <option value="segment:free">
+                      Free Plan Shops ({stores.filter((s) => s.subscriptionHealth === 'free').length})
+                    </option>
+                  </optgroup>
+                  <optgroup label="Specific Shop">
+                    {stores.map((s) => (
+                      <option key={s._id} value={s._id}>
+                        {s.name} ({s.branch || 'Main'})
+                      </option>
+                    ))}
+                  </optgroup>
                 </select>
+                {noticeForm.targetStoreId.startsWith('segment:') && (
+                  <p className="text-[11px] text-blue-700 mt-1">
+                    Delivered only to shops currently matching this subscription segment.
+                  </p>
+                )}
               </div>
 
               <div>

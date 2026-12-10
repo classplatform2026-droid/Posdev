@@ -488,14 +488,63 @@ export interface AccountRequestDoc {
   createdOwnerId?: string;
   reviewedBy?: string;
   reviewedAt?: string;
+  visitorSessionId?: string;
+  sourceHost?: string;
+  utmSource?: string;
+  utmCampaign?: string;
+  deviceType?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface LandingVisitorAction {
+  type: string;
+  label?: string;
+  timestamp: string;
+}
+
+export interface LandingVisitorDoc {
+  _id: string;
+  visitorId: string;
+  sessionId: string;
+  isReturning: boolean;
+  landingPath: string;
+  referrer: string;
+  referrerHost: string;
+  utmSource?: string;
+  utmMedium?: string;
+  utmCampaign?: string;
+  utmContent?: string;
+  deviceType: 'mobile' | 'tablet' | 'desktop';
+  os: string;
+  browser: string;
+  userAgent: string;
+  screenResolution?: string;
+  language?: string;
+  timezone?: string;
+  ipAddress: string;
+  country?: string;
+  city?: string;
+  maxScrollPercent: number;
+  durationSeconds: number;
+  selectedPlanInterest?: 'free' | 'standard';
+  clickedWhatsapp: boolean;
+  clickedCall: boolean;
+  clickedLogin: boolean;
+  convertedRequestId?: string;
+  convertedShopName?: string;
+  convertedPhone?: string;
+  actions: LandingVisitorAction[];
+  firstSeenAt: string;
+  lastActiveAt: string;
 }
 
 export interface AdminNoticeDoc {
   _id: string;
   id?: string;
-  targetStoreId: string; // 'all' or specific storeId
+  targetStoreId: string; // 'all', 'segment:*', or specific storeId
+  targetStoreIds?: string[];
+  targetSegment?: string;
   targetStoreName: string;
   title: string;
   message: string;
@@ -701,6 +750,7 @@ interface LocalDatabaseState {
   payments: PaymentDoc[];
   support_tickets: SupportTicketDoc[];
   account_requests: AccountRequestDoc[];
+  landing_visitors: LandingVisitorDoc[];
   admin_notices: AdminNoticeDoc[];
   settings: PlatformSettingsDoc;
   counters?: Record<string, number>;
@@ -721,6 +771,7 @@ let localDb: LocalDatabaseState = {
   payments: [],
   support_tickets: [],
   account_requests: [],
+  landing_visitors: [],
   admin_notices: [],
   counters: {},
   settings: {
@@ -978,6 +1029,7 @@ async function loadLocalDb(initialData: Awaited<ReturnType<typeof seedInitialDat
         payments: Array.isArray(parsed.payments) ? parsed.payments : initialData.initialPayments,
         support_tickets: Array.isArray(parsed.support_tickets) ? parsed.support_tickets : initialData.initialSupportTickets,
         account_requests: Array.isArray(parsed.account_requests) ? parsed.account_requests : [],
+        landing_visitors: Array.isArray(parsed.landing_visitors) ? parsed.landing_visitors : [],
         admin_notices: Array.isArray(parsed.admin_notices) ? parsed.admin_notices : [],
         settings: parsed.settings || initialData.initialSettings,
         counters: parsed.counters && typeof parsed.counters === 'object' ? parsed.counters : {},
@@ -1003,6 +1055,7 @@ async function loadLocalDb(initialData: Awaited<ReturnType<typeof seedInitialDat
     payments: initialData.initialPayments,
     support_tickets: initialData.initialSupportTickets,
     account_requests: [],
+    landing_visitors: [],
     admin_notices: [],
     settings: initialData.initialSettings,
     counters: {},
@@ -1027,6 +1080,7 @@ export async function resetDatabaseToCleanSeed() {
     payments: initialData.initialPayments,
     support_tickets: initialData.initialSupportTickets,
     account_requests: [],
+    landing_visitors: [],
     admin_notices: [],
     settings: initialData.initialSettings,
     counters: {},
@@ -1080,6 +1134,9 @@ export async function initDatabase() {
         await nativeDb.collection('retention_logs').createIndex({ storeId: 1, executedAt: -1 });
         await nativeDb.collection('account_requests').createIndex({ status: 1, createdAt: -1 });
         await nativeDb.collection('account_requests').createIndex({ ownerPhone: 1, status: 1 });
+        await nativeDb.collection('landing_visitors').createIndex({ sessionId: 1 });
+        await nativeDb.collection('landing_visitors').createIndex({ visitorId: 1 });
+        await nativeDb.collection('landing_visitors').createIndex({ lastActiveAt: -1 });
       } catch {
         // Ignore index creation error
       }
@@ -1591,6 +1648,108 @@ export const StoreRepo = {
       }
       return localDb.stores.map((s) => normalizeDoc<StoreDoc>(s));
     }, 60000);
+  },
+
+  async getAdminUsageCountsByStore(): Promise<Record<string, { productsCount: number; monthlySalesCount: number; staffCount: number }>> {
+    const result: Record<string, { productsCount: number; monthlySalesCount: number; staffCount: number }> = {};
+    const ensure = (sid: string) => {
+      if (!result[sid]) {
+        result[sid] = { productsCount: 0, monthlySalesCount: 0, staffCount: 0 };
+      }
+      return result[sid];
+    };
+
+    const dhakaMonthKey = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Dhaka',
+      year: 'numeric',
+      month: '2-digit',
+    })
+      .format(new Date())
+      .slice(0, 7);
+
+    // Build conservative lower-bound ISO prefix (minus 1 day to account for UTC+6 rollover)
+    const [yr, mo] = dhakaMonthKey.split('-').map(Number);
+    const monthStartUtc = new Date(Date.UTC(yr, (mo || 1) - 1, 1) - 6 * 3600000).toISOString();
+
+    if (isUsingRemoteMongo && nativeDb) {
+      const [prodAgg, userAgg, recentSales] = await Promise.all([
+        nativeDb
+          .collection<any>('products')
+          .aggregate([
+            { $match: { isArchived: { $ne: true } } },
+            { $group: { _id: '$storeId', count: { $sum: 1 } } },
+          ])
+          .toArray(),
+        nativeDb
+          .collection<any>('users')
+          .aggregate([
+            { $group: { _id: '$storeId', count: { $sum: 1 } } },
+          ])
+          .toArray(),
+        nativeDb
+          .collection<any>('sales')
+          .find(
+            {
+              createdAt: { $gte: monthStartUtc },
+              status: { $in: ['completed', 'partially_refunded'] },
+            },
+            { projection: { storeId: 1, createdAt: 1 } }
+          )
+          .toArray(),
+      ]);
+
+      for (const row of prodAgg) {
+        if (row?._id) ensure(String(row._id)).productsCount = Number(row.count) || 0;
+      }
+      for (const row of userAgg) {
+        if (row?._id) ensure(String(row._id)).staffCount = Number(row.count) || 0;
+      }
+      for (const sale of recentSales) {
+        if (!sale?.storeId || !sale?.createdAt) continue;
+        try {
+          const saleMonthKey = new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Asia/Dhaka',
+            year: 'numeric',
+            month: '2-digit',
+          })
+            .format(new Date(sale.createdAt))
+            .slice(0, 7);
+          if (saleMonthKey === dhakaMonthKey) {
+            ensure(String(sale.storeId)).monthlySalesCount += 1;
+          }
+        } catch {}
+      }
+      return result;
+    }
+
+    for (const p of localDb.products || []) {
+      if (p?.storeId && !p.isArchived) {
+        ensure(String(p.storeId)).productsCount += 1;
+      }
+    }
+    for (const u of localDb.users || []) {
+      if (u?.storeId) {
+        ensure(String(u.storeId)).staffCount += 1;
+      }
+    }
+    for (const s of localDb.sales || []) {
+      if (!s?.storeId || (s.status !== 'completed' && s.status !== 'partially_refunded')) continue;
+      if (!s.createdAt) continue;
+      try {
+        const saleMonthKey = new Intl.DateTimeFormat('en-CA', {
+          timeZone: 'Asia/Dhaka',
+          year: 'numeric',
+          month: '2-digit',
+        })
+          .format(new Date(s.createdAt))
+          .slice(0, 7);
+        if (saleMonthKey === dhakaMonthKey) {
+          ensure(String(s.storeId)).monthlySalesCount += 1;
+        }
+      } catch {}
+    }
+
+    return result;
   },
 
   async getStoreWithDetails(storeId: string): Promise<any> {
@@ -4809,6 +4968,8 @@ export const PlatformSettingsRepo = {
 export const NoticesRepo = {
   async create(input: {
     targetStoreId: string;
+    targetStoreIds?: string[];
+    targetSegment?: string;
     targetStoreName: string;
     title: string;
     message: string;
@@ -4819,6 +4980,10 @@ export const NoticesRepo = {
     const newDoc: AdminNoticeDoc = {
       _id: `ntc_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
       targetStoreId: input.targetStoreId,
+      ...(Array.isArray(input.targetStoreIds) && input.targetStoreIds.length > 0
+        ? { targetStoreIds: input.targetStoreIds }
+        : {}),
+      ...(input.targetSegment ? { targetSegment: input.targetSegment } : {}),
       targetStoreName: input.targetStoreName,
       title: input.title,
       message: input.message,
@@ -4847,7 +5012,10 @@ export const NoticesRepo = {
       if (isUsingRemoteMongo && nativeDb) {
         const query: any = {};
         if (targetStoreId && targetStoreId !== 'all') {
-          query.targetStoreId = { $in: [targetStoreId, 'all'] };
+          query.$or = [
+            { targetStoreId: { $in: [targetStoreId, 'all'] } },
+            { targetStoreIds: targetStoreId },
+          ];
         }
         const docs = await nativeDb
           .collection<any>('admin_notices')
@@ -4859,7 +5027,11 @@ export const NoticesRepo = {
       } else {
         list = (localDb.admin_notices || []).filter((n) => {
           if (targetStoreId && targetStoreId !== 'all') {
-            return n.targetStoreId === targetStoreId || n.targetStoreId === 'all';
+            return (
+              n.targetStoreId === targetStoreId ||
+              n.targetStoreId === 'all' ||
+              (Array.isArray(n.targetStoreIds) && n.targetStoreIds.includes(targetStoreId))
+            );
           }
           return true;
         });
@@ -4877,21 +5049,31 @@ export const NoticesRepo = {
       if (isUsingRemoteMongo && nativeDb) {
         const raw = await nativeDb
           .collection<any>('admin_notices')
-          .find({ targetStoreId: { $in: [storeId, 'all'] } })
+          .find({
+            $or: [
+              { targetStoreId: { $in: [storeId, 'all'] } },
+              { targetStoreIds: storeId },
+            ],
+          })
           .sort({ createdAt: -1 })
           .limit(40)
           .toArray();
         docs = raw.map((d: any) => normalizeDoc<AdminNoticeDoc>(d));
       } else {
         docs = [...(localDb.admin_notices || [])]
-          .filter((n) => n.targetStoreId === storeId || n.targetStoreId === 'all')
+          .filter(
+            (n) =>
+              n.targetStoreId === storeId ||
+              n.targetStoreId === 'all' ||
+              (Array.isArray(n.targetStoreIds) && n.targetStoreIds.includes(storeId))
+          )
           .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
           .slice(0, 40);
       }
 
       return docs.map((d) => {
         const readAt = d.readByStores?.[storeId] || null;
-        const { readByStores: _omit, ...safeDoc } = d;
+        const { readByStores: _omit, targetStoreIds: _omitIds, ...safeDoc } = d;
         return {
           ...safeDoc,
           isRead: Boolean(readAt),
@@ -4905,8 +5087,15 @@ export const NoticesRepo = {
     const readAt = new Date().toISOString();
     if (isUsingRemoteMongo && nativeDb) {
       const existing = await nativeDb.collection<any>('admin_notices').findOne({
-        $or: [{ _id: noticeId }, { id: noticeId }],
-        targetStoreId: { $in: [storeId, 'all'] },
+        $and: [
+          { $or: [{ _id: noticeId }, { id: noticeId }] },
+          {
+            $or: [
+              { targetStoreId: { $in: [storeId, 'all'] } },
+              { targetStoreIds: storeId },
+            ],
+          },
+        ],
       });
       if (!existing) return null;
       const finalReadAt = existing.readByStores?.[storeId] || readAt;
@@ -4916,7 +5105,7 @@ export const NoticesRepo = {
       );
       cache.invalidateNotices();
       const normalized = normalizeDoc<AdminNoticeDoc>(existing);
-      const { readByStores: _omit, ...safeDoc } = normalized;
+      const { readByStores: _omit, targetStoreIds: _omitIds, ...safeDoc } = normalized;
       return {
         ...safeDoc,
         isRead: true,
@@ -4925,7 +5114,11 @@ export const NoticesRepo = {
     }
 
     const idx = (localDb.admin_notices || []).findIndex(
-      (n) => (n._id === noticeId || n.id === noticeId) && (n.targetStoreId === storeId || n.targetStoreId === 'all')
+      (n) =>
+        (n._id === noticeId || n.id === noticeId) &&
+        (n.targetStoreId === storeId ||
+          n.targetStoreId === 'all' ||
+          (Array.isArray(n.targetStoreIds) && n.targetStoreIds.includes(storeId)))
     );
     if (idx === -1) return null;
     const notice = localDb.admin_notices[idx];
@@ -4936,7 +5129,7 @@ export const NoticesRepo = {
     }
     cache.invalidateNotices();
     const finalReadAt = notice.readByStores[storeId];
-    const { readByStores: _omit, ...safeDoc } = normalizeDoc<AdminNoticeDoc>(notice);
+    const { readByStores: _omit, targetStoreIds: _omitIds, ...safeDoc } = normalizeDoc<AdminNoticeDoc>(notice);
     return {
       ...safeDoc,
       isRead: true,
@@ -4951,7 +5144,12 @@ export const NoticesRepo = {
     if (isUsingRemoteMongo && nativeDb) {
       const docs = await nativeDb
         .collection<any>('admin_notices')
-        .find({ targetStoreId: { $in: [storeId, 'all'] } })
+        .find({
+          $or: [
+            { targetStoreId: { $in: [storeId, 'all'] } },
+            { targetStoreIds: storeId },
+          ],
+        })
         .toArray();
       const unreadIds = docs
         .filter((d: any) => !d.readByStores?.[storeId])
@@ -4969,7 +5167,11 @@ export const NoticesRepo = {
 
     let changed = false;
     (localDb.admin_notices || []).forEach((n) => {
-      if (n.targetStoreId === storeId || n.targetStoreId === 'all') {
+      if (
+        n.targetStoreId === storeId ||
+        n.targetStoreId === 'all' ||
+        (Array.isArray(n.targetStoreIds) && n.targetStoreIds.includes(storeId))
+      ) {
         if (!n.readByStores) n.readByStores = {};
         if (!n.readByStores[storeId]) {
           n.readByStores[storeId] = readAt;
@@ -4981,6 +5183,308 @@ export const NoticesRepo = {
     if (changed) saveLocalDb();
     cache.invalidateNotices();
     return updatedCount;
+  },
+};
+
+const MAX_LOCAL_LANDING_VISITORS = 5000;
+
+export const LandingVisitorsRepo = {
+  async getAll(limit = 1000): Promise<LandingVisitorDoc[]> {
+    const safeLimit = Math.min(Math.max(Number(limit) || 1000, 1), 5000);
+    return cache.getOrSet(`admin:landing_visitors:${safeLimit}`, async () => {
+      if (isUsingRemoteMongo && nativeDb) {
+        const docs = await nativeDb
+          .collection<any>('landing_visitors')
+          .find({})
+          .sort({ lastActiveAt: -1 })
+          .limit(safeLimit)
+          .toArray();
+        return docs.map((d: any) => normalizeDoc<LandingVisitorDoc>(d));
+      }
+      const list = [...(localDb.landing_visitors || [])]
+        .sort((a, b) => new Date(b.lastActiveAt || b.firstSeenAt).getTime() - new Date(a.lastActiveAt || a.firstSeenAt).getTime())
+        .slice(0, safeLimit);
+      return list.map((d) => normalizeDoc<LandingVisitorDoc>(d));
+    }, 15000);
+  },
+
+  async upsertSession(input: {
+    visitorId: string;
+    sessionId: string;
+    landingPath: string;
+    referrer: string;
+    referrerHost: string;
+    utmSource?: string;
+    utmMedium?: string;
+    utmCampaign?: string;
+    utmContent?: string;
+    deviceType: 'mobile' | 'tablet' | 'desktop';
+    os: string;
+    browser: string;
+    userAgent: string;
+    screenResolution?: string;
+    language?: string;
+    timezone?: string;
+    ipAddress: string;
+    country?: string;
+    city?: string;
+    scrollPercent?: number;
+    durationSeconds?: number;
+    selectedPlanInterest?: 'free' | 'standard';
+    actionType?: string;
+    actionLabel?: string;
+  }): Promise<{ doc: LandingVisitorDoc; isNewSession: boolean }> {
+    const now = new Date().toISOString();
+    const scrollVal = Math.min(100, Math.max(0, Math.round(Number(input.scrollPercent) || 0)));
+    const durationVal = Math.min(86400, Math.max(0, Math.round(Number(input.durationSeconds) || 0)));
+    const actionType = input.actionType || 'page_view';
+
+    const buildNextActions = (existingActions: LandingVisitorAction[] = []): LandingVisitorAction[] => {
+      const next = [...existingActions];
+      const last = next[next.length - 1];
+      const isPassiveRepeat =
+        (actionType === 'page_view' || actionType === 'engagement' || actionType === 'page_exit') &&
+        last &&
+        last.type === actionType;
+      if (!isPassiveRepeat) {
+        next.push({
+          type: actionType,
+          ...(input.actionLabel ? { label: input.actionLabel } : {}),
+          timestamp: now,
+        });
+      } else if (last) {
+        last.timestamp = now;
+      }
+      return next.slice(-30);
+    };
+
+    if (isUsingRemoteMongo && nativeDb) {
+      const col = nativeDb.collection<any>('landing_visitors');
+      const existing = await col.findOne({ sessionId: input.sessionId });
+      if (existing) {
+        const nextActions = buildNextActions(existing.actions || []);
+        const updates: Record<string, any> = {
+          lastActiveAt: now,
+          maxScrollPercent: Math.max(Number(existing.maxScrollPercent) || 0, scrollVal),
+          durationSeconds: Math.max(Number(existing.durationSeconds) || 0, durationVal),
+          actions: nextActions,
+        };
+        if (input.selectedPlanInterest) updates.selectedPlanInterest = input.selectedPlanInterest;
+        if (actionType === 'clicked_whatsapp') updates.clickedWhatsapp = true;
+        if (actionType === 'clicked_call') updates.clickedCall = true;
+        if (actionType === 'clicked_login') updates.clickedLogin = true;
+        if (!existing.country && input.country) updates.country = input.country;
+        if (!existing.city && input.city) updates.city = input.city;
+
+        await col.updateOne({ _id: existing._id }, { $set: updates });
+        const fresh = await col.findOne({ _id: existing._id });
+        cache.invalidateLandingVisitors();
+        return { doc: normalizeDoc<LandingVisitorDoc>(fresh), isNewSession: false };
+      }
+
+      const priorSession = await col.findOne({ visitorId: input.visitorId });
+      const newDoc: LandingVisitorDoc = {
+        _id: `vis_${Date.now()}_${Math.floor(Math.random() * 10000)}`,
+        visitorId: input.visitorId,
+        sessionId: input.sessionId,
+        isReturning: Boolean(priorSession),
+        landingPath: input.landingPath,
+        referrer: input.referrer,
+        referrerHost: input.referrerHost,
+        ...(input.utmSource ? { utmSource: input.utmSource } : {}),
+        ...(input.utmMedium ? { utmMedium: input.utmMedium } : {}),
+        ...(input.utmCampaign ? { utmCampaign: input.utmCampaign } : {}),
+        ...(input.utmContent ? { utmContent: input.utmContent } : {}),
+        deviceType: input.deviceType,
+        os: input.os,
+        browser: input.browser,
+        userAgent: input.userAgent,
+        ...(input.screenResolution ? { screenResolution: input.screenResolution } : {}),
+        ...(input.language ? { language: input.language } : {}),
+        ...(input.timezone ? { timezone: input.timezone } : {}),
+        ipAddress: input.ipAddress,
+        ...(input.country ? { country: input.country } : {}),
+        ...(input.city ? { city: input.city } : {}),
+        maxScrollPercent: scrollVal,
+        durationSeconds: durationVal,
+        ...(input.selectedPlanInterest ? { selectedPlanInterest: input.selectedPlanInterest } : {}),
+        clickedWhatsapp: actionType === 'clicked_whatsapp',
+        clickedCall: actionType === 'clicked_call',
+        clickedLogin: actionType === 'clicked_login',
+        actions: buildNextActions([]),
+        firstSeenAt: now,
+        lastActiveAt: now,
+      };
+      await col.insertOne(newDoc);
+      cache.invalidateLandingVisitors();
+      return { doc: normalizeDoc<LandingVisitorDoc>(newDoc), isNewSession: true };
+    }
+
+    if (!localDb.landing_visitors) localDb.landing_visitors = [];
+    const existingIdx = localDb.landing_visitors.findIndex((v) => v.sessionId === input.sessionId);
+    if (existingIdx !== -1) {
+      const existing = localDb.landing_visitors[existingIdx];
+      localDb.landing_visitors[existingIdx] = {
+        ...existing,
+        lastActiveAt: now,
+        maxScrollPercent: Math.max(Number(existing.maxScrollPercent) || 0, scrollVal),
+        durationSeconds: Math.max(Number(existing.durationSeconds) || 0, durationVal),
+        selectedPlanInterest: input.selectedPlanInterest || existing.selectedPlanInterest,
+        clickedWhatsapp: existing.clickedWhatsapp || actionType === 'clicked_whatsapp',
+        clickedCall: existing.clickedCall || actionType === 'clicked_call',
+        clickedLogin: existing.clickedLogin || actionType === 'clicked_login',
+        country: existing.country || input.country,
+        city: existing.city || input.city,
+        actions: buildNextActions(existing.actions || []),
+      };
+      saveLocalDb();
+      cache.invalidateLandingVisitors();
+      return { doc: normalizeDoc<LandingVisitorDoc>(localDb.landing_visitors[existingIdx]), isNewSession: false };
+    }
+
+    const isReturning = localDb.landing_visitors.some((v) => v.visitorId === input.visitorId);
+    const newDoc: LandingVisitorDoc = {
+      _id: `vis_${Date.now()}_${Math.floor(Math.random() * 10000)}`,
+      visitorId: input.visitorId,
+      sessionId: input.sessionId,
+      isReturning,
+      landingPath: input.landingPath,
+      referrer: input.referrer,
+      referrerHost: input.referrerHost,
+      ...(input.utmSource ? { utmSource: input.utmSource } : {}),
+      ...(input.utmMedium ? { utmMedium: input.utmMedium } : {}),
+      ...(input.utmCampaign ? { utmCampaign: input.utmCampaign } : {}),
+      ...(input.utmContent ? { utmContent: input.utmContent } : {}),
+      deviceType: input.deviceType,
+      os: input.os,
+      browser: input.browser,
+      userAgent: input.userAgent,
+      ...(input.screenResolution ? { screenResolution: input.screenResolution } : {}),
+      ...(input.language ? { language: input.language } : {}),
+      ...(input.timezone ? { timezone: input.timezone } : {}),
+      ipAddress: input.ipAddress,
+      ...(input.country ? { country: input.country } : {}),
+      ...(input.city ? { city: input.city } : {}),
+      maxScrollPercent: scrollVal,
+      durationSeconds: durationVal,
+      ...(input.selectedPlanInterest ? { selectedPlanInterest: input.selectedPlanInterest } : {}),
+      clickedWhatsapp: actionType === 'clicked_whatsapp',
+      clickedCall: actionType === 'clicked_call',
+      clickedLogin: actionType === 'clicked_login',
+      actions: buildNextActions([]),
+      firstSeenAt: now,
+      lastActiveAt: now,
+    };
+
+    localDb.landing_visitors.unshift(newDoc);
+    if (localDb.landing_visitors.length > MAX_LOCAL_LANDING_VISITORS) {
+      localDb.landing_visitors = localDb.landing_visitors.slice(0, MAX_LOCAL_LANDING_VISITORS);
+    }
+    saveLocalDb();
+    cache.invalidateLandingVisitors();
+    return { doc: normalizeDoc<LandingVisitorDoc>(newDoc), isNewSession: true };
+  },
+
+  async linkConversion(
+    sessionId: string,
+    payload: { requestId: string; shopName: string; ownerPhone: string }
+  ): Promise<LandingVisitorDoc | null> {
+    if (!sessionId) return null;
+    const now = new Date().toISOString();
+
+    if (isUsingRemoteMongo && nativeDb) {
+      const col = nativeDb.collection<any>('landing_visitors');
+      const existing = await col.findOne({ sessionId });
+      if (!existing) return null;
+      const actions = Array.isArray(existing.actions) ? [...existing.actions] : [];
+      if (!actions.some((a: any) => a.type === 'submitted_demo_request')) {
+        actions.push({
+          type: 'submitted_demo_request',
+          label: `${payload.shopName} (${payload.ownerPhone})`,
+          timestamp: now,
+        });
+      }
+      await col.updateOne(
+        { _id: existing._id },
+        {
+          $set: {
+            convertedRequestId: payload.requestId,
+            convertedShopName: payload.shopName,
+            convertedPhone: payload.ownerPhone,
+            lastActiveAt: now,
+            actions: actions.slice(-30),
+          },
+        }
+      );
+      const fresh = await col.findOne({ _id: existing._id });
+      cache.invalidateLandingVisitors();
+      return normalizeDoc<LandingVisitorDoc>(fresh);
+    }
+
+    const idx = (localDb.landing_visitors || []).findIndex((v) => v.sessionId === sessionId);
+    if (idx === -1) return null;
+    const existing = localDb.landing_visitors[idx];
+    const actions = Array.isArray(existing.actions) ? [...existing.actions] : [];
+    if (!actions.some((a) => a.type === 'submitted_demo_request')) {
+      actions.push({
+        type: 'submitted_demo_request',
+        label: `${payload.shopName} (${payload.ownerPhone})`,
+        timestamp: now,
+      });
+    }
+    localDb.landing_visitors[idx] = {
+      ...existing,
+      convertedRequestId: payload.requestId,
+      convertedShopName: payload.shopName,
+      convertedPhone: payload.ownerPhone,
+      lastActiveAt: now,
+      actions: actions.slice(-30),
+    };
+    saveLocalDb();
+    cache.invalidateLandingVisitors();
+    return normalizeDoc<LandingVisitorDoc>(localDb.landing_visitors[idx]);
+  },
+
+  async delete(id: string): Promise<boolean> {
+    cache.invalidateLandingVisitors();
+    if (isUsingRemoteMongo && nativeDb) {
+      const res = await nativeDb.collection<any>('landing_visitors').deleteOne(buildIdQuery(id));
+      return (res.deletedCount || 0) > 0;
+    }
+    const lenBefore = (localDb.landing_visitors || []).length;
+    localDb.landing_visitors = (localDb.landing_visitors || []).filter(
+      (v) => !(v._id === id || (v as any).id === id)
+    );
+    saveLocalDb();
+    return (localDb.landing_visitors || []).length < lenBefore;
+  },
+
+  async purge(olderThanDays?: number): Promise<number> {
+    cache.invalidateLandingVisitors();
+    if (olderThanDays && olderThanDays > 0) {
+      const cutoffIso = new Date(Date.now() - olderThanDays * 86400000).toISOString();
+      if (isUsingRemoteMongo && nativeDb) {
+        const res = await nativeDb
+          .collection<any>('landing_visitors')
+          .deleteMany({ lastActiveAt: { $lt: cutoffIso } });
+        return res.deletedCount || 0;
+      }
+      const before = (localDb.landing_visitors || []).length;
+      localDb.landing_visitors = (localDb.landing_visitors || []).filter(
+        (v) => (v.lastActiveAt || v.firstSeenAt) >= cutoffIso
+      );
+      saveLocalDb();
+      return before - (localDb.landing_visitors || []).length;
+    }
+
+    if (isUsingRemoteMongo && nativeDb) {
+      const res = await nativeDb.collection<any>('landing_visitors').deleteMany({});
+      return res.deletedCount || 0;
+    }
+    const count = (localDb.landing_visitors || []).length;
+    localDb.landing_visitors = [];
+    saveLocalDb();
+    return count;
   },
 };
 

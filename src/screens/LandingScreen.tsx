@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
   ArrowRight,
   Check,
@@ -84,6 +84,119 @@ function getFaqItems(supportPhone: string, standardPrice: number) {
   ];
 }
 
+const VISITOR_ID_STORAGE_KEY = 'shoppos_visitor_id';
+const SESSION_ID_STORAGE_KEY = 'shoppos_session_id';
+const LANDING_ATTR_STORAGE_KEY = 'shoppos_landing_attr';
+
+interface CachedLandingAttribution {
+  landingPath: string;
+  referrer: string;
+  referrerHost: string;
+  utmSource: string;
+  utmMedium: string;
+  utmCampaign: string;
+  utmContent: string;
+}
+
+function generateTrackingToken(prefix: string): string {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return `${prefix}_${crypto.randomUUID().replace(/-/g, '')}`.slice(0, 48);
+    }
+  } catch {}
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
+}
+
+function getOrCreateVisitorId(): string {
+  try {
+    const existing = localStorage.getItem(VISITOR_ID_STORAGE_KEY);
+    if (existing && /^[a-zA-Z0-9_-]{6,64}$/.test(existing)) return existing;
+    const created = generateTrackingToken('v');
+    localStorage.setItem(VISITOR_ID_STORAGE_KEY, created);
+    return created;
+  } catch {
+    return generateTrackingToken('v');
+  }
+}
+
+function getOrCreateSessionId(): string {
+  try {
+    const existing = sessionStorage.getItem(SESSION_ID_STORAGE_KEY);
+    if (existing && /^[a-zA-Z0-9_-]{6,64}$/.test(existing)) return existing;
+    const created = generateTrackingToken('s');
+    sessionStorage.setItem(SESSION_ID_STORAGE_KEY, created);
+    return created;
+  } catch {
+    return generateTrackingToken('s');
+  }
+}
+
+function getOrInitLandingAttribution(): CachedLandingAttribution {
+  const empty: CachedLandingAttribution = {
+    landingPath: '/',
+    referrer: '',
+    referrerHost: 'Direct',
+    utmSource: '',
+    utmMedium: '',
+    utmCampaign: '',
+    utmContent: '',
+  };
+  if (typeof window === 'undefined') return empty;
+
+  try {
+    const params = new URLSearchParams(window.location.search || '');
+    const urlUtmSource = (params.get('utm_source') || '').trim().slice(0, 80);
+    const urlUtmMedium = (params.get('utm_medium') || '').trim().slice(0, 80);
+    const urlUtmCampaign = (params.get('utm_campaign') || '').trim().slice(0, 80);
+    const urlUtmContent = (params.get('utm_content') || '').trim().slice(0, 80);
+
+    const rawCached = sessionStorage.getItem(LANDING_ATTR_STORAGE_KEY);
+    if (rawCached && !urlUtmSource && !urlUtmCampaign) {
+      const parsed = JSON.parse(rawCached);
+      if (parsed && typeof parsed === 'object') {
+        return {
+          landingPath: String(parsed.landingPath || '/'),
+          referrer: String(parsed.referrer || ''),
+          referrerHost: String(parsed.referrerHost || 'Direct'),
+          utmSource: String(parsed.utmSource || ''),
+          utmMedium: String(parsed.utmMedium || ''),
+          utmCampaign: String(parsed.utmCampaign || ''),
+          utmContent: String(parsed.utmContent || ''),
+        };
+      }
+    }
+
+    const rawRef = (document.referrer || '').trim().slice(0, 500);
+    let referrerHost = 'Direct';
+    if (rawRef) {
+      try {
+        const refUrl = new URL(rawRef);
+        const currentHost = window.location.hostname.replace(/^www\./i, '').toLowerCase();
+        const refHost = refUrl.hostname.replace(/^www\./i, '').toLowerCase();
+        if (refHost && refHost !== currentHost) {
+          referrerHost = refHost.slice(0, 100);
+        }
+      } catch {
+        referrerHost = 'Direct';
+      }
+    }
+
+    const computed: CachedLandingAttribution = {
+      landingPath: `${window.location.pathname || '/'}${window.location.search || ''}`.slice(0, 200) || '/',
+      referrer: rawRef,
+      referrerHost,
+      utmSource: urlUtmSource,
+      utmMedium: urlUtmMedium,
+      utmCampaign: urlUtmCampaign,
+      utmContent: urlUtmContent,
+    };
+    sessionStorage.setItem(LANDING_ATTR_STORAGE_KEY, JSON.stringify(computed));
+    return computed;
+  } catch {
+    return empty;
+  }
+}
+
 export const LandingScreen: React.FC<LandingScreenProps> = ({ onGoToLogin }) => {
   const [supportPhone, setSupportPhone] = useState('01915647290');
   const [supportEmail, setSupportEmail] = useState('zumooflex.official@gmail.com');
@@ -108,6 +221,67 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({ onGoToLogin }) => 
     alreadyPending?: boolean;
   } | null>(null);
 
+  const visitorIdRef = useRef<string>(getOrCreateVisitorId());
+  const sessionIdRef = useRef<string>(getOrCreateSessionId());
+  const landingAttrRef = useRef<CachedLandingAttribution>(getOrInitLandingAttribution());
+  const sessionStartMsRef = useRef<number>(Date.now());
+  const maxScrollRef = useRef<number>(0);
+  const initialTrackedRef = useRef<boolean>(false);
+  const engagedSentRef = useRef<boolean>(false);
+  const lastExitBeaconMsRef = useRef<number>(0);
+  const preferredPlanRef = useRef<'free' | 'standard'>(preferredPlan);
+
+  useEffect(() => {
+    preferredPlanRef.current = preferredPlan;
+  }, [preferredPlan]);
+
+  const sendVisitorTrack = useCallback(
+    (
+      actionType: string,
+      options?: { label?: string; planInterest?: 'free' | 'standard'; useBeacon?: boolean }
+    ) => {
+      const attr = landingAttrRef.current;
+      const durationSeconds = Math.max(0, Math.round((Date.now() - sessionStartMsRef.current) / 1000));
+      const scrollPercent = Math.max(0, Math.min(100, Math.round(maxScrollRef.current)));
+
+      let screenResolution = '';
+      let language = '';
+      let timezone = '';
+      try {
+        if (typeof window !== 'undefined' && window.screen) {
+          screenResolution = `${window.screen.width}x${window.screen.height}`;
+        }
+        if (typeof navigator !== 'undefined') {
+          language = navigator.language || '';
+        }
+        timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+      } catch {}
+
+      api.trackPublicVisitor(
+        {
+          visitorId: visitorIdRef.current,
+          sessionId: sessionIdRef.current,
+          landingPath: attr.landingPath,
+          referrer: attr.referrer,
+          utmSource: attr.utmSource || undefined,
+          utmMedium: attr.utmMedium || undefined,
+          utmCampaign: attr.utmCampaign || undefined,
+          utmContent: attr.utmContent || undefined,
+          screenResolution: screenResolution || undefined,
+          language: language || undefined,
+          timezone: timezone || undefined,
+          scrollPercent,
+          durationSeconds,
+          selectedPlanInterest: options?.planInterest,
+          actionType,
+          actionLabel: options?.label,
+        },
+        Boolean(options?.useBeacon)
+      );
+    },
+    []
+  );
+
   useEffect(() => {
     if (!refundModalOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -116,6 +290,64 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({ onGoToLogin }) => 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [refundModalOpen]);
+
+  useEffect(() => {
+    if (!initialTrackedRef.current) {
+      initialTrackedRef.current = true;
+      sendVisitorTrack('page_view', { label: 'Landing Page Loaded' });
+    }
+
+    const computeScrollPercent = () => {
+      try {
+        const doc = document.documentElement;
+        const totalHeight = Math.max(doc.scrollHeight, document.body?.scrollHeight || 0);
+        const viewportH = window.innerHeight || doc.clientHeight || 0;
+        const scrollable = totalHeight - viewportH;
+        const pct = scrollable <= 0 ? 100 : ((window.scrollY || doc.scrollTop || 0) / scrollable) * 100;
+        if (pct > maxScrollRef.current) {
+          maxScrollRef.current = Math.min(100, Math.max(0, pct));
+        }
+      } catch {}
+    };
+
+    computeScrollPercent();
+    window.addEventListener('scroll', computeScrollPercent, { passive: true });
+
+    const engageTimer = window.setTimeout(() => {
+      if (!engagedSentRef.current) {
+        engagedSentRef.current = true;
+        computeScrollPercent();
+        sendVisitorTrack('engagement', { label: 'Active 15s' });
+      }
+    }, 15000);
+
+    const flushExit = () => {
+      const now = Date.now();
+      if (now - lastExitBeaconMsRef.current < 400) return;
+      lastExitBeaconMsRef.current = now;
+      computeScrollPercent();
+      sendVisitorTrack('page_exit', {
+        useBeacon: true,
+        planInterest: preferredPlanRef.current,
+      });
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushExit();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', flushExit);
+
+    return () => {
+      window.clearTimeout(engageTimer);
+      window.removeEventListener('scroll', computeScrollPercent);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', flushExit);
+    };
+  }, [sendVisitorTrack]);
 
   useEffect(() => {
     api.getPublicLandingConfig()
@@ -203,6 +435,10 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({ onGoToLogin }) => 
     setPreferredPlan(planKey);
     setSubmittedResult(null);
     setFormError(null);
+    sendVisitorTrack(planKey === 'standard' ? 'selected_plan_standard' : 'selected_plan_free', {
+      label: `Pricing CTA (${planKey})`,
+      planInterest: planKey,
+    });
     const el = document.getElementById('demo-request');
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -254,11 +490,20 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({ onGoToLogin }) => 
 
     setFormSubmitting(true);
     try {
+      const attr = landingAttrRef.current;
       const res = await api.submitPublicDemoRequest({
         shopName: cleanShop,
         ownerPhone: normalizedPhone,
         storeType,
         preferredPlan,
+        visitorSessionId: sessionIdRef.current,
+        utmSource: attr.utmSource || undefined,
+        utmCampaign: attr.utmCampaign || undefined,
+        referrerHost: attr.referrerHost || undefined,
+      });
+      sendVisitorTrack('submitted_demo_request', {
+        label: `${cleanShop} (${preferredPlan})`,
+        planInterest: preferredPlan,
       });
       setSubmittedResult({
         referenceId: res.referenceId,
@@ -304,7 +549,10 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({ onGoToLogin }) => 
           <div className="flex items-center shrink-0">
             <button
               type="button"
-              onClick={onGoToLogin}
+              onClick={() => {
+                sendVisitorTrack('clicked_login', { label: 'Header Login', useBeacon: true });
+                onGoToLogin();
+              }}
               className="px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-[#0052FF] hover:bg-blue-700 rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <LogIn className="w-4 h-4" />
@@ -337,6 +585,7 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({ onGoToLogin }) => 
                 <div className="mt-7 flex flex-wrap items-center gap-3">
                   <a
                     href="#demo-request"
+                    onClick={() => sendVisitorTrack('clicked_demo_cta', { label: 'Hero Demo CTA' })}
                     className="px-5 py-3 bg-[#0052FF] hover:bg-blue-700 text-white text-sm font-semibold rounded-xl transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <span>ফ্রি অ্যাকাউন্ট ও ডেমো নিন</span>
@@ -345,7 +594,10 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({ onGoToLogin }) => 
 
                   <button
                     type="button"
-                    onClick={onGoToLogin}
+                    onClick={() => {
+                      sendVisitorTrack('clicked_login', { label: 'Hero Login', useBeacon: true });
+                      onGoToLogin();
+                    }}
                     className="px-4 py-3 text-sm font-semibold text-slate-700 hover:text-[#0052FF] bg-white border border-slate-200 hover:border-blue-300 rounded-xl transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <LogIn className="w-4 h-4 text-[#0052FF]" />
@@ -364,7 +616,10 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({ onGoToLogin }) => 
                   </span>
                   <button
                     type="button"
-                    onClick={() => setRefundModalOpen(true)}
+                    onClick={() => {
+                      sendVisitorTrack('opened_refund_modal', { label: 'Hero Refund Guarantee' });
+                      setRefundModalOpen(true);
+                    }}
                     className="inline-flex items-center gap-1.5 font-medium hover:text-[#0052FF] transition-colors cursor-pointer"
                   >
                     <ShieldCheck className="w-3.5 h-3.5 text-[#0052FF]" />
@@ -496,7 +751,10 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({ onGoToLogin }) => 
 
               <button
                 type="button"
-                onClick={() => setRefundModalOpen(true)}
+                onClick={() => {
+                  sendVisitorTrack('opened_refund_modal', { label: 'Pricing Refund Guarantee' });
+                  setRefundModalOpen(true);
+                }}
                 className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-emerald-700 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -611,6 +869,7 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({ onGoToLogin }) => 
                   href={directWhatsappUrl}
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={() => sendVisitorTrack('clicked_whatsapp', { label: 'Demo Direct WhatsApp', useBeacon: true })}
                   className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
                 >
                   <MessageCircle className="w-4 h-4" />
@@ -620,6 +879,7 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({ onGoToLogin }) => 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2">
                   <a
                     href={`tel:+${cleanDigitsPhone}`}
+                    onClick={() => sendVisitorTrack('clicked_call', { label: 'Demo Direct Phone', useBeacon: true })}
                     className="w-full py-2.5 px-4 border border-slate-200 hover:border-slate-300 text-slate-800 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
                   >
                     <PhoneCall className="w-4 h-4 text-[#0052FF]" />
@@ -628,6 +888,7 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({ onGoToLogin }) => 
 
                   <a
                     href={`mailto:${supportEmail}`}
+                    onClick={() => sendVisitorTrack('clicked_email', { label: 'Demo Direct Email', useBeacon: true })}
                     className="w-full py-2.5 px-4 border border-slate-200 hover:border-slate-300 text-slate-700 rounded-xl text-xs sm:text-sm font-medium flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
                   >
                     <Mail className="w-4 h-4 text-[#0052FF] shrink-0" />
@@ -664,6 +925,7 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({ onGoToLogin }) => 
                       href={submittedResult.whatsappUrl}
                       target="_blank"
                       rel="noopener noreferrer"
+                      onClick={() => sendVisitorTrack('clicked_whatsapp', { label: 'Post-Submit WhatsApp', useBeacon: true })}
                       className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap"
                     >
                       <MessageCircle className="w-4 h-4" />
@@ -754,7 +1016,10 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({ onGoToLogin }) => 
                       <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-xl">
                         <button
                           type="button"
-                          onClick={() => setPreferredPlan('free')}
+                          onClick={() => {
+                            setPreferredPlan('free');
+                            sendVisitorTrack('selected_plan_free', { label: 'Form Plan Toggle', planInterest: 'free' });
+                          }}
                           className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
                             preferredPlan === 'free'
                               ? 'bg-white text-slate-900 shadow-2xs'
@@ -766,7 +1031,10 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({ onGoToLogin }) => 
                         </button>
                         <button
                           type="button"
-                          onClick={() => setPreferredPlan('standard')}
+                          onClick={() => {
+                            setPreferredPlan('standard');
+                            sendVisitorTrack('selected_plan_standard', { label: 'Form Plan Toggle', planInterest: 'standard' });
+                          }}
                           className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
                             preferredPlan === 'standard'
                               ? 'bg-white text-[#0052FF] shadow-2xs'
@@ -866,7 +1134,10 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({ onGoToLogin }) => 
             </a>
             <button
               type="button"
-              onClick={() => setRefundModalOpen(true)}
+              onClick={() => {
+                sendVisitorTrack('opened_refund_modal', { label: 'Footer Refund Policy' });
+                setRefundModalOpen(true);
+              }}
               className="hover:text-[#0052FF] font-semibold text-slate-700 transition-colors inline-flex items-center gap-1 cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5 text-emerald-600" />
@@ -874,6 +1145,7 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({ onGoToLogin }) => 
             </button>
             <a
               href={`mailto:${supportEmail}`}
+              onClick={() => sendVisitorTrack('clicked_email', { label: 'Footer Email', useBeacon: true })}
               className="hover:text-slate-900 transition-colors inline-flex items-center gap-1"
             >
               <Mail className="w-3.5 h-3.5" />
@@ -881,7 +1153,10 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({ onGoToLogin }) => 
             </a>
             <button
               type="button"
-              onClick={onGoToLogin}
+              onClick={() => {
+                sendVisitorTrack('clicked_login', { label: 'Footer Login', useBeacon: true });
+                onGoToLogin();
+              }}
               className="hover:text-[#0052FF] font-semibold transition-colors inline-flex items-center gap-1 cursor-pointer"
             >
               <LogIn className="w-3.5 h-3.5" />
@@ -975,6 +1250,7 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({ onGoToLogin }) => 
                 href={`https://wa.me/${cleanDigitsPhone}?text=${encodeURIComponent('আসসালামু আলাইকুম, আমি ShopPOS-এর ৭ দিনের রিফান্ড পলিসি অনুযায়ী রিফান্ড ক্লেইম করতে চাই।')}`}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={() => sendVisitorTrack('clicked_whatsapp', { label: 'Refund Modal WhatsApp', useBeacon: true })}
                 className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap"
               >
                 <MessageCircle className="w-4 h-4" />

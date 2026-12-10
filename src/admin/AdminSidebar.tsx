@@ -20,6 +20,7 @@ interface AdminSidebarProps {
   openTicketsCount?: number;
   pendingPaymentsCount?: number;
   pendingRequestsCount?: number;
+  renewalAlertsCount?: number;
   onLogout: () => void;
   onSwitchToOwnerPos?: () => void;
 }
@@ -32,6 +33,7 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
   openTicketsCount = 0,
   pendingPaymentsCount = 0,
   pendingRequestsCount = 0,
+  renewalAlertsCount = 0,
   onLogout,
   onSwitchToOwnerPos,
 }) => {
@@ -40,10 +42,11 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
     label: string;
     icon: React.ComponentType<{ className?: string }>;
     count?: number;
+    warn?: boolean;
   }[] = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'requests', label: 'Requests', icon: UserPlus, count: pendingRequestsCount },
-    { id: 'shops', label: 'Shops', icon: Store },
+    { id: 'shops', label: 'Shops', icon: Store, count: renewalAlertsCount, warn: renewalAlertsCount > 0 },
     { id: 'billing', label: 'Billing', icon: CreditCard, count: pendingPaymentsCount },
     { id: 'support', label: 'Support', icon: Headphones, count: openTicketsCount },
     { id: 'settings', label: 'Settings', icon: Settings },
