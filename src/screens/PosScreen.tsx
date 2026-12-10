@@ -708,16 +708,17 @@ export const PosScreen: React.FC<PosScreenProps> = ({
           )}
         </div>
 
-        <div className="px-4 sm:px-6 py-2.5 bg-white border-b border-slate-200/60 flex items-center justify-between gap-3 shrink-0">
-          <div className="overflow-x-auto flex items-center gap-2 min-w-0">
+        <div className="px-3 sm:px-4 py-2 bg-white border-b border-slate-200/70 flex items-center justify-between gap-3 shrink-0">
+          <div className="overflow-x-auto flex items-center gap-1.5 min-w-0">
             {categories.map((cat) => (
               <button
                 key={cat}
+                type="button"
                 onClick={() => setSelectedCategory(cat)}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
+                className={`px-3 py-1 rounded-md text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   selectedCategory === cat
-                    ? 'bg-blue-600 text-white shadow-xs'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200/80'
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
                 }`}
               >
                 {cat}
@@ -734,10 +735,10 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                   ? `মোবাইল স্ক্যানার সংযুক্ত (${connectedDeviceLabel || 'Mobile'})`
                   : 'মোবাইল ফোন বা USB স্ক্যানার কানেক্ট করুন'
               }
-              className={`hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors shrink-0 cursor-pointer ${
+              className={`hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 isPhoneConnected
                   ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
-                  : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-blue-50 hover:text-blue-700 hover:border-blue-200'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50 hover:text-blue-700 hover:border-blue-200'
               }`}
             >
               {isPhoneConnected ? (
@@ -755,63 +756,85 @@ export const PosScreen: React.FC<PosScreenProps> = ({
           )}
         </div>
 
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 pb-24 md:pb-6">
+        <div className="flex-1 overflow-y-auto p-3 sm:p-4 pb-24 md:pb-4">
           {filteredProducts.length === 0 ? (
             <div className="h-64 flex flex-col items-center justify-center text-center text-slate-400">
               <Layers className="w-8 h-8 mb-2 opacity-50" />
               <p className="text-sm font-semibold text-slate-600">No products found</p>
             </div>
           ) : (
-            <div className="flex flex-wrap gap-3 sm:gap-4">
+            <div className="grid grid-cols-2 min-[480px]:grid-cols-3 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-2 sm:gap-2.5">
               {filteredProducts.map((product) => {
                 const inCartItem = cart.find((item) => item.product.id === product.id);
                 const isOutOfStock = product.stock <= 0;
+                const isLowStock = product.stock > 0 && product.stock <= 5;
                 return (
-                  <div
+                  <button
                     key={product.id}
+                    type="button"
+                    disabled={isOutOfStock}
                     onClick={() => !isOutOfStock && addToCart(product)}
-                    className={`flex-1 basis-[140px] sm:basis-[165px] max-w-[calc(50%-0.375rem)] sm:max-w-[240px] bg-white rounded-2xl p-3 sm:p-3.5 border border-slate-200/80 hover:border-blue-400 hover:shadow-md transition-all flex flex-col justify-between cursor-pointer relative ${
-                      isOutOfStock ? 'opacity-60 cursor-not-allowed' : ''
-                    } ${inCartItem ? 'ring-2 ring-blue-500/20 border-blue-500 bg-blue-50/20' : ''}`}
+                    title={`${product.name} — ${storeInfo.currency} ${product.price.toLocaleString()}`}
+                    className={`group text-left bg-white rounded-xl p-2.5 border transition-colors duration-150 flex flex-col justify-between relative ${
+                      isOutOfStock
+                        ? 'opacity-55 cursor-not-allowed border-slate-200/70 bg-slate-50/70'
+                        : inCartItem
+                        ? 'border-blue-500 bg-blue-50/30 cursor-pointer'
+                        : 'border-slate-200/80 hover:border-blue-400 hover:bg-slate-50/40 cursor-pointer'
+                    }`}
                   >
-                    {inCartItem && (
-                      <span className="absolute top-2.5 right-2.5 bg-blue-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">
-                        {inCartItem.quantity}
-                      </span>
-                    )}
-                    <div className="flex items-center justify-center py-2 sm:py-3">
+                    {/* Top Row: Compact Thumbnail + Stock / Cart Qty */}
+                    <div className="flex items-start justify-between gap-2 w-full">
                       <ProductThumb
                         iconType={product.iconType}
                         name={product.name}
                         category={product.category}
-                        size="md"
+                        size="sm"
                       />
+                      <div className="flex flex-col items-end gap-0.5 min-w-0">
+                        {inCartItem && (
+                          <span className="bg-blue-600 text-white font-mono tabular-nums text-[10px] font-bold px-1.5 py-0.5 rounded leading-none">
+                            {inCartItem.quantity}×
+                          </span>
+                        )}
+                        <span
+                          className={`text-[10px] font-mono tabular-nums leading-tight ${
+                            isOutOfStock
+                              ? 'text-rose-600 font-semibold'
+                              : isLowStock
+                              ? 'text-amber-600 font-semibold'
+                              : 'text-slate-400'
+                          }`}
+                        >
+                          {isOutOfStock ? 'Out' : `${product.stock} left`}
+                        </span>
+                      </div>
                     </div>
-                    <div className="mt-2 space-y-1">
-                      <h3 className="text-xs sm:text-sm font-bold text-slate-900 truncate">
+
+                    {/* Bottom Info: Clean Name + Price & Subtle Add Affordance */}
+                    <div className="mt-2 w-full">
+                      <h3 className="text-xs font-semibold text-slate-900 truncate leading-snug">
                         {product.name}
                       </h3>
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs sm:text-sm font-mono font-bold text-slate-900">
-                          {storeInfo.currency} {product.price.toLocaleString()}
+                      <div className="mt-1 flex items-center justify-between gap-1">
+                        <span className="text-xs font-mono tabular-nums font-bold text-slate-900 truncate">
+                          {storeInfo.currency}{product.price.toLocaleString()}
                         </span>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (!isOutOfStock) addToCart(product);
-                          }}
-                          disabled={isOutOfStock}
-                          className="w-7 h-7 rounded-lg bg-blue-50 hover:bg-blue-600 text-blue-600 hover:text-white flex items-center justify-center transition-colors"
+                        <span
+                          aria-hidden="true"
+                          className={`w-5.5 h-5.5 rounded-md flex items-center justify-center shrink-0 transition-colors ${
+                            isOutOfStock
+                              ? 'bg-slate-100 text-slate-300'
+                              : inCartItem
+                              ? 'bg-blue-600 text-white'
+                              : 'bg-slate-100 text-slate-500 group-hover:bg-blue-600 group-hover:text-white'
+                          }`}
                         >
-                          <Plus className="w-4 h-4" />
-                        </button>
-                      </div>
-                      <div className="flex justify-between items-center text-[10px] text-slate-400">
-                        <span>Stock: {product.stock}</span>
+                          <Plus className="w-3.5 h-3.5" />
+                        </span>
                       </div>
                     </div>
-                  </div>
+                  </button>
                 );
               })}
             </div>

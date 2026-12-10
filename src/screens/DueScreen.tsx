@@ -161,19 +161,27 @@ export const DueScreen: React.FC = () => {
     };
   }, []);
 
-  const printElement = (elementId: string) => {
+  const getDuePrintOptions = (elementId: string) => {
     const printerFormat: '58mm' | '80mm' | 'A4' =
       storeInfo.printerSize === '58mm'
         ? '58mm'
         : storeInfo.printerSize === 'A4'
         ? 'A4'
         : '80mm';
-
-    printDomElement(elementId, {
+    const isReceipt = elementId === 'payment-receipt-print';
+    return {
       pageSize: printerFormat,
       margin: printerFormat === '58mm' ? '1.5mm' : printerFormat === '80mm' ? '2.5mm' : '10mm',
       variantClassName: `print-variant-due print-format-${printerFormat}`,
-    });
+      title: isReceipt
+        ? `Money Receipt — ${lastPaymentReceipt?.customer.name || storeInfo.name}`
+        : `Customer Ledger — ${activeLedgerCustomer?.name || storeInfo.name}`,
+      fileName: isReceipt ? 'due-payment-receipt' : 'customer-due-ledger',
+    };
+  };
+
+  const printElement = (elementId: string) => {
+    printDomElement(elementId, getDuePrintOptions(elementId));
   };
 
   const openAddCustomerModal = () => {

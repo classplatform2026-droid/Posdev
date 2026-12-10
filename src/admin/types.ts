@@ -45,6 +45,8 @@ export interface AdminStoreItem {
   currency: string;
   storeType: 'grocery' | 'fashion' | 'electronics' | string;
   status: 'active' | 'suspended';
+  suspendReason?: string;
+  suspendedAt?: string;
   ownerId: string;
   ownerName: string;
   ownerEmail: string;
@@ -160,7 +162,8 @@ export interface AdminAccountRequestItem {
 export interface LandingVisitorAction {
   type: string;
   label?: string;
-  at: string;
+  timestamp?: string;
+  at?: string;
 }
 
 export interface LandingVisitorItem {

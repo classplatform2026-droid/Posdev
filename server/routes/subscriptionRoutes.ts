@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import { authenticateToken, requireRole, type AuthRequest } from '../auth.ts';
 import { StoreRepo } from '../db.ts';
+import { cache } from '../cache.ts';
 import {
   PLAN_CATALOG,
   getSubscriptionSnapshot,
@@ -214,7 +215,12 @@ subscriptionRouter.get('/analytics/profit', authenticateToken as any, async (req
     const startDate = typeof req.query.startDate === 'string' ? req.query.startDate : undefined;
     const endDate = typeof req.query.endDate === 'string' ? req.query.endDate : undefined;
 
-    const report = await getProfitAnalytics(storeId, { preset, startDate, endDate });
+    const profitCacheKey = `profit:${storeId}:${preset}:${startDate || ''}:${endDate || ''}`;
+    const report = await cache.getOrSet(
+      profitCacheKey,
+      () => getProfitAnalytics(storeId, { preset, startDate, endDate }),
+      45000
+    );
     return res.json({ success: true, ...report });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || 'Failed to compute profit analytics.' });

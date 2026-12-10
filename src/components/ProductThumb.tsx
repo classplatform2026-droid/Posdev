@@ -55,6 +55,7 @@ export const ProductThumb: React.FC<ProductThumbProps> = ({
         <img
           src={iconType}
           alt={name || 'Product'}
+          referrerPolicy="no-referrer"
           onError={() => setImageError(true)}
           className="w-full h-full object-cover transition-transform duration-200 hover:scale-105"
           loading="lazy"

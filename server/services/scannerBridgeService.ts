@@ -311,6 +311,17 @@ export function closePairingSession(pairId: string, storeId?: string): PairingSe
   return session;
 }
 
+export function closeStorePairings(storeId: string): PairingSession[] {
+  const closed: PairingSession[] = [];
+  for (const session of Array.from(sessionsById.values())) {
+    if (session.storeId === storeId) {
+      const done = closePairingSession(session.pairId, storeId);
+      if (done) closed.push(done);
+    }
+  }
+  return closed;
+}
+
 export async function recordAndMatchScan(
   session: PairingSession,
   rawBarcode: unknown

@@ -133,6 +133,7 @@ async function upsertSummaryDelta(
       },
       { upsert: true }
     );
+    cache.invalidatePattern(`summary:docs:${storeId}`);
     return;
   }
 
@@ -183,6 +184,7 @@ async function upsertSummaryDelta(
     };
   }
   saveLocalDb();
+  cache.invalidatePattern(`summary:docs:${storeId}`);
 }
 
 export async function recordSaleCompleted(
@@ -403,17 +405,23 @@ export async function getStoreSummaries(
   storeId: string,
   periodType?: 'daily' | 'monthly' | 'yearly'
 ): Promise<SalesSummaryDoc[]> {
-  const { nativeDb, isUsingRemoteMongo, localDb } = getDbContext();
-  if (isUsingRemoteMongo && nativeDb) {
-    const query: any = buildStoreQuery(storeId);
-    if (periodType) query.periodType = periodType;
-    const docs = await nativeDb.collection<any>('sales_summaries').find(query).sort({ periodKey: 1 }).toArray();
-    return docs.map((d: any) => normalizeDoc<SalesSummaryDoc>(d));
-  }
-  return (localDb.sales_summaries || [])
-    .filter((s) => s.storeId === storeId && (!periodType || s.periodType === periodType))
-    .sort((a, b) => a.periodKey.localeCompare(b.periodKey))
-    .map((s) => normalizeDoc<SalesSummaryDoc>(s));
+  return cache.getOrSet(
+    `summary:docs:${storeId}:${periodType || 'all'}`,
+    async () => {
+      const { nativeDb, isUsingRemoteMongo, localDb } = getDbContext();
+      if (isUsingRemoteMongo && nativeDb) {
+        const query: any = buildStoreQuery(storeId);
+        if (periodType) query.periodType = periodType;
+        const docs = await nativeDb.collection<any>('sales_summaries').find(query).sort({ periodKey: 1 }).toArray();
+        return docs.map((d: any) => normalizeDoc<SalesSummaryDoc>(d));
+      }
+      return (localDb.sales_summaries || [])
+        .filter((s) => s.storeId === storeId && (!periodType || s.periodType === periodType))
+        .sort((a, b) => a.periodKey.localeCompare(b.periodKey))
+        .map((s) => normalizeDoc<SalesSummaryDoc>(s));
+    },
+    60000
+  );
 }
 
 export async function getAppliedEventsForStore(storeId: string): Promise<SummaryAppliedEventDoc[]> {
@@ -427,35 +435,67 @@ export async function getAppliedEventsForStore(storeId: string): Promise<Summary
     .map((e) => normalizeDoc<SummaryAppliedEventDoc>(e));
 }
 
+async function getAppliedEventIdSetForStore(storeId: string): Promise<Set<string>> {
+  const { nativeDb, isUsingRemoteMongo, localDb } = getDbContext();
+  if (isUsingRemoteMongo && nativeDb) {
+    const docs = await nativeDb
+      .collection<any>('summary_applied_events')
+      .find(buildStoreQuery(storeId), { projection: { _id: 1 } })
+      .toArray();
+    return new Set(docs.map((d: any) => String(d._id)));
+  }
+  return new Set((localDb.summary_applied_events || []).filter((e) => e.storeId === storeId).map((e) => String(e._id)));
+}
+
 export async function backfillStoreSummaries(storeId: string): Promise<{ processed: number; newlyApplied: number }> {
+  const cleanKey = `summary:backfill_clean:${storeId}`;
+  if (cache.get<boolean>(cleanKey)) {
+    return { processed: 0, newlyApplied: 0 };
+  }
+
   const store = await StoreRepo.getStore(storeId);
   const tz = validateTimezone(store?.timezone);
-  const [sales, products] = await Promise.all([
+  const [sales, products, appliedIds] = await Promise.all([
     SalesRepo.getAll(storeId),
     ProductsRepo.getAll(storeId),
+    getAppliedEventIdSetForStore(storeId),
   ]);
   const productCostMap = new Map(products.map((p) => [p._id, Number(p.costPrice) || 0]));
 
+  const enrichSale = (sale: SaleDoc): SaleDoc => ({
+    ...sale,
+    items: (sale.items || []).map((item) => ({
+      ...item,
+      costPrice:
+        typeof item.costPrice === 'number' && item.costPrice >= 0
+          ? item.costPrice
+          : (productCostMap.get(item.productId) ?? 0),
+    })),
+  });
+
   let newlyApplied = 0;
   for (const sale of sales) {
-    const enrichedSale: SaleDoc = {
-      ...sale,
-      items: (sale.items || []).map((item) => ({
-        ...item,
-        costPrice:
-          typeof item.costPrice === 'number' && item.costPrice >= 0
-            ? item.costPrice
-            : (productCostMap.get(item.productId) ?? 0),
-      })),
-    };
+    const completedId = `${storeId}:${sale._id}:completed`;
+    const refundedId = `${storeId}:${sale._id}:refunded`;
 
     if (sale.status === 'completed') {
-      const res = await recordSaleCompleted(enrichedSale, tz);
+      if (appliedIds.has(completedId)) continue;
+      const res = await recordSaleCompleted(enrichSale(sale), tz);
       if (res.applied) newlyApplied++;
+      appliedIds.add(completedId);
     } else if (sale.status === 'partially_refunded') {
-      const resComp = await recordSaleCompleted({ ...enrichedSale, status: 'completed' }, tz);
-      if (resComp.applied) newlyApplied++;
-      for (const r of sale.refundRecords || []) {
+      const records = sale.refundRecords || [];
+      const needsCompleted = !appliedIds.has(completedId);
+      const missingRecords = records.filter((r) => !appliedIds.has(`${storeId}:${sale._id}:partial:${r.id}`));
+      if (!needsCompleted && missingRecords.length === 0) continue;
+
+      const enrichedSale = enrichSale(sale);
+      if (needsCompleted) {
+        const resComp = await recordSaleCompleted({ ...enrichedSale, status: 'completed' }, tz);
+        if (resComp.applied) newlyApplied++;
+        appliedIds.add(completedId);
+      }
+      for (const r of missingRecords) {
         const resPart = await recordPartialSaleRefunded(
           enrichedSale,
           {
@@ -471,12 +511,24 @@ export async function backfillStoreSummaries(storeId: string): Promise<{ process
           tz
         );
         if (resPart.applied) newlyApplied++;
+        appliedIds.add(`${storeId}:${sale._id}:partial:${r.id}`);
       }
     } else if (sale.status === 'refunded' || sale.status === 'cancelled') {
       if (sale.refundRecords && sale.refundRecords.length > 0) {
-        const resComp = await recordSaleCompleted({ ...enrichedSale, status: 'completed' }, tz);
-        if (resComp.applied) newlyApplied++;
-        for (const r of sale.refundRecords) {
+        const records = sale.refundRecords;
+        const needsCompleted = !appliedIds.has(completedId);
+        const missingRecords = records.filter((r) => !appliedIds.has(`${storeId}:${sale._id}:partial:${r.id}`));
+        const cancelEventId = `${storeId}:${sale._id}:partial:cancel_${sale._id}`;
+        const needsCancel = sale.status === 'cancelled' && !appliedIds.has(cancelEventId);
+        if (!needsCompleted && missingRecords.length === 0 && !needsCancel) continue;
+
+        const enrichedSale = enrichSale(sale);
+        if (needsCompleted) {
+          const resComp = await recordSaleCompleted({ ...enrichedSale, status: 'completed' }, tz);
+          if (resComp.applied) newlyApplied++;
+          appliedIds.add(completedId);
+        }
+        for (const r of missingRecords) {
           const resPart = await recordPartialSaleRefunded(
             enrichedSale,
             {
@@ -492,8 +544,9 @@ export async function backfillStoreSummaries(storeId: string): Promise<{ process
             tz
           );
           if (resPart.applied) newlyApplied++;
+          appliedIds.add(`${storeId}:${sale._id}:partial:${r.id}`);
         }
-        if (sale.status === 'cancelled') {
+        if (needsCancel) {
           const alreadyRefunded = Number(enrichedSale.refundedTotal) || 0;
           const remainingRevenue = Math.max(0, roundMoney((enrichedSale.total || 0) - alreadyRefunded));
           const prevTaxRev = sale.refundRecords.reduce((acc, r) => acc + (Number(r.taxReversed) || 0), 0);
@@ -526,43 +579,48 @@ export async function backfillStoreSummaries(storeId: string): Promise<{ process
             tz
           );
           if (resCancel.applied) newlyApplied++;
+          appliedIds.add(cancelEventId);
         }
       } else {
+        if (!appliedIds.has(completedId) || appliedIds.has(refundedId)) continue;
         const res = await recordSaleRefunded(sale, tz);
         if (res.applied) newlyApplied++;
+        appliedIds.add(refundedId);
       }
     }
   }
 
+  cache.set(cleanKey, true, 120000);
   return { processed: sales.length, newlyApplied };
 }
 
 export async function getDashboardAnalytics(storeId: string) {
-  const store = await StoreRepo.getStore(storeId);
-  if (!store) throw new Error('Store not found.');
+  return cache.getOrSet(`analytics:summary:${storeId}`, async () => {
+    const store = await StoreRepo.getStore(storeId);
+    if (!store) throw new Error('Store not found.');
 
-  const tz = validateTimezone(store.timezone);
-  const planDef = getPlanDefinition(
-    store.subscription?.subscriptionStatus === 'expired' ||
-      store.subscription?.subscriptionStatus === 'cancelled' ||
-      store.subscription?.status === 'expired' ||
-      store.subscription?.status === 'cancelled'
-      ? 'plan_free'
-      : store.subscription?.planId || store.subscription?.plan
-  );
-  const includeProfit = Boolean(planDef.features.profit_analytics);
-  const retentionDays =
-    store.subscription?.customLimits && typeof store.subscription?.retentionDays === 'number'
-      ? Math.max(1, store.subscription.retentionDays)
-      : planDef.limits.retentionDays;
+    const tz = validateTimezone(store.timezone);
+    const planDef = getPlanDefinition(
+      store.subscription?.subscriptionStatus === 'expired' ||
+        store.subscription?.subscriptionStatus === 'cancelled' ||
+        store.subscription?.status === 'expired' ||
+        store.subscription?.status === 'cancelled'
+        ? 'plan_free'
+        : store.subscription?.planId || store.subscription?.plan
+    );
+    const includeProfit = Boolean(planDef.features.profit_analytics);
+    const retentionDays =
+      store.subscription?.customLimits && typeof store.subscription?.retentionDays === 'number'
+        ? Math.max(1, store.subscription.retentionDays)
+        : planDef.limits.retentionDays;
 
-  // Ensure any detailed sales not yet aggregated are idempotently synced
-  await backfillStoreSummaries(storeId);
+    // Ensure any detailed sales not yet aggregated are idempotently synced
+    await backfillStoreSummaries(storeId);
 
-  const [allSummaries, detailedSales] = await Promise.all([
-    getStoreSummaries(storeId),
-    SalesRepo.getAll(storeId),
-  ]);
+    const [allSummaries, detailedSales] = await Promise.all([
+      getStoreSummaries(storeId),
+      SalesRepo.getAll(storeId),
+    ]);
 
   const now = new Date();
   const todayParts = getDatePartsInTimezone(now, tz);
@@ -729,6 +787,7 @@ export async function getDashboardAnalytics(storeId: string) {
       hasArchivedSummaries: archivedSummaryDaysCount > 0,
     },
   };
+  }, 45000);
 }
 
 // Register lifecycle hooks in db.ts so every SaleRepo.create/refund/partialRefund/exchange/cancel updates permanent summaries

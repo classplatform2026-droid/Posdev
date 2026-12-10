@@ -405,103 +405,110 @@ export async function getMonthlyCompletedSalesCount(
   timeZone?: string,
   refDate?: Date | string
 ): Promise<{ count: number; monthKey: string; timezone: string }> {
-  const { monthlyKey, timezone } = getMonthRangeInTimezone(timeZone, refDate);
-  const sales = await SalesRepo.getAll(storeId);
-  const count = sales.filter((sale) => {
-    if (sale.status !== 'completed' && sale.status !== 'partially_refunded') return false;
-    const saleParts = getDatePartsInTimezone(sale.createdAt, timezone);
-    return saleParts.monthlyKey === monthlyKey;
-  }).length;
+  const { monthlyKey, timezone, year, month } = getMonthRangeInTimezone(timeZone, refDate);
+  const count = await cache.getOrSet(
+    `sales:month_count:${storeId}:${monthlyKey}`,
+    async () => {
+      // Pad UTC boundaries by +-24h so any IANA timezone offset falls cleanly inside the projected scan
+      const windowStartIso = new Date(Date.UTC(year, month - 1, 1) - 86400000).toISOString();
+      const windowEndIso = new Date(Date.UTC(year, month, 1) + 86400000).toISOString();
+      const salesInWindow = await SalesRepo.getCompletedSalesInWindow(storeId, windowStartIso, windowEndIso);
+      return salesInWindow.filter((sale) => getDatePartsInTimezone(sale.createdAt, timezone).monthlyKey === monthlyKey).length;
+    },
+    60000
+  );
   return { count, monthKey: monthlyKey, timezone };
 }
 
 export async function getSubscriptionSnapshot(storeId: string): Promise<SubscriptionSnapshot> {
-  const rawStore = await StoreRepo.getStore(storeId);
-  if (!rawStore) {
-    throw new Error('Store not found.');
-  }
+  return cache.getOrSet(`subscription:${storeId}`, async () => {
+    const rawStore = await StoreRepo.getStore(storeId);
+    if (!rawStore) {
+      throw new Error('Store not found.');
+    }
 
-  const { store, planDef } = await resolveAndSyncStoreSubscription(rawStore, { persistDowngrade: true });
-  const sub = store.subscription;
-  const tz = validateTimezone(store.timezone);
+    const { store, planDef } = await resolveAndSyncStoreSubscription(rawStore, { persistDowngrade: true });
+    const sub = store.subscription;
+    const tz = validateTimezone(store.timezone);
 
-  const [products, customers, monthlySalesResult] = await Promise.all([
-    ProductsRepo.getAll(storeId),
-    CustomersRepo.getAll(storeId),
-    getMonthlyCompletedSalesCount(storeId, tz),
-  ]);
+    const [products, customers, monthlySalesResult] = await Promise.all([
+      ProductsRepo.getAll(storeId),
+      CustomersRepo.getAll(storeId),
+      getMonthlyCompletedSalesCount(storeId, tz),
+    ]);
 
-  // Consistent rules:
-  // 1. Products limit counts active (non-archived) products in catalog.
-  // 2. Customer limit counts active (non-archived) customers in Due & Khata book.
-  // 3. Monthly sales counts completed (non-cancelled, non-refunded) transactions in the store's configured calendar month & timezone.
-  const activeProductsCount = products.filter((p) => !p.isArchived).length;
-  const activeCustomersCount = customers.filter((c) => !c.isArchived).length;
-  const monthlySalesCount = monthlySalesResult.count;
+    // Consistent rules:
+    // 1. Products limit counts active (non-archived) products in catalog.
+    // 2. Customer limit counts active (non-archived) customers in Due & Khata book.
+    // 3. Monthly sales counts completed (non-cancelled, non-refunded) transactions in the store's configured calendar month & timezone.
+    const activeProductsCount = products.filter((p) => !p.isArchived).length;
+    const activeCustomersCount = customers.filter((c) => !c.isArchived).length;
+    const monthlySalesCount = monthlySalesResult.count;
 
-  const isStandard = planDef.planId === 'plan_standard';
-  const expiryIso = isStandard && sub?.expiryDate ? sub.expiryDate : null;
-  const daysRemaining =
-    expiryIso && new Date(expiryIso).getTime() > Date.now()
-      ? Math.max(0, Math.ceil((new Date(expiryIso).getTime() - Date.now()) / 86400000))
-      : expiryIso
-      ? 0
-      : null;
+    const isStandard = planDef.planId === 'plan_standard';
+    const expiryIso = isStandard && sub?.expiryDate ? sub.expiryDate : null;
+    const daysRemaining =
+      expiryIso && new Date(expiryIso).getTime() > Date.now()
+        ? Math.max(0, Math.ceil((new Date(expiryIso).getTime() - Date.now()) / 86400000))
+        : expiryIso
+        ? 0
+        : null;
 
-  const effectiveStatus: SubscriptionSnapshot['subscriptionStatus'] =
-    store.status === 'suspended'
-      ? 'suspended'
-      : isStandard
-      ? 'active'
-      : sub?.subscriptionStatus === 'expired'
-      ? 'expired'
-      : 'active';
+    const effectiveStatus: SubscriptionSnapshot['subscriptionStatus'] =
+      store.status === 'suspended'
+        ? 'suspended'
+        : isStandard
+        ? 'active'
+        : sub?.subscriptionStatus === 'expired'
+        ? 'expired'
+        : 'active';
 
-  return {
-    shopId: store._id,
-    storeId: store._id,
-    planId: planDef.planId,
-    planName: planDef.name,
-    price: planDef.price,
-    currency: planDef.currency,
-    subscriptionStatus: effectiveStatus,
-    status: effectiveStatus,
-    startDate: sub?.startDate || store.createdAt || new Date().toISOString(),
-    expiryDate: expiryIso,
-    daysRemaining,
-    isExpiringSoon: Boolean(isStandard && daysRemaining !== null && daysRemaining <= 7 && daysRemaining > 0),
-    paymentStatus: (sub?.paymentStatus as any) || (isStandard ? 'approved' : 'free'),
-    transactionReference: sub?.transactionReference || sub?.lastPaymentId || null,
-    createdAt: sub?.createdAt || store.createdAt || new Date().toISOString(),
-    updatedAt: sub?.updatedAt || store.updatedAt || new Date().toISOString(),
-    timezone: tz,
-    currentMonthKey: monthlySalesResult.monthKey,
-    retentionDays:
-      sub?.customLimits && sub?.retentionDays !== undefined
-        ? sub.retentionDays
-        : planDef.limits.retentionDays,
-    downgradedAt: sub?.downgradedAt,
-    downgradedFrom: sub?.downgradedFrom,
-    features: { ...planDef.features },
-    usage: {
-      products: buildUsageMetric(
-        activeProductsCount,
-        sub?.customLimits && sub?.productLimit !== undefined ? sub.productLimit : planDef.limits.products,
-        'active_non_archived'
-      ),
-      customers: buildUsageMetric(
-        activeCustomersCount,
-        sub?.customLimits && sub?.customerLimit !== undefined ? sub.customerLimit : planDef.limits.customers,
-        'active_non_archived'
-      ),
-      monthlySales: buildUsageMetric(
-        monthlySalesCount,
-        sub?.customLimits && sub?.monthlySalesLimit !== undefined ? sub.monthlySalesLimit : planDef.limits.monthlySales,
-        'completed_sales_in_store_month'
-      ),
-    },
-    plans: [PLAN_CATALOG.plan_free, PLAN_CATALOG.plan_standard],
-  };
+    return {
+      shopId: store._id,
+      storeId: store._id,
+      planId: planDef.planId,
+      planName: planDef.name,
+      price: planDef.price,
+      currency: planDef.currency,
+      subscriptionStatus: effectiveStatus,
+      status: effectiveStatus,
+      startDate: sub?.startDate || store.createdAt || new Date().toISOString(),
+      expiryDate: expiryIso,
+      daysRemaining,
+      isExpiringSoon: Boolean(isStandard && daysRemaining !== null && daysRemaining <= 7 && daysRemaining > 0),
+      paymentStatus: (sub?.paymentStatus as any) || (isStandard ? 'approved' : 'free'),
+      transactionReference: sub?.transactionReference || sub?.lastPaymentId || null,
+      createdAt: sub?.createdAt || store.createdAt || new Date().toISOString(),
+      updatedAt: sub?.updatedAt || store.updatedAt || new Date().toISOString(),
+      timezone: tz,
+      currentMonthKey: monthlySalesResult.monthKey,
+      retentionDays:
+        sub?.customLimits && sub?.retentionDays !== undefined
+          ? sub.retentionDays
+          : planDef.limits.retentionDays,
+      downgradedAt: sub?.downgradedAt,
+      downgradedFrom: sub?.downgradedFrom,
+      features: { ...planDef.features },
+      usage: {
+        products: buildUsageMetric(
+          activeProductsCount,
+          sub?.customLimits && sub?.productLimit !== undefined ? sub.productLimit : planDef.limits.products,
+          'active_non_archived'
+        ),
+        customers: buildUsageMetric(
+          activeCustomersCount,
+          sub?.customLimits && sub?.customerLimit !== undefined ? sub.customerLimit : planDef.limits.customers,
+          'active_non_archived'
+        ),
+        monthlySales: buildUsageMetric(
+          monthlySalesCount,
+          sub?.customLimits && sub?.monthlySalesLimit !== undefined ? sub.monthlySalesLimit : planDef.limits.monthlySales,
+          'completed_sales_in_store_month'
+        ),
+      },
+      plans: [PLAN_CATALOG.plan_free, PLAN_CATALOG.plan_standard],
+    };
+  }, 30000);
 }
 
 export interface LimitCheckResult {

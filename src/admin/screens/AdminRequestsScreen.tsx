@@ -40,6 +40,8 @@ import {
 
 interface AdminRequestsScreenProps {
   searchQuery?: string;
+  initialSubTab?: 'requests' | 'visitors';
+  onSubTabChange?: (tab: 'requests' | 'visitors') => void;
   initialSelectedRequestId?: string | null;
   onClearSelectedRequest?: () => void;
   onNavigateToShop?: (shopId: string) => void;
@@ -93,13 +95,27 @@ function buildDirectWhatsappUrl(phone: string, shopName: string): string {
 
 export const AdminRequestsScreen: React.FC<AdminRequestsScreenProps> = ({
   searchQuery = '',
+  initialSubTab = 'requests',
+  onSubTabChange,
   initialSelectedRequestId = null,
   onClearSelectedRequest,
   onNavigateToShop,
   onShowToast,
   onAlertsChanged,
 }) => {
-  const [activeSubTab, setActiveSubTab] = useState<'requests' | 'visitors'>('requests');
+  const [activeSubTab, setActiveSubTabState] = useState<'requests' | 'visitors'>(initialSubTab);
+
+  useEffect(() => {
+    setActiveSubTabState(initialSubTab);
+  }, [initialSubTab]);
+
+  const setActiveSubTab = useCallback(
+    (next: 'requests' | 'visitors') => {
+      setActiveSubTabState(next);
+      onSubTabChange?.(next);
+    },
+    [onSubTabChange]
+  );
   const [requests, setRequests] = useState<AdminAccountRequestItem[]>([]);
   const [counts, setCounts] = useState({
     total: 0,
@@ -1411,7 +1427,7 @@ export const AdminRequestsScreen: React.FC<AdminRequestsScreenProps> = ({
                               </p>
                               <p className="text-[11px] mt-0.5 font-mono tabular-nums">
                                 <span className={v.isReturning ? 'text-blue-600 font-semibold' : 'text-slate-400'}>
-                                  {v.isReturning ? `Returning (#${v.visitCount})` : 'New visitor'}
+                                  {v.isReturning ? `Returning (#${v.visitCount || 2})` : 'New visitor'}
                                 </span>
                                 <span className="text-slate-300"> · </span>
                                 <span className="text-slate-400">{v.visitorId.slice(0, 10)}</span>
@@ -1969,7 +1985,7 @@ export const AdminRequestsScreen: React.FC<AdminRequestsScreenProps> = ({
                     }`}
                   >
                     {selectedVisitor.isReturning
-                      ? `Returning Visitor (#${selectedVisitor.visitCount})`
+                      ? `Returning Visitor (#${selectedVisitor.visitCount || 2})`
                       : 'First Visit'}
                   </span>
                 </div>
@@ -2118,17 +2134,20 @@ export const AdminRequestsScreen: React.FC<AdminRequestsScreenProps> = ({
                   Session Journey Timeline ({selectedVisitor.actions?.length || 0})
                 </h3>
                 <div className="border border-slate-200/80 rounded-xl divide-y divide-slate-100">
-                  {(selectedVisitor.actions || []).slice().reverse().map((act, idx) => (
-                    <div key={`${act.type}-${act.at}-${idx}`} className="px-4 py-2.5 flex items-center justify-between gap-3">
-                      <div>
-                        <p className="font-semibold text-slate-800">{formatActionLabel(act.type)}</p>
-                        {act.label && <p className="text-[11px] text-slate-500">{act.label}</p>}
+                  {(selectedVisitor.actions || []).slice().reverse().map((act, idx) => {
+                    const actTime = act.timestamp || act.at;
+                    return (
+                      <div key={`${act.type}-${actTime || idx}-${idx}`} className="px-4 py-2.5 flex items-center justify-between gap-3">
+                        <div>
+                          <p className="font-semibold text-slate-800">{formatActionLabel(act.type)}</p>
+                          {act.label && <p className="text-[11px] text-slate-500">{act.label}</p>}
+                        </div>
+                        <span className="font-mono tabular-nums text-[11px] text-slate-400 shrink-0">
+                          {formatDateTime(actTime)}
+                        </span>
                       </div>
-                      <span className="font-mono tabular-nums text-[11px] text-slate-400 shrink-0">
-                        {formatDateTime(act.at)}
-                      </span>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             </div>

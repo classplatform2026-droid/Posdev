@@ -103,6 +103,7 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
   });
   const [loading, setLoading] = useState(true);
   const [rowExtendingId, setRowExtendingId] = useState<string | null>(null);
+  const [impersonatingId, setImpersonatingId] = useState<string | null>(null);
   const [localSearch, setLocalSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState(initialStatusFilter);
   const [typeFilter, setTypeFilter] = useState('all');
@@ -233,6 +234,7 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
   const [suspendModalOpen, setSuspendModalOpen] = useState(false);
   const [targetShopForSuspend, setTargetShopForSuspend] = useState<any | null>(null);
   const [suspendReason, setSuspendReason] = useState('Your account has been suspended by the administrator.');
+  const [suspendingShop, setSuspendingShop] = useState(false);
 
   // Permanent Delete Modal State
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
@@ -425,17 +427,21 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
   };
 
   const confirmSuspend = async () => {
-    if (!targetShopForSuspend) return;
+    if (!targetShopForSuspend || suspendingShop) return;
+    setSuspendingShop(true);
     try {
       await api.adminSuspendStore(targetShopForSuspend._id, suspendReason);
       invalidateClientCache('/api/admin');
       onShowToast?.(`Store "${targetShopForSuspend.name}" suspended.`, 'danger');
       setSuspendModalOpen(false);
+      setTargetShopForSuspend(null);
       fetchStores();
       onAlertsChanged?.();
       if (selectedShopId === targetShopForSuspend._id) loadShopDetails(targetShopForSuspend._id);
     } catch (err) {
       onShowToast?.((err as Error).message || 'Failed to suspend store.', 'danger');
+    } finally {
+      setSuspendingShop(false);
     }
   };
 
@@ -477,7 +483,20 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
     }
   };
 
-  const handleOpenStorePos = async (storeId: string) => {
+  const handleOpenStorePos = async (storeOrId: string | { _id: string; status?: string }) => {
+    const storeId = typeof storeOrId === 'string' ? storeOrId : storeOrId._id;
+    const knownStore =
+      typeof storeOrId === 'string'
+        ? stores.find((s) => s._id === storeId) || (shopDetails?.store?._id === storeId ? shopDetails.store : null)
+        : storeOrId;
+
+    if (knownStore?.status === 'suspended') {
+      onShowToast?.('This shop is suspended. Activate the shop before opening its Store POS.', 'danger');
+      return;
+    }
+    if (impersonatingId) return;
+
+    setImpersonatingId(storeId);
     try {
       const ok = await impersonateStore(storeId);
       if (ok) {
@@ -488,6 +507,8 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
       }
     } catch (err) {
       onShowToast?.((err as Error).message || 'Failed to open store POS.', 'danger');
+    } finally {
+      setImpersonatingId(null);
     }
   };
 
@@ -990,6 +1011,11 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
                 {store.branch || 'Main Branch'} · {store.storeType} · Plan:{' '}
                 <span className="font-semibold text-slate-700">{store.subscription?.plan || 'Free'}</span>
               </p>
+              {store.status === 'suspended' && store.suspendReason && (
+                <p className="text-[11px] text-rose-600 font-medium mt-1">
+                  Reason: {store.suspendReason}
+                </p>
+              )}
             </div>
           </div>
 
@@ -1025,11 +1051,21 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
 
             <button
               type="button"
-              onClick={() => handleOpenStorePos(store._id)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white transition-colors cursor-pointer"
+              disabled={Boolean(impersonatingId)}
+              onClick={() => handleOpenStorePos(store)}
+              title={
+                store.status === 'suspended'
+                  ? 'Activate this shop before opening Store POS'
+                  : 'Open Store POS session as shop owner'
+              }
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer disabled:opacity-50 ${
+                store.status === 'suspended'
+                  ? 'bg-slate-200 text-slate-600 hover:bg-slate-300'
+                  : 'bg-blue-600 hover:bg-blue-700 text-white'
+              }`}
             >
               <ShoppingBag className="w-3.5 h-3.5" />
-              <span>Open Store POS</span>
+              <span>{impersonatingId === store._id ? 'Opening...' : 'Open Store POS'}</span>
             </button>
 
             <button
@@ -2698,10 +2734,25 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
                     )}
                     <button
                       type="button"
-                      onClick={() => handleOpenStorePos(s._id)}
-                      className="px-2.5 py-1.5 text-xs font-semibold text-slate-700 border border-slate-200 rounded-lg cursor-pointer"
+                      disabled={Boolean(impersonatingId)}
+                      onClick={() => handleOpenStorePos(s)}
+                      title={s.status === 'suspended' ? 'Activate shop before opening POS' : 'Open Store POS'}
+                      className={`px-2.5 py-1.5 text-xs font-semibold border border-slate-200 rounded-lg cursor-pointer disabled:opacity-50 ${
+                        s.status === 'suspended' ? 'text-slate-400 bg-slate-50' : 'text-slate-700'
+                      }`}
                     >
-                      POS
+                      {impersonatingId === s._id ? '...' : 'POS'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleSuspend(s)}
+                      className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg cursor-pointer ${
+                        s.status === 'active'
+                          ? 'text-rose-600 bg-rose-50 hover:bg-rose-100'
+                          : 'text-emerald-700 bg-emerald-50 hover:bg-emerald-100'
+                      }`}
+                    >
+                      {s.status === 'active' ? 'Suspend' : 'Activate'}
                     </button>
                   </div>
                 </div>
@@ -2827,10 +2878,16 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
                           </button>
                           <button
                             type="button"
-                            onClick={() => handleOpenStorePos(s._id)}
-                            className="px-2 py-1 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg cursor-pointer"
+                            disabled={Boolean(impersonatingId)}
+                            onClick={() => handleOpenStorePos(s)}
+                            title={s.status === 'suspended' ? 'Activate shop before opening POS' : 'Open Store POS'}
+                            className={`px-2 py-1 text-xs font-medium border border-slate-200 rounded-lg cursor-pointer disabled:opacity-50 ${
+                              s.status === 'suspended'
+                                ? 'text-slate-400 bg-slate-50'
+                                : 'text-slate-700 hover:bg-slate-50'
+                            }`}
                           >
-                            POS
+                            {impersonatingId === s._id ? '...' : 'POS'}
                           </button>
                           <button
                             type="button"
@@ -3143,10 +3200,11 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
               </button>
               <button
                 type="button"
+                disabled={suspendingShop}
                 onClick={confirmSuspend}
-                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-semibold cursor-pointer"
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-50"
               >
-                Suspend
+                {suspendingShop ? 'Suspending...' : 'Suspend'}
               </button>
             </div>
           </div>

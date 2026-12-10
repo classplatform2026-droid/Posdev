@@ -168,6 +168,8 @@ export interface StoreDoc {
   printerSize: '80mm' | '58mm' | 'A4';
   storeType: 'grocery' | 'fashion' | 'electronics' | 'pharmacy' | 'restaurant' | 'general' | string;
   status: 'active' | 'suspended';
+  suspendReason?: string;
+  suspendedAt?: string;
   subscription: StoreSubscription;
   features?: Record<string, boolean>;
   createdAt?: string;
@@ -501,12 +503,14 @@ export interface LandingVisitorAction {
   type: string;
   label?: string;
   timestamp: string;
+  at?: string;
 }
 
 export interface LandingVisitorDoc {
   _id: string;
   visitorId: string;
   sessionId: string;
+  visitCount: number;
   isReturning: boolean;
   landingPath: string;
   referrer: string;
@@ -1112,9 +1116,10 @@ export async function initDatabase() {
       mongoClient = new MongoClient(MONGODB_URI, {
         serverSelectionTimeoutMS: 4000,
         connectTimeoutMS: 5000,
-        maxPoolSize: 50,
-        minPoolSize: 5,
+        maxPoolSize: 15,
+        minPoolSize: 1,
         maxIdleTimeMS: 30000,
+        compressors: ['zlib'],
       });
       await mongoClient.connect();
       nativeDb = mongoClient.db(DB_NAME);
@@ -1122,21 +1127,35 @@ export async function initDatabase() {
       dbConnected = true;
       console.log(`[MongoDB] Connected successfully to remote MongoDB database: ${DB_NAME}`);
       try {
-        await nativeDb.collection('audit_logs').createIndex({ timestamp: -1 });
-        await nativeDb.collection('users').createIndex({ email: 1 }, { unique: true, sparse: true });
-        await nativeDb.collection('users').createIndex({ storeId: 1, role: 1 });
-        await nativeDb.collection('stores').createIndex({ ownerId: 1 });
-        await nativeDb.collection('products').createIndex({ storeId: 1, barcode: 1 });
-        await nativeDb.collection('sales').createIndex({ storeId: 1, createdAt: -1 });
-        await nativeDb.collection('customers').createIndex({ storeId: 1, phone: 1 });
-        await nativeDb.collection('sales_summaries').createIndex({ storeId: 1, periodType: 1, periodKey: 1 }, { unique: true });
-        await nativeDb.collection('summary_applied_events').createIndex({ storeId: 1, saleId: 1, eventType: 1 });
-        await nativeDb.collection('retention_logs').createIndex({ storeId: 1, executedAt: -1 });
-        await nativeDb.collection('account_requests').createIndex({ status: 1, createdAt: -1 });
-        await nativeDb.collection('account_requests').createIndex({ ownerPhone: 1, status: 1 });
-        await nativeDb.collection('landing_visitors').createIndex({ sessionId: 1 });
-        await nativeDb.collection('landing_visitors').createIndex({ visitorId: 1 });
-        await nativeDb.collection('landing_visitors').createIndex({ lastActiveAt: -1 });
+        await Promise.allSettled([
+          nativeDb.collection('audit_logs').createIndex({ timestamp: -1 }),
+          nativeDb.collection('audit_logs').createIndex({ storeId: 1, timestamp: -1 }),
+          nativeDb.collection('users').createIndex({ email: 1 }, { unique: true, sparse: true }),
+          nativeDb.collection('users').createIndex({ storeId: 1, role: 1 }),
+          nativeDb.collection('users').createIndex({ storeId: 1, status: 1 }),
+          nativeDb.collection('stores').createIndex({ ownerId: 1 }),
+          nativeDb.collection('categories').createIndex({ storeId: 1 }),
+          nativeDb.collection('products').createIndex({ storeId: 1, barcode: 1 }),
+          nativeDb.collection('products').createIndex({ storeId: 1, isArchived: 1 }),
+          nativeDb.collection('sales').createIndex({ storeId: 1, createdAt: -1 }),
+          nativeDb.collection('sales').createIndex({ storeId: 1, status: 1, createdAt: -1 }),
+          nativeDb.collection('sales').createIndex({ storeId: 1, offlineId: 1 }),
+          nativeDb.collection('customers').createIndex({ storeId: 1, phone: 1 }),
+          nativeDb.collection('customers').createIndex({ storeId: 1, isArchived: 1 }),
+          nativeDb.collection('payments').createIndex({ storeId: 1, submittedAt: -1 }),
+          nativeDb.collection('payments').createIndex({ status: 1, submittedAt: -1 }),
+          nativeDb.collection('support_tickets').createIndex({ storeId: 1, updatedAt: -1 }),
+          nativeDb.collection('support_tickets').createIndex({ status: 1, updatedAt: -1 }),
+          nativeDb.collection('admin_notices').createIndex({ createdAt: -1 }),
+          nativeDb.collection('sales_summaries').createIndex({ storeId: 1, periodType: 1, periodKey: 1 }, { unique: true }),
+          nativeDb.collection('summary_applied_events').createIndex({ storeId: 1, saleId: 1, eventType: 1 }),
+          nativeDb.collection('retention_logs').createIndex({ storeId: 1, executedAt: -1 }),
+          nativeDb.collection('account_requests').createIndex({ status: 1, createdAt: -1 }),
+          nativeDb.collection('account_requests').createIndex({ ownerPhone: 1, status: 1 }),
+          nativeDb.collection('landing_visitors').createIndex({ sessionId: 1 }),
+          nativeDb.collection('landing_visitors').createIndex({ visitorId: 1 }),
+          nativeDb.collection('landing_visitors').createIndex({ lastActiveAt: -1 }),
+        ]);
       } catch {
         // Ignore index creation error
       }
@@ -1198,10 +1217,10 @@ export function getDbStatus(storeId?: string) {
     cache: cacheStats,
     optimizations: [
       'Single-Flight Query Deduplication (Zero Cache Stampede)',
-      'In-Memory L1 Cache with TTL (<0.1ms read latency)',
-      'Event-Driven Instant Cache Invalidation on Mutations',
-      'Compound MongoDB Indexes (IXSCAN queries)',
-      'Atomic Batch Stock Updates',
+      'In-Memory L1 Cache with Scoped Event-Driven Invalidation',
+      'Zlib Wire Compression & Lean Connection Pool',
+      'Projected Queries & Compound MongoDB Indexes (IXSCAN)',
+      'Atomic Bulk Stock Updates & Fast Invoice Counters',
     ],
   };
 }
@@ -1216,10 +1235,14 @@ export const StoreRepo = {
       }
       const local = localDb.stores.find((s) => s._id === storeId || (s as any).id === storeId) || null;
       return normalizeDoc<StoreDoc>(local);
-    }, 60000);
+    }, 120000);
   },
 
-  async updateStore(storeId: string, updates: Partial<StoreDoc>): Promise<StoreDoc | null> {
+  async updateStore(
+    storeId: string,
+    updates: Partial<StoreDoc>,
+    options?: { skipStatusEmit?: boolean }
+  ): Promise<StoreDoc | null> {
     const oldStore = await StoreRepo.getStore(storeId);
     const { _id: _, ownerId: __, ...safeUpdates } = updates as any;
     const updatedAt = new Date().toISOString();
@@ -1241,15 +1264,18 @@ export const StoreRepo = {
     cache.invalidateStores(storeId);
 
     if (updatedStore) {
-      if (safeUpdates.status && safeUpdates.status !== oldStore?.status) {
+      if (!options?.skipStatusEmit && safeUpdates.status && safeUpdates.status !== oldStore?.status) {
         if (safeUpdates.status === 'suspended') {
-          emitAccountSuspended(storeId, 'Your account has been suspended. Please contact support.');
+          emitAccountSuspended(
+            storeId,
+            safeUpdates.suspendReason || 'Your account has been suspended. Please contact support.'
+          );
         } else if (safeUpdates.status === 'active') {
           emitAccountActivated(storeId);
         }
       }
 
-      if (safeUpdates.subscription) {
+      if (safeUpdates.subscription && !options?.skipStatusEmit) {
         const sub = safeUpdates.subscription as StoreSubscription;
         if (sub.paymentStatus === 'approved' && oldStore?.subscription?.paymentStatus !== 'approved') {
           emitPaymentApproved(storeId, sub.lastPaymentId || `pay_${Date.now()}`, sub);
@@ -1268,11 +1294,16 @@ export const StoreRepo = {
     const store = await StoreRepo.getStore(storeId);
     if (!store) return null;
 
+    const cleanReason =
+      (typeof reason === 'string' ? reason.trim() : '') ||
+      'Your account has been suspended by the administrator.';
+    const suspendedAt = new Date().toISOString();
+
     const currentSub = store.subscription || {
       status: 'active' as const,
       plan: 'Free',
       planId: 'plan_free',
-      startDate: new Date().toISOString(),
+      startDate: suspendedAt,
       expiryDate: new Date(Date.now() + 3650 * 86400000).toISOString(),
       billingCycle: 'monthly' as const,
       amount: 0,
@@ -1282,10 +1313,16 @@ export const StoreRepo = {
       retentionDays: 60,
     };
 
-    const updated = await StoreRepo.updateStore(storeId, {
-      status: 'suspended',
-      subscription: { ...currentSub, status: 'suspended', subscriptionStatus: 'suspended' },
-    });
+    const updated = await StoreRepo.updateStore(
+      storeId,
+      {
+        status: 'suspended',
+        suspendReason: cleanReason,
+        suspendedAt,
+        subscription: { ...currentSub, status: 'suspended', subscriptionStatus: 'suspended' },
+      },
+      { skipStatusEmit: true }
+    );
 
     await AuditRepo.log({
       storeId,
@@ -1295,12 +1332,12 @@ export const StoreRepo = {
       action: 'SHOP_SUSPENDED',
       targetStoreId: storeId,
       previousValue: { status: store.status },
-      newValue: { status: 'suspended', reason: reason || 'Suspended by administrator.' },
+      newValue: { status: 'suspended', reason: cleanReason },
       details: `Admin suspended store "${store.name}" (${storeId})`,
     });
 
     cache.invalidateStores(storeId);
-    emitAccountSuspended(storeId, reason || 'Your account has been suspended. Please contact support.');
+    emitAccountSuspended(storeId, cleanReason);
     return updated;
   },
 
@@ -1308,12 +1345,14 @@ export const StoreRepo = {
     const store = await StoreRepo.getStore(storeId);
     if (!store) return null;
 
-    const currentSub = store.subscription || {
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const currentSub: StoreSubscription = store.subscription || {
       status: 'active' as const,
       plan: 'Free',
       planId: 'plan_free',
-      startDate: new Date().toISOString(),
-      expiryDate: new Date(Date.now() + 3650 * 86400000).toISOString(),
+      startDate: nowIso,
+      expiryDate: new Date(nowMs + 3650 * 86400000).toISOString(),
       billingCycle: 'monthly' as const,
       amount: 0,
       productLimit: 120,
@@ -1322,10 +1361,66 @@ export const StoreRepo = {
       retentionDays: 60,
     };
 
-    const updated = await StoreRepo.updateStore(storeId, {
-      status: 'active',
-      subscription: { ...currentSub, status: 'active', subscriptionStatus: 'active' },
-    });
+    const isStandard =
+      (currentSub.plan || '').toLowerCase() === 'standard' ||
+      currentSub.planId === 'plan_standard';
+    const expiryMs = currentSub.expiryDate ? new Date(currentSub.expiryDate).getTime() : 0;
+    const isExpiredStandard = isStandard && expiryMs > 0 && expiryMs <= nowMs;
+
+    let restoredSub: StoreSubscription;
+    if (isExpiredStandard) {
+      restoredSub = {
+        ...currentSub,
+        plan: 'Free',
+        planId: 'plan_free',
+        status: 'active',
+        subscriptionStatus: 'expired',
+        amount: 0,
+        customLimits: false,
+        productLimit: 120,
+        customerLimit: 30,
+        monthlySalesLimit: 360,
+        retentionDays: 60,
+        staffLimit: 10,
+        paymentStatus: 'free',
+        downgradedAt: nowIso,
+        downgradedFrom: currentSub.plan || 'Standard',
+        updatedAt: nowIso,
+      };
+    } else if (currentSub.subscriptionStatus === 'pending') {
+      restoredSub = {
+        ...currentSub,
+        status: 'pending',
+        subscriptionStatus: 'pending',
+        updatedAt: nowIso,
+      };
+    } else if (currentSub.subscriptionStatus === 'expired' || currentSub.subscriptionStatus === 'cancelled') {
+      const isFree = (currentSub.plan || 'Free').toLowerCase() === 'free';
+      restoredSub = {
+        ...currentSub,
+        status: isFree ? 'active' : currentSub.subscriptionStatus,
+        subscriptionStatus: currentSub.subscriptionStatus,
+        updatedAt: nowIso,
+      };
+    } else {
+      restoredSub = {
+        ...currentSub,
+        status: 'active',
+        subscriptionStatus: 'active',
+        updatedAt: nowIso,
+      };
+    }
+
+    const updated = await StoreRepo.updateStore(
+      storeId,
+      {
+        status: 'active',
+        suspendReason: '',
+        suspendedAt: '',
+        subscription: restoredSub,
+      },
+      { skipStatusEmit: true }
+    );
 
     await AuditRepo.log({
       storeId,
@@ -1422,6 +1517,8 @@ export const StoreRepo = {
     const storeUpdates: Partial<StoreDoc> = { subscription: updatedSub };
     if (status === 'active' && store.status === 'suspended') {
       storeUpdates.status = 'active';
+      storeUpdates.suspendReason = '';
+      storeUpdates.suspendedAt = '';
     }
 
     const updated = await StoreRepo.updateStore(storeId, storeUpdates);
@@ -1497,7 +1594,12 @@ export const StoreRepo = {
       updatedAt: nowIso,
     };
 
-    const updated = await StoreRepo.updateStore(storeId, { status: 'active', subscription: newSub });
+    const updated = await StoreRepo.updateStore(storeId, {
+      status: 'active',
+      suspendReason: '',
+      suspendedAt: '',
+      subscription: newSub,
+    });
     cache.invalidateStores(storeId);
     emitPaymentApproved(storeId, payId, newSub);
     return updated;
@@ -1580,7 +1682,12 @@ export const StoreRepo = {
       updatedAt: nowIso,
     };
 
-    const updated = await StoreRepo.updateStore(storeId, { status: 'active', subscription: updatedSub });
+    const updated = await StoreRepo.updateStore(storeId, {
+      status: 'active',
+      suspendReason: '',
+      suspendedAt: '',
+      subscription: updatedSub,
+    });
 
     await AuditRepo.log({
       storeId,
@@ -1647,7 +1754,7 @@ export const StoreRepo = {
         return docs.map((d: any) => normalizeDoc<StoreDoc>(d));
       }
       return localDb.stores.map((s) => normalizeDoc<StoreDoc>(s));
-    }, 60000);
+    }, 120000);
   },
 
   async getAdminUsageCountsByStore(): Promise<Record<string, { productsCount: number; monthlySalesCount: number; staffCount: number }>> {
@@ -1892,6 +1999,8 @@ export const StoreRepo = {
 
     const updated = await StoreRepo.updateStore(storeId, {
       status: 'active',
+      suspendReason: '',
+      suspendedAt: '',
       subscription: updatedSub,
     });
 
@@ -2027,10 +2136,14 @@ export const StoreRepo = {
       updatedAt: nowIso,
     };
 
-    const updated = await StoreRepo.updateStore(storeId, {
-      status: nextSubStatus === 'active' && store.status === 'suspended' ? 'active' : store.status,
-      subscription: updatedSub,
-    });
+    const storeUpdates: Partial<StoreDoc> = { subscription: updatedSub };
+    if (payload.subscriptionStatus === 'active' && store.status === 'suspended') {
+      storeUpdates.status = 'active';
+      storeUpdates.suspendReason = '';
+      storeUpdates.suspendedAt = '';
+    }
+
+    const updated = await StoreRepo.updateStore(storeId, storeUpdates);
 
     await AuditRepo.log({
       storeId,
@@ -2403,14 +2516,15 @@ export const UsersRepo = {
   },
 
   async findByPin(pin: string, storeId?: string): Promise<UserDoc | null> {
-    let candidateUsers: UserDoc[] = [];
-    if (isUsingRemoteMongo && nativeDb) {
-      const filter: any = { status: 'active' };
-      if (storeId) filter.storeId = storeId;
-      candidateUsers = await nativeDb.collection<any>('users').find(filter).toArray();
-    } else {
-      candidateUsers = localDb.users.filter((u) => u.status === 'active' && (!storeId || u.storeId === storeId));
-    }
+    const cacheKey = `users:pin_candidates:${storeId || 'all'}`;
+    const candidateUsers = await cache.getOrSet(cacheKey, async () => {
+      if (isUsingRemoteMongo && nativeDb) {
+        const filter: any = { status: 'active' };
+        if (storeId) filter.storeId = storeId;
+        return nativeDb.collection<any>('users').find(filter).toArray();
+      }
+      return localDb.users.filter((u) => u.status === 'active' && (!storeId || u.storeId === storeId));
+    }, 60000);
 
     for (const candidate of candidateUsers) {
       if (candidate.pinHash) {
@@ -2714,10 +2828,15 @@ export const ProductsRepo = {
         return docs.map((d: any) => normalizeDoc<ProductDoc>(d));
       }
       return localDb.products.filter((p) => p.storeId === storeId).map((p) => normalizeDoc<ProductDoc>(p));
-    }, 60000);
+    }, 120000);
   },
 
   async findById(storeId: string, id: string): Promise<ProductDoc | null> {
+    const cachedList = cache.get<ProductDoc[]>(`products:${storeId}`);
+    if (cachedList) {
+      const found = cachedList.find((p) => p._id === id || (p as any).id === id);
+      if (found) return found;
+    }
     return cache.getOrSet(`product:${storeId}:${id}`, async () => {
       if (isUsingRemoteMongo && nativeDb) {
         const doc = await nativeDb.collection<any>('products').findOne({ ...buildIdQuery(id), ...buildStoreQuery(storeId) });
@@ -2725,7 +2844,7 @@ export const ProductsRepo = {
       }
       const doc = localDb.products.find((p) => (p._id === id || (p as any).id === id) && p.storeId === storeId) || null;
       return normalizeDoc<ProductDoc>(doc);
-    }, 60000);
+    }, 120000);
   },
 
   async create(prod: Omit<ProductDoc, '_id'>): Promise<ProductDoc> {
@@ -2768,24 +2887,27 @@ export const ProductsRepo = {
   },
 
   async update(storeId: string, id: string, updates: Partial<ProductDoc>): Promise<ProductDoc | null> {
-    const existingProducts = await ProductsRepo.getAll(storeId);
-    if (updates.barcode && updates.barcode.trim()) {
-      const barcodeTrimmed = updates.barcode.trim().toLowerCase();
-      const duplicateBarcode = existingProducts.find(
-        (p) => (p._id !== id && (p as any).id !== id) && p.barcode && p.barcode.trim().toLowerCase() === barcodeTrimmed
-      );
-      if (duplicateBarcode) {
-        throw new Error(`Another product with barcode "${updates.barcode.trim()}" already exists ("${duplicateBarcode.name}").`);
+    const needsUniquenessCheck = updates.barcode !== undefined || updates.sku !== undefined;
+    if (needsUniquenessCheck) {
+      const existingProducts = await ProductsRepo.getAll(storeId);
+      if (updates.barcode && updates.barcode.trim()) {
+        const barcodeTrimmed = updates.barcode.trim().toLowerCase();
+        const duplicateBarcode = existingProducts.find(
+          (p) => (p._id !== id && (p as any).id !== id) && p.barcode && p.barcode.trim().toLowerCase() === barcodeTrimmed
+        );
+        if (duplicateBarcode) {
+          throw new Error(`Another product with barcode "${updates.barcode.trim()}" already exists ("${duplicateBarcode.name}").`);
+        }
       }
-    }
 
-    if (updates.sku && updates.sku.trim()) {
-      const skuTrimmed = updates.sku.trim().toLowerCase();
-      const duplicateSku = existingProducts.find(
-        (p) => (p._id !== id && (p as any).id !== id) && p.sku && p.sku.trim().toLowerCase() === skuTrimmed
-      );
-      if (duplicateSku) {
-        throw new Error(`Another product with SKU "${updates.sku.trim()}" already exists ("${duplicateSku.name}").`);
+      if (updates.sku && updates.sku.trim()) {
+        const skuTrimmed = updates.sku.trim().toLowerCase();
+        const duplicateSku = existingProducts.find(
+          (p) => (p._id !== id && (p as any).id !== id) && p.sku && p.sku.trim().toLowerCase() === skuTrimmed
+        );
+        if (duplicateSku) {
+          throw new Error(`Another product with SKU "${updates.sku.trim()}" already exists ("${duplicateSku.name}").`);
+        }
       }
     }
 
@@ -2794,8 +2916,11 @@ export const ProductsRepo = {
     let updated: ProductDoc | null = null;
 
     if (isUsingRemoteMongo && nativeDb) {
-      await nativeDb.collection<any>('products').updateOne({ ...buildIdQuery(id), ...buildStoreQuery(storeId) }, { $set: { ...safeUpdates, updatedAt } });
-      const doc = await nativeDb.collection<any>('products').findOne({ ...buildIdQuery(id), ...buildStoreQuery(storeId) });
+      const doc = await nativeDb.collection<any>('products').findOneAndUpdate(
+        { ...buildIdQuery(id), ...buildStoreQuery(storeId) },
+        { $set: { ...safeUpdates, updatedAt } },
+        { returnDocument: 'after' }
+      );
       updated = normalizeDoc<ProductDoc>(doc);
     } else {
       const idx = localDb.products.findIndex((p) => (p._id === id || (p as any).id === id) && p.storeId === storeId);
@@ -2815,19 +2940,114 @@ export const ProductsRepo = {
     return ProductsRepo.update(storeId, id, { stock: Math.max(0, newStock) });
   },
 
-  async decrementStock(storeId: string, id: string, qty: number): Promise<ProductDoc | null> {
-    const prod = await ProductsRepo.findById(storeId, id);
-    if (!prod) throw new Error(`Product ${id} not found in store.`);
-    if (prod.stock < qty) {
-      throw new Error(`Insufficient stock for "${prod.name}". Available: ${prod.stock}, Requested: ${qty}`);
+  async adjustStockDeltas(storeId: string, deltas: Array<{ productId: string; delta: number }>): Promise<void> {
+    const merged = new Map<string, number>();
+    for (const entry of deltas) {
+      if (!entry.productId || !Number.isFinite(entry.delta) || entry.delta === 0) continue;
+      merged.set(entry.productId, (merged.get(entry.productId) || 0) + entry.delta);
     }
-    return ProductsRepo.update(storeId, id, { stock: prod.stock - qty });
+    if (merged.size === 0) return;
+
+    const updatedAt = new Date().toISOString();
+
+    if (isUsingRemoteMongo && nativeDb) {
+      const ops: any[] = [];
+      for (const [productId, delta] of merged.entries()) {
+        const filter: any = { ...buildIdQuery(productId), ...buildStoreQuery(storeId) };
+        if (delta < 0) {
+          filter.stock = { $gte: Math.abs(delta) };
+        }
+        ops.push({
+          updateOne: {
+            filter,
+            update: {
+              $inc: { stock: delta },
+              $set: { updatedAt },
+            },
+          },
+        });
+      }
+
+      if (ops.length === 1 && merged.size === 1) {
+        const [[productId, delta]] = Array.from(merged.entries());
+        const res = await nativeDb.collection<any>('products').updateOne(ops[0].updateOne.filter, ops[0].updateOne.update);
+        if (delta < 0 && (res.matchedCount || 0) === 0) {
+          const prod = await nativeDb.collection<any>('products').findOne({ ...buildIdQuery(productId), ...buildStoreQuery(storeId) });
+          if (!prod) throw new Error(`Product ${productId} not found in store.`);
+          throw new Error(`Insufficient stock for "${prod.name}". Available: ${prod.stock}, Requested: ${Math.abs(delta)}`);
+        }
+      } else {
+        const res = await nativeDb.collection<any>('products').bulkWrite(ops, { ordered: false });
+        if ((res.matchedCount || 0) < ops.length) {
+          // Determine which decrement failed and roll back any applied decrements cleanly
+          const freshDocs = await nativeDb
+            .collection<any>('products')
+            .find({ ...buildStoreQuery(storeId), $or: [{ _id: { $in: Array.from(merged.keys()) } }, { id: { $in: Array.from(merged.keys()) } }] })
+            .toArray();
+          const docMap = new Map(freshDocs.map((d: any) => [d._id || d.id, d]));
+          // Fallback: check sequentially only on rare race-condition failure
+          const rollbackOps: any[] = [];
+          let failureErr: Error | null = null;
+          for (const [productId, delta] of merged.entries()) {
+            const doc = docMap.get(productId);
+            if (!doc) {
+              failureErr = failureErr || new Error(`Product ${productId} not found in store.`);
+              continue;
+            }
+            if (delta < 0 && (Number(doc.stock) || 0) < Math.abs(delta)) {
+              failureErr = failureErr || new Error(`Insufficient stock for "${doc.name}". Available: ${doc.stock}, Requested: ${Math.abs(delta)}`);
+            } else {
+              rollbackOps.push({
+                updateOne: {
+                  filter: { ...buildIdQuery(productId), ...buildStoreQuery(storeId) },
+                  update: { $inc: { stock: -delta }, $set: { updatedAt } },
+                },
+              });
+            }
+          }
+          if (rollbackOps.length > 0 && failureErr) {
+            await nativeDb.collection<any>('products').bulkWrite(rollbackOps, { ordered: false }).catch(() => {});
+          }
+          if (failureErr) {
+            cache.invalidateProducts(storeId);
+            throw failureErr;
+          }
+        }
+      }
+
+      cache.invalidateProducts(storeId);
+      return;
+    }
+
+    for (const [productId, delta] of merged.entries()) {
+      const prod = localDb.products.find((p) => (p._id === productId || (p as any).id === productId) && p.storeId === storeId);
+      if (!prod && delta < 0) throw new Error(`Product ${productId} not found in store.`);
+      if (prod && delta < 0 && prod.stock < Math.abs(delta)) {
+        throw new Error(`Insufficient stock for "${prod.name}". Available: ${prod.stock}, Requested: ${Math.abs(delta)}`);
+      }
+    }
+    for (const [productId, delta] of merged.entries()) {
+      const idx = localDb.products.findIndex((p) => (p._id === productId || (p as any).id === productId) && p.storeId === storeId);
+      if (idx !== -1) {
+        localDb.products[idx] = {
+          ...localDb.products[idx],
+          stock: Math.max(0, (Number(localDb.products[idx].stock) || 0) + delta),
+          updatedAt,
+        };
+      }
+    }
+    saveLocalDb();
+    cache.invalidateProducts(storeId);
+  },
+
+  async decrementStock(storeId: string, id: string, qty: number): Promise<ProductDoc | null> {
+    await ProductsRepo.adjustStockDeltas(storeId, [{ productId: id, delta: -Math.abs(qty) }]);
+    return ProductsRepo.findById(storeId, id);
   },
 
   async incrementStock(storeId: string, id: string, qty: number): Promise<ProductDoc | null> {
-    const prod = await ProductsRepo.findById(storeId, id);
-    if (!prod) return null;
-    return ProductsRepo.update(storeId, id, { stock: prod.stock + qty });
+    await ProductsRepo.adjustStockDeltas(storeId, [{ productId: id, delta: Math.abs(qty) }]);
+    return ProductsRepo.findById(storeId, id);
   },
 
   async delete(storeId: string, id: string): Promise<boolean> {
@@ -2858,27 +3078,70 @@ export const SalesRepo = {
         .filter((s) => s.storeId === storeId)
         .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
         .map((s) => normalizeDoc<SaleDoc>(s));
-    }, 30000);
+    }, 45000);
+  },
+
+  async getCompletedSalesInWindow(
+    storeId: string,
+    startUtcIso: string,
+    endUtcIso: string
+  ): Promise<Array<{ createdAt: string }>> {
+    if (!storeId) return [];
+    if (isUsingRemoteMongo && nativeDb) {
+      const docs = await nativeDb
+        .collection<any>('sales')
+        .find(
+          {
+            ...buildStoreQuery(storeId),
+            status: { $in: ['completed', 'partially_refunded'] },
+            createdAt: { $gte: startUtcIso, $lt: endUtcIso },
+          },
+          { projection: { createdAt: 1, _id: 0 } }
+        )
+        .toArray();
+      return docs;
+    }
+    return localDb.sales
+      .filter(
+        (s) =>
+          s.storeId === storeId &&
+          (s.status === 'completed' || s.status === 'partially_refunded') &&
+          s.createdAt >= startUtcIso &&
+          s.createdAt < endUtcIso
+      )
+      .map((s) => ({ createdAt: s.createdAt }));
   },
 
   async generateNextInvoiceNo(storeId: string): Promise<string> {
-    const sales = await SalesRepo.getAll(storeId);
-    let scanMax = 1000;
-    for (const s of sales) {
-      if (s.invoiceNo) {
-        const trimmed = s.invoiceNo.trim();
-        if (/^\d{1,8}$/.test(trimmed)) {
-          const n = parseInt(trimmed, 10);
-          if (!isNaN(n) && n > scanMax) {
-            scanMax = n;
+    const counterId = `invoice_${storeId}`;
+
+    if (isUsingRemoteMongo && nativeDb) {
+      const countersCol = nativeDb.collection<any>('counters');
+      const fastRes = await countersCol.findOneAndUpdate(
+        { _id: counterId },
+        { $inc: { seq: 1 } },
+        { returnDocument: 'after' }
+      );
+      if (fastRes && typeof fastRes.seq === 'number' && fastRes.seq >= 1001) {
+        return String(fastRes.seq);
+      }
+
+      // First-time initialization: lightweight projected scan of invoiceNo only
+      const invoiceDocs = await nativeDb
+        .collection<any>('sales')
+        .find(buildStoreQuery(storeId), { projection: { invoiceNo: 1, _id: 0 } })
+        .toArray();
+      let scanMax = 1000;
+      for (const s of invoiceDocs) {
+        if (s?.invoiceNo) {
+          const trimmed = String(s.invoiceNo).trim();
+          if (/^\d{1,8}$/.test(trimmed)) {
+            const n = parseInt(trimmed, 10);
+            if (!isNaN(n) && n > scanMax) scanMax = n;
           }
         }
       }
-    }
 
-    if (isUsingRemoteMongo && nativeDb) {
-      const counterId = `invoice_${storeId}`;
-      const countersCol = nativeDb.collection<any>('counters');
       await countersCol.updateOne(
         { _id: counterId },
         { $max: { seq: scanMax } },
@@ -2889,20 +3152,40 @@ export const SalesRepo = {
         { $inc: { seq: 1 } },
         { returnDocument: 'after', upsert: true }
       );
-      const nextSeq = res?.seq ?? (scanMax + 1);
-      return String(nextSeq);
+      return String(res?.seq ?? scanMax + 1);
     }
 
     if (!localDb.counters) localDb.counters = {};
-    const counterKey = `invoice_${storeId}`;
-    const currentSeq = Number(localDb.counters[counterKey]) || 1000;
-    const nextSeq = Math.max(1000, currentSeq, scanMax) + 1;
-    localDb.counters[counterKey] = nextSeq;
+    const existingCounter = Number(localDb.counters[counterId]);
+    if (Number.isFinite(existingCounter) && existingCounter >= 1000) {
+      const nextSeq = existingCounter + 1;
+      localDb.counters[counterId] = nextSeq;
+      saveLocalDb();
+      return String(nextSeq);
+    }
+
+    let scanMax = 1000;
+    for (const s of localDb.sales) {
+      if (s.storeId === storeId && s.invoiceNo) {
+        const trimmed = s.invoiceNo.trim();
+        if (/^\d{1,8}$/.test(trimmed)) {
+          const n = parseInt(trimmed, 10);
+          if (!isNaN(n) && n > scanMax) scanMax = n;
+        }
+      }
+    }
+    const nextSeq = Math.max(1000, scanMax) + 1;
+    localDb.counters[counterId] = nextSeq;
     saveLocalDb();
     return String(nextSeq);
   },
 
   async findById(storeId: string, id: string): Promise<SaleDoc | null> {
+    const cachedList = cache.get<SaleDoc[]>(`sales:${storeId}`);
+    if (cachedList) {
+      const found = cachedList.find((s) => s._id === id || (s as any).id === id);
+      if (found) return found;
+    }
     return cache.getOrSet(`sale:${storeId}:${id}`, async () => {
       if (isUsingRemoteMongo && nativeDb) {
         const doc = await nativeDb.collection<any>('sales').findOne({ ...buildIdQuery(id), ...buildStoreQuery(storeId) });
@@ -2941,12 +3224,25 @@ export const SalesRepo = {
     }
 
     const isCancelled = sale.status === 'cancelled';
+    const allProducts = await ProductsRepo.getAll(sale.storeId);
+    const prodMap = new Map<string, ProductDoc>();
+    for (const p of allProducts) {
+      prodMap.set(p._id, p);
+      if ((p as any).id) prodMap.set((p as any).id, p);
+    }
+
     const enrichedItems = [];
+    const requestedTotals = new Map<string, number>();
     for (const item of sale.items) {
-      const prod = await ProductsRepo.findById(sale.storeId, item.productId);
+      let prod = prodMap.get(item.productId);
+      if (!prod) {
+        prod = (await ProductsRepo.findById(sale.storeId, item.productId)) || undefined;
+      }
       if (!prod) throw new Error(`Product "${item.productName}" does not belong to store ${sale.storeId}.`);
-      if (!isCancelled && prod.stock < item.quantity) {
-        throw new Error(`Insufficient stock for "${prod.name}". Available: ${prod.stock}, Requested: ${item.quantity}`);
+      const nextRequested = (requestedTotals.get(item.productId) || 0) + item.quantity;
+      requestedTotals.set(item.productId, nextRequested);
+      if (!isCancelled && prod.stock < nextRequested) {
+        throw new Error(`Insufficient stock for "${prod.name}". Available: ${prod.stock}, Requested: ${nextRequested}`);
       }
       enrichedItems.push({
         ...item,
@@ -2954,10 +3250,12 @@ export const SalesRepo = {
       });
     }
 
-    if (!isCancelled) {
-      for (const item of enrichedItems) {
-        await ProductsRepo.decrementStock(sale.storeId, item.productId, item.quantity);
-      }
+    if (!isCancelled && requestedTotals.size > 0) {
+      const deltas = Array.from(requestedTotals.entries()).map(([productId, qty]) => ({
+        productId,
+        delta: -qty,
+      }));
+      await ProductsRepo.adjustStockDeltas(sale.storeId, deltas);
     }
 
     const newDoc: SaleDoc = {
@@ -3151,8 +3449,11 @@ export const SalesRepo = {
       sale = found;
     }
 
-    for (const item of itemsToReturn) {
-      await ProductsRepo.incrementStock(storeId, item.productId, item.quantity);
+    if (itemsToReturn.length > 0) {
+      await ProductsRepo.adjustStockDeltas(
+        storeId,
+        itemsToReturn.map((item) => ({ productId: item.productId, delta: item.quantity }))
+      );
     }
 
     if (dueAmountToReverse > 0 && (sale.customerPhone || sale.customerName)) {
@@ -3387,8 +3688,11 @@ export const SalesRepo = {
       sale = found;
     }
 
-    for (const entry of returnedEntries) {
-      await ProductsRepo.incrementStock(storeId, entry.productId, entry.quantity);
+    if (returnedEntries.length > 0) {
+      await ProductsRepo.adjustStockDeltas(
+        storeId,
+        returnedEntries.map((entry) => ({ productId: entry.productId, delta: entry.quantity }))
+      );
     }
 
     if (dueReversal > 0 && (sale.customerPhone || sale.customerName)) {
@@ -3590,8 +3894,11 @@ export const SalesRepo = {
     const settlementMethod = params.settlementMethod || (sale.paymentMethod === 'Due' ? 'Due' : 'Cash');
 
     // Step 1: Return old items to stock FIRST so same-product swap has available stock
-    for (const entry of returnedEntries) {
-      await ProductsRepo.incrementStock(storeId, entry.productId, entry.quantity);
+    if (returnedEntries.length > 0) {
+      await ProductsRepo.adjustStockDeltas(
+        storeId,
+        returnedEntries.map((entry) => ({ productId: entry.productId, delta: entry.quantity }))
+      );
     }
 
     // Reverse proportional unpaid customer due if original sale had Due
@@ -3789,12 +4096,15 @@ export const SalesRepo = {
     }
 
     if (wasCompleted || wasPartial) {
-      for (const item of sale.items) {
-        const prevReturned = Math.max(0, Number(item.returnedQuantity) || 0);
-        const remQty = Math.max(0, (Number(item.quantity) || 0) - prevReturned);
-        if (remQty > 0) {
-          await ProductsRepo.incrementStock(storeId, item.productId, remQty);
-        }
+      const returnDeltas = (sale.items || [])
+        .map((item) => {
+          const prevReturned = Math.max(0, Number(item.returnedQuantity) || 0);
+          const remQty = Math.max(0, (Number(item.quantity) || 0) - prevReturned);
+          return { productId: item.productId, delta: remQty };
+        })
+        .filter((d) => d.delta > 0);
+      if (returnDeltas.length > 0) {
+        await ProductsRepo.adjustStockDeltas(storeId, returnDeltas);
       }
 
       const wasDigital =
@@ -3906,6 +4216,11 @@ export const CustomersRepo = {
 
   async findById(storeId: string, id: string): Promise<CustomerDoc | null> {
     if (!storeId || !id) return null;
+    const cachedList = cache.get<CustomerDoc[]>(`customers:${storeId}`);
+    if (cachedList) {
+      const found = cachedList.find((c) => c._id === id || (c as any).id === id);
+      if (found) return found;
+    }
     return cache.getOrSet(`customer:${storeId}:${id}`, async () => {
       if (isUsingRemoteMongo && nativeDb) {
         const doc = await nativeDb.collection<any>('customers').findOne({
@@ -3926,6 +4241,11 @@ export const CustomersRepo = {
     const cleanPhone = normalizeBdPhone(phone);
     if (!cleanPhone) return null;
     const rawTrimmed = phone.trim();
+    const cachedList = cache.get<CustomerDoc[]>(`customers:${storeId}`);
+    if (cachedList) {
+      const found = cachedList.find((c) => normalizeBdPhone(c.phone) === cleanPhone || c.phone === rawTrimmed);
+      if (found) return found;
+    }
     if (isUsingRemoteMongo && nativeDb) {
       const orPhones = cleanPhone === rawTrimmed ? [{ phone: cleanPhone }] : [{ phone: cleanPhone }, { phone: rawTrimmed }];
       const doc = await nativeDb.collection<any>('customers').findOne({
@@ -4063,6 +4383,17 @@ export const CustomersRepo = {
 
   async hasOfflineOp(storeId: string, offlineOpId: string): Promise<boolean> {
     if (!storeId || !offlineOpId) return false;
+    const cachedList = cache.get<CustomerDoc[]>(`customers:${storeId}`);
+    if (cachedList) {
+      return cachedList.some((c) => (c.transactions || []).some((t) => t.offlineOpId === offlineOpId));
+    }
+    if (isUsingRemoteMongo && nativeDb) {
+      const hit = await nativeDb.collection<any>('customers').findOne(
+        { ...buildStoreQuery(storeId), 'transactions.offlineOpId': offlineOpId },
+        { projection: { _id: 1 } }
+      );
+      return Boolean(hit);
+    }
     const all = await CustomersRepo.getAll(storeId);
     return all.some((c) => (c.transactions || []).some((t) => t.offlineOpId === offlineOpId));
   },
@@ -4299,8 +4630,11 @@ export const CustomersRepo = {
   },
 };
 
+let lastAuditPurgeMs = 0;
+
 export const AuditRepo = {
   async purgeOlderThanDays(days = 90): Promise<number> {
+    lastAuditPurgeMs = Date.now();
     const cutoffDate = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
     const cutoffIso = cutoffDate.toISOString();
     let removedCount = 0;
@@ -4327,7 +4661,7 @@ export const AuditRepo = {
     }
 
     if (removedCount > 0) {
-      cache.clear();
+      cache.invalidatePattern('audit:');
       console.log(`[AuditRepo] Auto-purged ${removedCount} audit logs older than ${days} days (cutoff: ${cutoffIso})`);
     }
 
@@ -4335,11 +4669,9 @@ export const AuditRepo = {
   },
 
   async log(entry: Omit<AuditLogDoc, '_id' | 'timestamp'>): Promise<AuditLogDoc> {
-    // Opportunistically purge logs older than 90 days
-    try {
-      await AuditRepo.purgeOlderThanDays(90);
-    } catch {
-      // Non-blocking
+    // Throttle opportunistic purge to once every 6 hours so normal writes don't trigger deleteMany
+    if (Date.now() - lastAuditPurgeMs > 6 * 60 * 60 * 1000) {
+      AuditRepo.purgeOlderThanDays(90).catch(() => {});
     }
 
     const timestamp = new Date().toISOString();
@@ -4417,12 +4749,19 @@ export const PlansRepo = {
   },
 
   async getById(id: string): Promise<PlanDoc | null> {
-    if (isUsingRemoteMongo && nativeDb) {
-      const doc = await nativeDb.collection<any>('plans').findOne(buildIdQuery(id));
-      return normalizeDoc<PlanDoc>(doc);
+    const cachedAll = cache.get<PlanDoc[]>('admin:plans:all');
+    if (cachedAll) {
+      const found = cachedAll.find((p) => p._id === id || (p as any).id === id);
+      if (found) return found;
     }
-    const doc = (localDb.plans || []).find((p) => p._id === id || (p as any).id === id) || null;
-    return normalizeDoc<PlanDoc>(doc);
+    return cache.getOrSet(`plan:${id}`, async () => {
+      if (isUsingRemoteMongo && nativeDb) {
+        const doc = await nativeDb.collection<any>('plans').findOne(buildIdQuery(id));
+        return normalizeDoc<PlanDoc>(doc);
+      }
+      const doc = (localDb.plans || []).find((p) => p._id === id || (p as any).id === id) || null;
+      return normalizeDoc<PlanDoc>(doc);
+    }, 180000);
   },
 
   async create(plan: Omit<PlanDoc, '_id'>): Promise<PlanDoc> {
@@ -4504,12 +4843,67 @@ export const PaymentsRepo = {
   },
 
   async getById(id: string): Promise<PaymentDoc | null> {
-    if (isUsingRemoteMongo && nativeDb) {
-      const doc = await nativeDb.collection<any>('payments').findOne(buildIdQuery(id));
+    return cache.getOrSet(`payment:${id}`, async () => {
+      if (isUsingRemoteMongo && nativeDb) {
+        const doc = await nativeDb.collection<any>('payments').findOne(buildIdQuery(id));
+        return normalizeDoc<PaymentDoc>(doc);
+      }
+      const doc = (localDb.payments || []).find((p) => p._id === id || (p as any).id === id) || null;
       return normalizeDoc<PaymentDoc>(doc);
-    }
-    const doc = (localDb.payments || []).find((p) => p._id === id || (p as any).id === id) || null;
-    return normalizeDoc<PaymentDoc>(doc);
+    }, 60000);
+  },
+
+  async getMetricsSummary(): Promise<{
+    pendingList: PaymentDoc[];
+    pendingCount: number;
+    totalRevenue: number;
+    approvedRecords: Array<{ amount: number; approvedAt?: string; submittedAt: string }>;
+  }> {
+    return cache.getOrSet('admin:payments:metrics_summary', async () => {
+      if (isUsingRemoteMongo && nativeDb) {
+        const [pendingDocs, approvedDocs] = await Promise.all([
+          nativeDb
+            .collection<any>('payments')
+            .find(
+              { status: 'pending' },
+              { projection: { _id: 1, storeId: 1, storeName: 1, amount: 1, method: 1, status: 1, submittedAt: 1, transactionId: 1 } }
+            )
+            .sort({ submittedAt: -1 })
+            .toArray(),
+          nativeDb
+            .collection<any>('payments')
+            .find(
+              { status: 'approved' },
+              { projection: { amount: 1, approvedAt: 1, submittedAt: 1, _id: 0 } }
+            )
+            .toArray(),
+        ]);
+        const pendingList = pendingDocs.map((d: any) => normalizeDoc<PaymentDoc>(d));
+        const totalRevenue = approvedDocs.reduce((sum: number, p: any) => sum + (Number(p.amount) || 0), 0);
+        return {
+          pendingList: pendingList.slice(0, 5),
+          pendingCount: pendingList.length,
+          totalRevenue,
+          approvedRecords: approvedDocs,
+        };
+      }
+
+      const all = localDb.payments || [];
+      const pendingList = [...all]
+        .filter((p) => p.status === 'pending')
+        .sort((a, b) => new Date(b.submittedAt).getTime() - new Date(a.submittedAt).getTime())
+        .map((p) => normalizeDoc<PaymentDoc>(p));
+      const approvedRecords = all
+        .filter((p) => p.status === 'approved')
+        .map((p) => ({ amount: Number(p.amount) || 0, approvedAt: p.approvedAt, submittedAt: p.submittedAt }));
+      const totalRevenue = approvedRecords.reduce((sum, p) => sum + p.amount, 0);
+      return {
+        pendingList: pendingList.slice(0, 5),
+        pendingCount: pendingList.length,
+        totalRevenue,
+        approvedRecords,
+      };
+    }, 45000);
   },
 
   async create(payment: Omit<PaymentDoc, '_id'>): Promise<PaymentDoc> {
@@ -4677,12 +5071,23 @@ export const SupportRepo = {
   },
 
   async getById(id: string): Promise<SupportTicketDoc | null> {
-    if (isUsingRemoteMongo && nativeDb) {
-      const doc = await nativeDb.collection<any>('support_tickets').findOne(buildIdQuery(id));
+    return cache.getOrSet(`support:${id}`, async () => {
+      if (isUsingRemoteMongo && nativeDb) {
+        const doc = await nativeDb.collection<any>('support_tickets').findOne(buildIdQuery(id));
+        return normalizeDoc<SupportTicketDoc>(doc);
+      }
+      const doc = (localDb.support_tickets || []).find((t) => t._id === id || (t as any).id === id) || null;
       return normalizeDoc<SupportTicketDoc>(doc);
-    }
-    const doc = (localDb.support_tickets || []).find((t) => t._id === id || (t as any).id === id) || null;
-    return normalizeDoc<SupportTicketDoc>(doc);
+    }, 30000);
+  },
+
+  async countOpenTickets(): Promise<number> {
+    return cache.getOrSet('admin:support:open_count', async () => {
+      if (isUsingRemoteMongo && nativeDb) {
+        return nativeDb.collection<any>('support_tickets').countDocuments({ status: { $in: ['open', 'in_progress'] } });
+      }
+      return (localDb.support_tickets || []).filter((t) => t.status === 'open' || t.status === 'in_progress').length;
+    }, 30000);
   },
 
   async create(ticket: Omit<SupportTicketDoc, '_id' | 'createdAt' | 'updatedAt' | 'messages'>, initialMessage?: string): Promise<SupportTicketDoc> {
@@ -4819,12 +5224,38 @@ export const AccountRequestsRepo = {
   },
 
   async getById(id: string): Promise<AccountRequestDoc | null> {
-    if (isUsingRemoteMongo && nativeDb) {
-      const doc = await nativeDb.collection<any>('account_requests').findOne(buildIdQuery(id));
+    return cache.getOrSet(`account_request:${id}`, async () => {
+      if (isUsingRemoteMongo && nativeDb) {
+        const doc = await nativeDb.collection<any>('account_requests').findOne(buildIdQuery(id));
+        return normalizeDoc<AccountRequestDoc>(doc);
+      }
+      const doc = (localDb.account_requests || []).find((r) => r._id === id || (r as any).id === id) || null;
       return normalizeDoc<AccountRequestDoc>(doc);
-    }
-    const doc = (localDb.account_requests || []).find((r) => r._id === id || (r as any).id === id) || null;
-    return normalizeDoc<AccountRequestDoc>(doc);
+    }, 30000);
+  },
+
+  async getPendingSummary(limit = 5): Promise<{ count: number; items: AccountRequestDoc[] }> {
+    return cache.getOrSet(`admin:account_requests:pending_summary:${limit}`, async () => {
+      if (isUsingRemoteMongo && nativeDb) {
+        const col = nativeDb.collection<any>('account_requests');
+        const [count, docs] = await Promise.all([
+          col.countDocuments({ status: 'pending' }),
+          col.find({ status: 'pending' }).sort({ createdAt: -1 }).limit(limit).toArray(),
+        ]);
+        return {
+          count,
+          items: docs.map((d: any) => normalizeDoc<AccountRequestDoc>(d)),
+        };
+      }
+      const pending = [...(localDb.account_requests || [])]
+        .filter((r) => r.status === 'pending')
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+        .map((r) => normalizeDoc<AccountRequestDoc>(r));
+      return {
+        count: pending.length,
+        items: pending.slice(0, limit),
+      };
+    }, 30000);
   },
 
   async findPendingByPhone(phone: string): Promise<AccountRequestDoc | null> {
@@ -5205,7 +5636,63 @@ export const LandingVisitorsRepo = {
         .sort((a, b) => new Date(b.lastActiveAt || b.firstSeenAt).getTime() - new Date(a.lastActiveAt || a.firstSeenAt).getTime())
         .slice(0, safeLimit);
       return list.map((d) => normalizeDoc<LandingVisitorDoc>(d));
-    }, 15000);
+    }, 20000);
+  },
+
+  async getMetricsSummary(todayDateKey: string): Promise<{
+    visitorsTodayCount: number;
+    totalVisitorsCount: number;
+    convertedVisitorsCount: number;
+  }> {
+    return cache.getOrSet(`admin:landing_visitors:summary:${todayDateKey}`, async () => {
+      if (isUsingRemoteMongo && nativeDb) {
+        const col = nativeDb.collection<any>('landing_visitors');
+        const [totalVisitorsCount, convertedVisitorsCount, recentForToday] = await Promise.all([
+          col.countDocuments({}),
+          col.countDocuments({ convertedRequestId: { $exists: true, $nin: [null, ''] } }),
+          col
+            .find(
+              { lastActiveAt: { $gte: new Date(Date.now() - 48 * 3600000).toISOString() } },
+              { projection: { lastActiveAt: 1, firstSeenAt: 1, _id: 0 } }
+            )
+            .toArray(),
+        ]);
+        const visitorsTodayCount = recentForToday.filter((v: any) => {
+          try {
+            const dKey = new Intl.DateTimeFormat('en-CA', {
+              timeZone: 'Asia/Dhaka',
+              year: 'numeric',
+              month: '2-digit',
+              day: '2-digit',
+            }).format(new Date(v.lastActiveAt || v.firstSeenAt));
+            return dKey === todayDateKey;
+          } catch {
+            return false;
+          }
+        }).length;
+        return { visitorsTodayCount, totalVisitorsCount, convertedVisitorsCount };
+      }
+
+      const list = localDb.landing_visitors || [];
+      const visitorsTodayCount = list.filter((v) => {
+        try {
+          const dKey = new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Asia/Dhaka',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+          }).format(new Date(v.lastActiveAt || v.firstSeenAt));
+          return dKey === todayDateKey;
+        } catch {
+          return false;
+        }
+      }).length;
+      return {
+        visitorsTodayCount,
+        totalVisitorsCount: list.length,
+        convertedVisitorsCount: list.filter((v) => Boolean(v.convertedRequestId)).length,
+      };
+    }, 20000);
   },
 
   async upsertSession(input: {
@@ -5255,12 +5742,21 @@ export const LandingVisitorsRepo = {
       } else if (last) {
         last.timestamp = now;
       }
-      return next.slice(-30);
+      return next.slice(-20);
     };
+
+    const safeSessionId = typeof input.sessionId === 'string' ? input.sessionId.trim() : '';
+    const safeVisitorId = typeof input.visitorId === 'string' ? input.visitorId.trim() : safeSessionId;
+    if (!safeSessionId) {
+      throw new Error('Valid sessionId required.');
+    }
 
     if (isUsingRemoteMongo && nativeDb) {
       const col = nativeDb.collection<any>('landing_visitors');
-      const existing = await col.findOne({ sessionId: input.sessionId });
+      const existing = await col.findOne(
+        { sessionId: safeSessionId },
+        { projection: { _id: 1, actions: 1, maxScrollPercent: 1, durationSeconds: 1, country: 1, city: 1 } }
+      );
       if (existing) {
         const nextActions = buildNextActions(existing.actions || []);
         const updates: Record<string, any> = {
@@ -5276,18 +5772,22 @@ export const LandingVisitorsRepo = {
         if (!existing.country && input.country) updates.country = input.country;
         if (!existing.city && input.city) updates.city = input.city;
 
-        await col.updateOne({ _id: existing._id }, { $set: updates });
-        const fresh = await col.findOne({ _id: existing._id });
+        const fresh = await col.findOneAndUpdate(
+          { _id: existing._id },
+          { $set: updates },
+          { returnDocument: 'after' }
+        );
         cache.invalidateLandingVisitors();
         return { doc: normalizeDoc<LandingVisitorDoc>(fresh), isNewSession: false };
       }
 
-      const priorSession = await col.findOne({ visitorId: input.visitorId });
+      const priorCount = await col.countDocuments({ visitorId: safeVisitorId });
       const newDoc: LandingVisitorDoc = {
         _id: `vis_${Date.now()}_${Math.floor(Math.random() * 10000)}`,
-        visitorId: input.visitorId,
-        sessionId: input.sessionId,
-        isReturning: Boolean(priorSession),
+        visitorId: safeVisitorId,
+        sessionId: safeSessionId,
+        visitCount: priorCount + 1,
+        isReturning: priorCount > 0,
         landingPath: input.landingPath,
         referrer: input.referrer,
         referrerHost: input.referrerHost,
@@ -5321,7 +5821,7 @@ export const LandingVisitorsRepo = {
     }
 
     if (!localDb.landing_visitors) localDb.landing_visitors = [];
-    const existingIdx = localDb.landing_visitors.findIndex((v) => v.sessionId === input.sessionId);
+    const existingIdx = localDb.landing_visitors.findIndex((v) => v.sessionId === safeSessionId);
     if (existingIdx !== -1) {
       const existing = localDb.landing_visitors[existingIdx];
       localDb.landing_visitors[existingIdx] = {
@@ -5342,12 +5842,13 @@ export const LandingVisitorsRepo = {
       return { doc: normalizeDoc<LandingVisitorDoc>(localDb.landing_visitors[existingIdx]), isNewSession: false };
     }
 
-    const isReturning = localDb.landing_visitors.some((v) => v.visitorId === input.visitorId);
+    const priorCountLocal = localDb.landing_visitors.filter((v) => v.visitorId === safeVisitorId).length;
     const newDoc: LandingVisitorDoc = {
       _id: `vis_${Date.now()}_${Math.floor(Math.random() * 10000)}`,
-      visitorId: input.visitorId,
-      sessionId: input.sessionId,
-      isReturning,
+      visitorId: safeVisitorId,
+      sessionId: safeSessionId,
+      visitCount: priorCountLocal + 1,
+      isReturning: priorCountLocal > 0,
       landingPath: input.landingPath,
       referrer: input.referrer,
       referrerHost: input.referrerHost,
@@ -5389,12 +5890,13 @@ export const LandingVisitorsRepo = {
     sessionId: string,
     payload: { requestId: string; shopName: string; ownerPhone: string }
   ): Promise<LandingVisitorDoc | null> {
-    if (!sessionId) return null;
+    const safeSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+    if (!safeSessionId) return null;
     const now = new Date().toISOString();
 
     if (isUsingRemoteMongo && nativeDb) {
       const col = nativeDb.collection<any>('landing_visitors');
-      const existing = await col.findOne({ sessionId });
+      const existing = await col.findOne({ sessionId: safeSessionId }, { projection: { _id: 1, actions: 1 } });
       if (!existing) return null;
       const actions = Array.isArray(existing.actions) ? [...existing.actions] : [];
       if (!actions.some((a: any) => a.type === 'submitted_demo_request')) {
@@ -5404,7 +5906,7 @@ export const LandingVisitorsRepo = {
           timestamp: now,
         });
       }
-      await col.updateOne(
+      const fresh = await col.findOneAndUpdate(
         { _id: existing._id },
         {
           $set: {
@@ -5412,16 +5914,16 @@ export const LandingVisitorsRepo = {
             convertedShopName: payload.shopName,
             convertedPhone: payload.ownerPhone,
             lastActiveAt: now,
-            actions: actions.slice(-30),
+            actions: actions.slice(-20),
           },
-        }
+        },
+        { returnDocument: 'after' }
       );
-      const fresh = await col.findOne({ _id: existing._id });
       cache.invalidateLandingVisitors();
       return normalizeDoc<LandingVisitorDoc>(fresh);
     }
 
-    const idx = (localDb.landing_visitors || []).findIndex((v) => v.sessionId === sessionId);
+    const idx = (localDb.landing_visitors || []).findIndex((v) => v.sessionId === safeSessionId);
     if (idx === -1) return null;
     const existing = localDb.landing_visitors[idx];
     const actions = Array.isArray(existing.actions) ? [...existing.actions] : [];
@@ -5446,9 +5948,11 @@ export const LandingVisitorsRepo = {
   },
 
   async delete(id: string): Promise<boolean> {
+    if (typeof id !== 'string' || !id.trim()) return false;
+    const safeId = id.trim();
     cache.invalidateLandingVisitors();
     if (isUsingRemoteMongo && nativeDb) {
-      const res = await nativeDb.collection<any>('landing_visitors').deleteOne(buildIdQuery(id));
+      const res = await nativeDb.collection<any>('landing_visitors').deleteOne(buildIdQuery(safeId));
       return (res.deletedCount || 0) > 0;
     }
     const lenBefore = (localDb.landing_visitors || []).length;

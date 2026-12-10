@@ -71,6 +71,20 @@ export async function getRetentionLogs(storeId?: string, limit = 50): Promise<Re
     .map((l) => normalizeDoc<RetentionLogDoc>(l));
 }
 
+export async function purgeRetentionLogsOlderThanDays(days = 90): Promise<number> {
+  const cutoffIso = new Date(Date.now() - Math.max(1, days) * 86400000).toISOString();
+  const { nativeDb, isUsingRemoteMongo, localDb, saveLocalDb } = getDbContext();
+  if (isUsingRemoteMongo && nativeDb) {
+    const res = await nativeDb.collection<any>('retention_logs').deleteMany({ executedAt: { $lt: cutoffIso } });
+    return res.deletedCount || 0;
+  }
+  const before = (localDb.retention_logs || []).length;
+  localDb.retention_logs = (localDb.retention_logs || []).filter((l) => (l.executedAt || '') >= cutoffIso);
+  const removed = before - localDb.retention_logs.length;
+  if (removed > 0) saveLocalDb();
+  return removed;
+}
+
 async function deleteExpiredDetailedSales(storeId: string, saleIds: string[]): Promise<number> {
   if (saleIds.length === 0) return 0;
   const { nativeDb, isUsingRemoteMongo, localDb, saveLocalDb } = getDbContext();

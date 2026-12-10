@@ -5,7 +5,7 @@ import express from 'express';
 import cors from 'cors';
 import { createServer as createViteServer } from 'vite';
 import path from 'path';
-import { initDatabase, AuditRepo } from './server/db.ts';
+import { initDatabase, AuditRepo, LandingVisitorsRepo } from './server/db.ts';
 import { initSocketIO } from './server/socket.ts';
 import { authRouter } from './server/routes/authRoutes.ts';
 import { posRouter } from './server/routes/posRoutes.ts';
@@ -14,7 +14,7 @@ import { subscriptionRouter } from './server/routes/subscriptionRoutes.ts';
 import { publicRouter } from './server/routes/publicRoutes.ts';
 import { runSubscriptionMigrations } from './server/migrations.ts';
 import { processAllExpiredSubscriptions } from './server/services/subscriptionService.ts';
-import { runRetentionSweep } from './server/services/retentionService.ts';
+import { runRetentionSweep, purgeRetentionLogsOlderThanDays } from './server/services/retentionService.ts';
 
 import { isAllowedOrigin } from './server/corsConfig.ts';
 
@@ -25,6 +25,7 @@ async function startServer() {
   console.log('[ShopPOS Server] Subscription & summary migrations synced:', migrationResult);
 
   const app = express();
+  app.set('trust proxy', 1);
   const httpServer = http.createServer(app);
 
   console.log('[ShopPOS Server] Initializing Socket.IO realtime connection engine...');
@@ -124,15 +125,21 @@ async function startServer() {
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`[ShopPOS Server] Serving POS web app with Realtime WebSockets at http://0.0.0.0:${PORT}`);
 
-    // Recurring auto-purge: purge audit & system events older than 90 days every 24 hours
-    const PURGE_INTERVAL_MS = 24 * 60 * 60 * 1000;
-    setInterval(async () => {
+    // Recurring auto-purge: keep MongoDB storage lean by purging expired logs & visitor sessions every 24 hours
+    const runStoragePurge = async () => {
       try {
-        await AuditRepo.purgeOlderThanDays(90);
+        await Promise.allSettled([
+          AuditRepo.purgeOlderThanDays(90),
+          LandingVisitorsRepo.purge(60),
+          purgeRetentionLogsOlderThanDays(90),
+        ]);
       } catch (err) {
-        console.warn('[AuditPurge] Error during periodic 90-day audit purge:', err);
+        console.warn('[StoragePurge] Error during periodic log & visitor purge:', err);
       }
-    }, PURGE_INTERVAL_MS);
+    };
+    const PURGE_INTERVAL_MS = 24 * 60 * 60 * 1000;
+    setTimeout(runStoragePurge, 60000);
+    setInterval(runStoragePurge, PURGE_INTERVAL_MS);
 
     // Scheduled Subscription Expiry Check (every 1 hour)
     const SUBSCRIPTION_SWEEP_MS = 60 * 60 * 1000;

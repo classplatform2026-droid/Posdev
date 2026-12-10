@@ -52,7 +52,27 @@ export function connectSocket(token: string) {
   });
 
   socket.on('connect_error', (err) => {
-    notifyListeners('connect_error', { error: err.message });
+    const msg = err?.message || '';
+    if (msg.includes('ACCOUNT_SUSPENDED') || msg.includes('USER_SUSPENDED')) {
+      const code = msg.includes('USER_SUSPENDED') ? 'USER_SUSPENDED' : 'ACCOUNT_SUSPENDED';
+      const cleanMsg = msg.replace(/^(ACCOUNT_SUSPENDED|USER_SUSPENDED):\s*/, '').trim();
+      if (socket) {
+        socket.disconnect();
+        socket = null;
+        currentToken = null;
+      }
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('shoppos:account_suspended', {
+            detail: {
+              code,
+              message: cleanMsg || 'Your account has been suspended. Please contact support.',
+            },
+          })
+        );
+      }
+    }
+    notifyListeners('connect_error', { error: msg });
   });
 
   socket.on('ACCOUNT_SUSPENDED', (data) => {
@@ -195,7 +215,14 @@ export function connectCompanionSocket(
   });
 
   companionSocket.on('connect_error', (err) => {
-    callbacks.onConnectError?.(err.message);
+    const msg = err?.message || '';
+    if (msg.includes('ACCOUNT_SUSPENDED') || msg.includes('USER_SUSPENDED')) {
+      const cleanMsg = msg.replace(/^(ACCOUNT_SUSPENDED|USER_SUSPENDED):\s*/, '').trim();
+      companionSocket.disconnect();
+      callbacks.onSessionClosed?.(cleanMsg || 'দোকানের অ্যাকাউন্টটি স্থগিত করা হয়েছে।');
+      return;
+    }
+    callbacks.onConnectError?.(msg);
   });
 
   companionSocket.on('SCANNER_SESSION_CLOSED', (data: { message?: string }) => {

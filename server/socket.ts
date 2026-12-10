@@ -8,6 +8,7 @@ import {
   markSessionWaiting,
   getPairingById,
   getActiveStorePairing,
+  closeStorePairings,
   checkScanRateLimit,
   recordAndMatchScan,
 } from './services/scannerBridgeService.ts';
@@ -57,6 +58,17 @@ export function initSocketIO(httpServer: HttpServer): SocketIOServer {
         if (!verified) {
           return next(new Error('Scanner pairing session expired or closed'));
         }
+        const scannerStore = await StoreRepo.getStore(verified.session.storeId);
+        if (!scannerStore) {
+          return next(new Error('STORE_NOT_FOUND: Store account not found'));
+        }
+        if (scannerStore.status === 'suspended') {
+          return next(
+            new Error(
+              `ACCOUNT_SUSPENDED: ${scannerStore.suspendReason || 'Your store account has been suspended. Please contact support.'}`
+            )
+          );
+        }
         socket.data.isScanner = true;
         socket.data.pairId = verified.session.pairId;
         socket.data.storeId = verified.session.storeId;
@@ -75,15 +87,24 @@ export function initSocketIO(httpServer: HttpServer): SocketIOServer {
         return next(new Error('User account not found'));
       }
 
-      if (user.status === 'suspended') {
-        return next(new Error('User account is suspended'));
+      if (user.status === 'suspended' || user.status === 'inactive') {
+        return next(
+          new Error('USER_SUSPENDED: Your user account has been deactivated or suspended. Please contact administrator.')
+        );
       }
 
       const isPlatformAdmin = user.role === 'SuperAdmin' || user.role === 'Admin';
       if (!isPlatformAdmin) {
         const store = await StoreRepo.getStore(user.storeId);
         if (!store) {
-          return next(new Error('Store not found'));
+          return next(new Error('STORE_NOT_FOUND: Store not found'));
+        }
+        if (store.status === 'suspended') {
+          return next(
+            new Error(
+              `ACCOUNT_SUSPENDED: ${store.suspendReason || 'Your store account has been suspended. Please contact support.'}`
+            )
+          );
         }
       }
 
@@ -272,11 +293,19 @@ export function emitToUser(userId: string, event: string, payload?: any) {
 }
 
 export function emitAccountSuspended(storeId: string, reason?: string) {
+  const suspendMsg = reason || 'Your account has been suspended. Please contact support.';
   console.log(`[Realtime Event] Emitting ACCOUNT_SUSPENDED to store_${storeId}`);
+
+  // Close any active mobile scanner pairings for this store
+  const closedPairings = closeStorePairings(storeId);
+  for (const pairing of closedPairings) {
+    emitScannerDeviceDisconnected(pairing.pairId, storeId, true);
+  }
+
   emitToStore(storeId, 'ACCOUNT_SUSPENDED', {
-    message: reason || 'Your account has been suspended. Please contact support.',
+    message: suspendMsg,
   });
-  emitToAdmin('STORE_STATUS_CHANGED', { storeId, status: 'suspended', reason });
+  emitToAdmin('STORE_STATUS_CHANGED', { storeId, status: 'suspended', reason: suspendMsg });
 
   // Force disconnect sockets belonging to this suspended store after delivering event
   setTimeout(() => {
@@ -288,7 +317,7 @@ export function emitAccountSuspended(storeId: string, reason?: string) {
         }
       });
     }).catch(() => {});
-  }, 500);
+  }, 300);
 }
 
 export function emitAccountActivated(storeId: string) {

@@ -1333,13 +1333,15 @@ export const ProfitAnalyticsScreen: React.FC = () => {
 
           <button
             type="button"
-            onClick={() =>
+            onClick={() => {
               printDomElement('printable-profit-report', {
                 pageSize: 'A4',
                 margin: '10mm',
                 variantClassName: 'print-variant-report',
-              })
-            }
+                title: `Profit Analytics — ${storeInfo.name}`,
+                fileName: `profit-report-${report?.range.startDate || 'latest'}`,
+              });
+            }}
             disabled={!report || loading}
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
           >

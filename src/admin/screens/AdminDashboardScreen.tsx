@@ -24,6 +24,7 @@ interface AdminDashboardScreenProps {
   onNavigateToBilling: (subTab?: 'payments' | 'plans') => void;
   onNavigateToSupport: () => void;
   onNavigateToRequests?: () => void;
+  onNavigateToVisitors?: () => void;
   onReviewPayment?: (payment: any) => void;
   onAddPayment?: () => void;
   onSendBroadcast?: () => void;
@@ -38,6 +39,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
   onNavigateToBilling,
   onNavigateToSupport,
   onNavigateToRequests,
+  onNavigateToVisitors,
   onReviewPayment,
   onAddPayment,
   onSendBroadcast,
@@ -551,13 +553,24 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={onNavigateToRequests}
-                className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg text-xs font-semibold transition-colors cursor-pointer shrink-0"
-              >
-                Manage
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                {onNavigateToVisitors && (
+                  <button
+                    type="button"
+                    onClick={onNavigateToVisitors}
+                    className="px-3 py-1.5 border border-slate-200/80 hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    Visitors
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onNavigateToRequests}
+                  className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+                >
+                  Manage
+                </button>
+              </div>
             </div>
           )}
 

@@ -6,6 +6,7 @@ import { Product, StoreInfo } from '../types';
 import {
   clearAppPrintArtifacts,
   clearAppPrintPageRule,
+  printDomElement,
   setAppPrintPageRule,
 } from '../utils/printElement';
 
@@ -207,15 +208,19 @@ export const BarcodePrintModal: React.FC<BarcodePrintModalProps> = ({
       document.body.classList.remove('has-barcode-print-modal');
       window.removeEventListener('afterprint', cleanupPageRules);
       cleanupPageRules();
+      clearAppPrintArtifacts();
     };
   }, []);
 
   const handlePrint = () => {
-    clearAppPrintArtifacts();
-    document.body.classList.add('has-barcode-print-modal');
     setAppPrintPageRule(layout === 'thermal-58' ? '58mm' : 'A4', layout === 'thermal-58' ? '2mm' : '8mm');
-    void document.documentElement.offsetHeight;
-    window.print();
+    printDomElement('printable-barcode-sheet', {
+      pageSize: layout === 'thermal-58' ? '58mm' : 'A4',
+      margin: layout === 'thermal-58' ? '2mm' : '8mm',
+      variantClassName: 'print-variant-barcode',
+      title: `Barcode Labels — ${product.name}`,
+      fileName: `barcode-${effectiveCode}-${safeCount}`,
+    });
   };
 
   const printPortal =

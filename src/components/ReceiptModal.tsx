@@ -30,6 +30,12 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     (storeInfo.printerSize as '58mm' | '80mm' | 'A4') || '80mm'
   );
 
+  useEffect(() => {
+    if (storeInfo.printerSize) {
+      setPrinterFormat(storeInfo.printerSize);
+    }
+  }, [storeInfo.printerSize]);
+
   const handleSelectPrinterFormat = (fmt: '58mm' | '80mm' | 'A4') => {
     setPrinterFormat(fmt);
   };
@@ -45,6 +51,8 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
       pageSize: printerFormat,
       margin: printerFormat === '58mm' ? '1.5mm' : printerFormat === '80mm' ? '2.5mm' : '10mm',
       variantClassName: `print-variant-receipt print-format-${printerFormat}`,
+      title: `Invoice #${sale.invoiceNo} — ${storeInfo.name}`,
+      fileName: `receipt-${sale.invoiceNo}-${printerFormat}`,
     });
   };
 

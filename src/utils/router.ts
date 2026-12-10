@@ -4,6 +4,7 @@ import type { AdminTab } from '../admin/types';
 export type SettingsSubTab = 'profile' | 'store' | 'backup' | 'support';
 export type AdminBillingSubTab = 'payments' | 'plans';
 export type AdminSettingsSubTab = 'platform' | 'profile' | 'audit';
+export type AdminRequestsSubTab = 'requests' | 'visitors';
 
 export interface ParsedRoute {
   zone: 'public' | 'store' | 'admin' | 'scanner';
@@ -12,6 +13,7 @@ export interface ParsedRoute {
   storeScreen: ScreenType;
   settingsTab: SettingsSubTab;
   adminTab: AdminTab;
+  adminRequestsTab: AdminRequestsSubTab;
   adminBillingTab: AdminBillingSubTab;
   adminSettingsTab: AdminSettingsSubTab;
   adminItemId: string | null;
@@ -93,6 +95,7 @@ export function parseRoute(
     storeScreen: 'dashboard',
     settingsTab: 'profile',
     adminTab: 'dashboard',
+    adminRequestsTab: 'requests',
     adminBillingTab: 'payments',
     adminSettingsTab: 'platform',
     adminItemId: null,
@@ -129,7 +132,10 @@ export function parseRoute(
 
     if (tabPart === 'requests') {
       result.adminTab = 'requests';
-      result.adminItemId = params.get('id') || rawSubPart || null;
+      result.adminRequestsTab =
+        subPart === 'visitors' || params.get('tab') === 'visitors' ? 'visitors' : 'requests';
+      result.adminItemId =
+        subPart === 'visitors' ? null : params.get('id') || rawSubPart || null;
     } else if (tabPart === 'shops') {
       result.adminTab = 'shops';
       result.adminItemId = params.get('shop') || rawSubPart || null;
@@ -201,6 +207,7 @@ export function getStorePath(screen: ScreenType, settingsTab?: SettingsSubTab): 
 export function getAdminPath(
   tab: AdminTab,
   options?: {
+    requestsSubTab?: AdminRequestsSubTab;
     billingSubTab?: AdminBillingSubTab;
     settingsSubTab?: AdminSettingsSubTab;
     itemId?: string | null;
@@ -215,8 +222,13 @@ export function getAdminPath(
   if (tab === 'shops' && options?.itemId) {
     return `/admin/shops/${encodeURIComponent(options.itemId)}`;
   }
-  if (tab === 'requests' && options?.itemId) {
-    return `/admin/requests/${encodeURIComponent(options.itemId)}`;
+  if (tab === 'requests') {
+    if (options?.itemId) {
+      return `/admin/requests/${encodeURIComponent(options.itemId)}`;
+    }
+    if (options?.requestsSubTab === 'visitors') {
+      return '/admin/requests?tab=visitors';
+    }
   }
   if (tab === 'support' && options?.itemId) {
     return `/admin/support/${encodeURIComponent(options.itemId)}`;
@@ -235,6 +247,9 @@ export function getDocumentTitleForPath(pathname?: string): string {
       : 'ShopPOS - Cloud POS for Retail & Stores';
   }
   if (parsed.zone === 'admin') {
+    if (parsed.adminTab === 'requests' && parsed.adminRequestsTab === 'visitors') {
+      return 'Landing Visitors | ShopPOS Console';
+    }
     if (parsed.adminTab === 'billing' && parsed.adminBillingTab === 'plans') {
       return 'Subscription Plans | ShopPOS Console';
     }

@@ -259,6 +259,13 @@ async function request<T>(
       invalidateClientCache('/api/subscription');
       invalidateClientCache('/api/analytics/profit');
       invalidateClientCache('/api/store');
+    } else if (endpoint.startsWith('/api/auth/users')) {
+      invalidateClientCache('/api/auth/users');
+      invalidateClientCache('/api/store');
+      invalidateClientCache('/api/admin');
+    } else if (endpoint.startsWith('/api/auth/me')) {
+      invalidateClientCache('/api/auth/me');
+      invalidateClientCache('/api/auth/users');
     } else if (endpoint.startsWith('/api/offline')) {
       invalidateClientCache('/api/sales');
       invalidateClientCache('/api/products');
@@ -326,8 +333,14 @@ async function request<T>(
       const isLoginOrPublicEndpoint =
         endpoint === '/api/auth/login' || endpoint.startsWith('/api/public/');
 
+      const isSuspendedResponse =
+        res.status === 403 &&
+        (errorData.code === 'ACCOUNT_SUSPENDED' || errorData.code === 'USER_SUSPENDED');
+
       const isAuthExpired =
         !isLoginOrPublicEndpoint &&
+        !isSuspendedResponse &&
+        errorData.code !== 'SUBSCRIPTION_EXPIRED' &&
         (res.status === 401 ||
           (res.status === 403 &&
             (errorData.code === 'UNAUTHORIZED' ||
@@ -354,10 +367,17 @@ async function request<T>(
             },
           })
         );
-      } else if (res.status === 403 && (errorData.code === 'ACCOUNT_SUSPENDED' || errorData.code === 'USER_SUSPENDED')) {
+      } else if (
+        isSuspendedResponse &&
+        !isLoginOrPublicEndpoint &&
+        !endpoint.startsWith('/api/admin')
+      ) {
         window.dispatchEvent(
           new CustomEvent('shoppos:account_suspended', {
-            detail: { message: errorData.error || 'Your account has been suspended. Please contact support.' },
+            detail: {
+              code: errorData.code,
+              message: errorData.error || 'Your account has been suspended. Please contact support.',
+            },
           })
         );
       } else if (res.status === 403 && errorData.code === 'SUBSCRIPTION_EXPIRED') {
@@ -468,11 +488,12 @@ export const api = {
       { skipNetworkSignal: true, timeoutMs: options?.timeoutMs }
     );
     setStoredToken(data.token);
+    invalidateClientCache();
     return data;
   },
 
   async getMe(): Promise<{ user: ApiUser }> {
-    return request<{ user: ApiUser }>('/api/auth/me');
+    return request<{ user: ApiUser }>('/api/auth/me', {}, 15000);
   },
 
   async updateProfile(payload: {
@@ -492,7 +513,7 @@ export const api = {
   },
 
   async getUsers(): Promise<{ users: ApiUser[] }> {
-    return request<{ users: ApiUser[] }>('/api/auth/users');
+    return request<{ users: ApiUser[] }>('/api/auth/users', {}, 30000);
   },
 
   async createUser(payload: {
@@ -537,7 +558,7 @@ export const api = {
   },
 
   async getCategories(): Promise<{ categories: string[] }> {
-    return request<{ categories: string[] }>('/api/categories', {}, 30000);
+    return request<{ categories: string[] }>('/api/categories', {}, 60000);
   },
 
   async createCategory(name: string): Promise<{ category: string }> {
@@ -554,7 +575,7 @@ export const api = {
   },
 
   async getProducts(): Promise<{ products: Product[] }> {
-    const data = await request<{ products: any[] }>('/api/products', {}, 20000);
+    const data = await request<{ products: any[] }>('/api/products', {}, 30000);
     const normalized: Product[] = data.products.map((p) => ({
       id: p._id || p.id,
       name: p.name,
@@ -619,7 +640,7 @@ export const api = {
   },
 
   async getSales(): Promise<{ sales: Sale[] }> {
-    const data = await request<{ sales: any[] }>('/api/sales', {}, 15000);
+    const data = await request<{ sales: any[] }>('/api/sales', {}, 20000);
     const normalized: Sale[] = data.sales.map((s) => ({
       id: s._id || s.id,
       storeId: s.storeId,
@@ -758,7 +779,7 @@ export const api = {
   },
 
   async getCustomers(): Promise<{ customers: Customer[] }> {
-    const data = await request<{ customers: any[] }>('/api/customers', {}, 15000);
+    const data = await request<{ customers: any[] }>('/api/customers', {}, 20000);
     return {
       customers: (data.customers || []).map((c) => ({
         ...c,
@@ -876,7 +897,7 @@ export const api = {
   },
 
   async getStore(): Promise<{ store: StoreInfo }> {
-    const data = await request<{ store: any }>('/api/store', {}, 20000);
+    const data = await request<{ store: any }>('/api/store', {}, 45000);
     if (!data || !data.store) {
       return { store: null as any };
     }
@@ -923,7 +944,7 @@ export const api = {
     plans: PricingPlan[];
     gateway: { sslcommerzEnabled: boolean; manualPendingEnabled: boolean; webhookConfigured: boolean };
   }> {
-    return request('/api/subscription/plans', {}, 30000);
+    return request('/api/subscription/plans', {}, 120000);
   },
 
   async getSubscription(): Promise<{
@@ -931,7 +952,7 @@ export const api = {
     subscription: SubscriptionSnapshot;
     gateway: { sslcommerzEnabled: boolean; manualPendingEnabled: boolean; webhookConfigured: boolean };
   }> {
-    return request('/api/subscription', {}, 10000);
+    return request('/api/subscription', {}, 20000);
   },
 
   async checkSubscriptionFeature(featureKey: string): Promise<{
@@ -978,7 +999,7 @@ export const api = {
   },
 
   async getAnalyticsSummary(): Promise<{ success: boolean } & DashboardAnalyticsSummary> {
-    return request('/api/analytics/summary', {}, 10000);
+    return request('/api/analytics/summary', {}, 20000);
   },
 
   async getProfitAnalytics(params?: {
@@ -991,7 +1012,7 @@ export const api = {
     if (params?.startDate) query.set('startDate', params.startDate);
     if (params?.endDate) query.set('endDate', params.endDate);
     const qs = query.toString();
-    return request(`/api/analytics/profit${qs ? `?${qs}` : ''}`, {}, 8000);
+    return request(`/api/analytics/profit${qs ? `?${qs}` : ''}`, {}, 20000);
   },
 
   async getRetentionLogs(): Promise<{ success: boolean; logs: any[] }> {

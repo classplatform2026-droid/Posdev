@@ -96,6 +96,8 @@ interface OfflineAuthProfile {
   salt: string;
   verifier: string;
   savedAt: string;
+  storeSuspended?: boolean;
+  suspendReason?: string;
 }
 
 const ACTIVE_SCOPE_KEY = 'shoppos_active_offline_scope';
@@ -664,11 +666,55 @@ export async function saveOfflineAuthProfile(params: {
       salt,
       verifier,
       savedAt: new Date().toISOString(),
+      storeSuspended: false,
+      suspendReason: undefined,
     };
     const existing = readAllOfflineAuthProfiles().filter(
       (p) => p.user.id !== params.user.id
     );
     writeAllOfflineAuthProfiles([nextProfile, ...existing]);
+  } catch {}
+}
+
+export function markOfflineAuthSuspended(params: {
+  userId?: string;
+  storeId?: string;
+  suspended: boolean;
+  suspendReason?: string;
+}) {
+  try {
+    const profiles = readAllOfflineAuthProfiles();
+    if (profiles.length === 0) return;
+
+    let changed = false;
+    const nextProfiles = profiles.map((profile) => {
+      const matchUser = Boolean(params.userId && profile.user?.id === params.userId);
+      const matchStore = Boolean(params.storeId && profile.user?.storeId === params.storeId);
+      if (!matchUser && !matchStore) return profile;
+
+      changed = true;
+      const isStoreScope = Boolean(params.storeId && matchStore && !params.userId);
+      if (isStoreScope) {
+        return {
+          ...profile,
+          storeSuspended: params.suspended,
+          suspendReason: params.suspended ? params.suspendReason : undefined,
+        };
+      }
+      return {
+        ...profile,
+        storeSuspended: params.storeId ? params.suspended : profile.storeSuspended,
+        suspendReason: params.suspended ? params.suspendReason : undefined,
+        user: {
+          ...profile.user,
+          status: (params.suspended ? 'suspended' : 'active') as StaffUser['status'],
+        },
+      };
+    });
+
+    if (changed) {
+      writeAllOfflineAuthProfiles(nextProfiles);
+    }
   } catch {}
 }
 
@@ -717,6 +763,8 @@ export async function updateOfflineAuthProfileCredentials(params: {
       salt,
       verifier,
       savedAt: new Date().toISOString(),
+      storeSuspended: false,
+      suspendReason: undefined,
     };
     const others = profiles.filter((p) => p.user?.id !== params.user.id);
     writeAllOfflineAuthProfiles([updatedProfile, ...others]);
@@ -752,8 +800,17 @@ export async function verifyOfflineAuthCredentials(
     for (const profile of matchingProfiles) {
       const candidateHash = await hashSaltedSecret(profile.salt, secret || '');
       if (candidateHash === profile.verifier) {
+        if (profile.storeSuspended) {
+          const err = new Error(
+            profile.suspendReason || 'আপনার দোকানের অ্যাকাউন্টটি স্থগিত রয়েছে। সাপোর্টে যোগাযোগ করুন।'
+          );
+          (err as any).code = 'ACCOUNT_SUSPENDED';
+          throw err;
+        }
         if (profile.user.status === 'suspended' || profile.user.status === 'inactive') {
-          const err = new Error('আপনার অ্যাকাউন্টটি স্থগিত রয়েছে। সাপোর্টে যোগাযোগ করুন।');
+          const err = new Error(
+            profile.suspendReason || 'আপনার অ্যাকাউন্টটি স্থগিত রয়েছে। সাপোর্টে যোগাযোগ করুন।'
+          );
           (err as any).code = 'USER_SUSPENDED';
           throw err;
         }
@@ -763,7 +820,7 @@ export async function verifyOfflineAuthCredentials(
 
     return null;
   } catch (err: any) {
-    if (err?.code === 'USER_SUSPENDED') {
+    if (err?.code === 'USER_SUSPENDED' || err?.code === 'ACCOUNT_SUSPENDED') {
       throw err;
     }
     return null;

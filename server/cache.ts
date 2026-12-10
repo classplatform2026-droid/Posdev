@@ -123,9 +123,17 @@ class CacheService {
   invalidateProducts(storeId?: string): void {
     if (storeId) {
       this.invalidatePattern(`products:${storeId}`);
+      this.invalidatePattern(`product:${storeId}:`);
       this.del(`products:${storeId}`);
+      this.del(`subscription:${storeId}`);
+      this.del(`summary:backfill_clean:${storeId}`);
+      this.invalidatePattern(`profit:${storeId}:`);
     } else {
       this.invalidatePattern('products:');
+      this.invalidatePattern('product:');
+      this.invalidatePattern('subscription:');
+      this.invalidatePattern('summary:backfill_clean:');
+      this.invalidatePattern('profit:');
     }
     this.del('admin:metrics');
     this.del('admin:stores:all');
@@ -135,8 +143,10 @@ class CacheService {
   invalidateCategories(storeId?: string): void {
     if (storeId) {
       this.del(`categories:${storeId}`);
+      this.invalidatePattern(`profit:${storeId}:`);
     } else {
       this.invalidatePattern('categories:');
+      this.invalidatePattern('profit:');
     }
   }
 
@@ -144,9 +154,11 @@ class CacheService {
     if (storeId) {
       this.del(`customers:${storeId}`);
       this.invalidatePattern(`customer:${storeId}`);
+      this.del(`subscription:${storeId}`);
     } else {
       this.invalidatePattern('customers:');
       this.invalidatePattern('customer:');
+      this.invalidatePattern('subscription:');
     }
     this.del('admin:stores:enriched');
   }
@@ -155,22 +167,39 @@ class CacheService {
     if (storeId) {
       this.del(`sales:${storeId}`);
       this.invalidatePattern(`sale:${storeId}`);
+      this.invalidatePattern(`sales:month_count:${storeId}`);
+      this.del(`subscription:${storeId}`);
+      this.del(`analytics:summary:${storeId}`);
+      this.del(`summary:backfill_clean:${storeId}`);
+      this.invalidatePattern(`summary:docs:${storeId}`);
+      this.invalidatePattern(`profit:${storeId}:`);
     } else {
       this.invalidatePattern('sales:');
       this.invalidatePattern('sale:');
+      this.invalidatePattern('subscription:');
+      this.invalidatePattern('analytics:summary:');
+      this.invalidatePattern('summary:backfill_clean:');
+      this.invalidatePattern('summary:docs:');
+      this.invalidatePattern('profit:');
     }
     this.del('admin:metrics');
     this.del('admin:stores:enriched');
   }
 
-  invalidateUsers(storeId?: string): void {
+  invalidateUsers(storeId?: string, userId?: string): void {
+    if (userId) {
+      this.del(`user:${userId}`);
+    } else {
+      this.invalidatePattern('user:');
+    }
     if (storeId) {
       this.del(`users:${storeId}`);
       this.invalidatePattern(`user:${storeId}`);
+      this.del(`users:pin_candidates:${storeId}`);
     } else {
       this.invalidatePattern('users:');
-      this.invalidatePattern('user:');
     }
+    this.del('users:pin_candidates:all');
     this.del('admin:stores:all');
     this.del('admin:stores:enriched');
     this.del('admin:metrics');
@@ -185,27 +214,37 @@ class CacheService {
       this.del(`store:details:${storeId}`);
       this.del(`products:${storeId}`);
       this.del(`categories:${storeId}`);
+      this.del(`subscription:${storeId}`);
+      this.invalidatePattern(`sales:month_count:${storeId}`);
+      this.del(`analytics:summary:${storeId}`);
+      this.del(`summary:backfill_clean:${storeId}`);
+      this.invalidatePattern(`profit:${storeId}:`);
     }
   }
 
   invalidatePayments(): void {
     this.invalidatePattern('admin:payments');
+    this.invalidatePattern('payment:');
     this.del('admin:metrics');
     this.del('admin:stores:all');
   }
 
   invalidatePlans(): void {
     this.del('admin:plans:all');
+    this.invalidatePattern('plan:');
+    this.del('public:landing-config');
     this.del('admin:metrics');
   }
 
   invalidateSupport(): void {
     this.invalidatePattern('admin:support');
+    this.invalidatePattern('support:');
     this.del('admin:metrics');
   }
 
   invalidateAccountRequests(): void {
     this.invalidatePattern('admin:account_requests');
+    this.invalidatePattern('account_request:');
     this.del('admin:metrics');
   }
 
@@ -216,6 +255,7 @@ class CacheService {
 
   invalidateSettings(): void {
     this.del('admin:settings');
+    this.del('public:landing-config');
   }
 
   invalidateNotices(): void {

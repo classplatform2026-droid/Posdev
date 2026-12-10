@@ -66,7 +66,12 @@ function extractClientIp(req: Request): string {
   } else {
     candidate = req.ip || req.socket.remoteAddress || 'unknown';
   }
-  return candidate.replace(/^::ffff:/, '').slice(0, 64) || 'unknown';
+  return (
+    candidate
+      .replace(/^::ffff:/, '')
+      .replace(/[^a-zA-Z0-9.:_-]/g, '')
+      .slice(0, 64) || 'unknown'
+  );
 }
 
 function extractGeoFromHeaders(req: Request): { country?: string; city?: string } {
@@ -230,7 +235,7 @@ publicRouter.get('/landing-config', async (_req: Request, res: Response) => {
 
 publicRouter.post('/demo-request', async (req: Request, res: Response) => {
   try {
-    const clientIp = req.ip || req.socket.remoteAddress || '127.0.0.1';
+    const clientIp = extractClientIp(req);
     if (!checkDemoRateLimit(clientIp)) {
       return res.status(429).json({
         error: 'অনুগ্রহ করে কিছুক্ষণ অপেক্ষা করে আবার চেষ্টা করুন।',

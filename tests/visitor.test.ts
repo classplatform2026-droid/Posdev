@@ -202,6 +202,22 @@ describe('Landing Visitor Tracking & Admin Analytics', () => {
     assert.equal(vDoc.convertedShopName, testShopName);
     assert.equal(vDoc.convertedPhone, testPhone);
     assert.equal(vDoc.country, 'BD');
+    assert.equal(vDoc.visitCount, 1);
+    assert.ok(Array.isArray(vDoc.actions) && vDoc.actions.length >= 2);
+    assert.ok(vDoc.actions[0].timestamp, 'Action timeline entries must include timestamp');
+
+    // Verify returning session visitCount = 2
+    const allAdminRes = await fetch(
+      `${baseUrl}/api/admin/visitors?range=today&search=${encodeURIComponent(visitorId)}`,
+      {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      }
+    );
+    assert.equal(allAdminRes.status, 200);
+    const allAdminData = await allAdminRes.json();
+    const session2Doc = allAdminData.visitors.find((item: any) => item.sessionId === session2);
+    assert.ok(session2Doc, 'Returning session must be present');
+    assert.equal(session2Doc.visitCount, 2);
 
     // 7. Admin metrics include visitor counts
     const metricsRes = await fetch(`${baseUrl}/api/admin/metrics`, {
@@ -212,7 +228,14 @@ describe('Landing Visitor Tracking & Admin Analytics', () => {
     assert.ok(metricsData.stats.totalVisitorsCount >= 2);
     assert.ok(metricsData.stats.visitorsTodayCount >= 2);
 
-    // 8. Admin deletes a visitor session record
+    // 8. Reject invalid olderThanDays instead of clearing all logs
+    const invalidPurgeRes = await fetch(`${baseUrl}/api/admin/visitors?olderThanDays=abc`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(invalidPurgeRes.status, 400);
+
+    // 9. Admin deletes a visitor session record
     const delRes = await fetch(`${baseUrl}/api/admin/visitors/${encodeURIComponent(d2.id)}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${adminToken}` },

@@ -118,26 +118,34 @@ function computeStoreSubscriptionHealth(
 adminRouter.get('/metrics', async (_req: AuthRequest, res: Response) => {
   try {
     const data = await cache.getOrSet('admin:metrics', async () => {
-      const stores = await StoreRepo.getAllStores();
-      const payments = await PaymentsRepo.getAll();
-      const supportTickets = await SupportRepo.getAll();
-      const accountRequests = await AccountRequestsRepo.getAll();
-      const landingVisitors = await LandingVisitorsRepo.getAll(2000);
+      const nowMs = Date.now();
+      const todayDateKey = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Dhaka',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(new Date(nowMs));
+
+      const [stores, paymentSummary, openTicketsCount, pendingReqSummary, visitorSummary] = await Promise.all([
+        StoreRepo.getAllStores(),
+        PaymentsRepo.getMetricsSummary(),
+        SupportRepo.countOpenTickets(),
+        AccountRequestsRepo.getPendingSummary(5),
+        LandingVisitorsRepo.getMetricsSummary(todayDateKey),
+      ]);
 
       const ownerIds = [...new Set(stores.map((s) => s.ownerId).filter(Boolean))];
       const owners = await UsersRepo.findByIds(ownerIds);
       const ownerMap = new Map(owners.map((o) => [o._id, o]));
 
-      const pendingPayments = payments.filter((p) => p.status === 'pending');
-      const approvedPayments = payments.filter((p) => p.status === 'approved');
-      const openTicketsCount = supportTickets.filter((t) => t.status === 'open' || t.status === 'in_progress').length;
-      const pendingRequests = accountRequests.filter((r) => r.status === 'pending');
-      const pendingRequestsCount = pendingRequests.length;
+      const pendingPayments = paymentSummary.pendingList;
+      const pendingPaymentsCount = paymentSummary.pendingCount;
+      const pendingRequests = pendingReqSummary.items;
+      const pendingRequestsCount = pendingReqSummary.count;
 
       const activeCount = stores.filter((s) => s.status === 'active').length;
       const suspendedCount = stores.filter((s) => s.status === 'suspended').length;
 
-      const nowMs = Date.now();
       const nowMonthKey = getDhakaMonthKey(new Date(nowMs)) || '';
       const prevMonthKey = nowMonthKey ? getPreviousDhakaMonthKey(nowMonthKey) : '';
 
@@ -219,11 +227,11 @@ adminRouter.get('/metrics', async (_req: AuthRequest, res: Response) => {
         return (a.daysRemaining ?? 999) - (b.daysRemaining ?? 999);
       });
 
-      const totalRevenue = approvedPayments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+      const totalRevenue = paymentSummary.totalRevenue;
       let monthlyRevenue = 0;
       let prevMonthRevenue = 0;
 
-      approvedPayments.forEach((p) => {
+      paymentSummary.approvedRecords.forEach((p) => {
         const dt = p.approvedAt || p.submittedAt;
         const mKey = dt ? getDhakaMonthKey(dt) : null;
         if (!mKey) return;
@@ -246,7 +254,6 @@ adminRouter.get('/metrics', async (_req: AuthRequest, res: Response) => {
         monthlyRevenueGrowth = `+৳ ${monthlyRevenue.toLocaleString()} this month`;
       }
 
-      const pendingPaymentsCount = pendingPayments.length;
       const recentShopsRaw = [...stores]
         .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime())
         .slice(0, 5);
@@ -280,28 +287,6 @@ adminRouter.get('/metrics', async (_req: AuthRequest, res: Response) => {
         transactionId: p.transactionId,
       }));
 
-      const todayDateKey = new Intl.DateTimeFormat('en-CA', {
-        timeZone: 'Asia/Dhaka',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-      }).format(new Date(nowMs));
-
-      const visitorsTodayCount = landingVisitors.filter((v) => {
-        try {
-          const dKey = new Intl.DateTimeFormat('en-CA', {
-            timeZone: 'Asia/Dhaka',
-            year: 'numeric',
-            month: '2-digit',
-            day: '2-digit',
-          }).format(new Date(v.lastActiveAt || v.firstSeenAt));
-          return dKey === todayDateKey;
-        } catch {
-          return false;
-        }
-      }).length;
-      const convertedVisitorsCount = landingVisitors.filter((v) => Boolean(v.convertedRequestId)).length;
-
       return {
         success: true,
         stats: {
@@ -327,13 +312,13 @@ adminRouter.get('/metrics', async (_req: AuthRequest, res: Response) => {
           pendingLabel: pendingPaymentsCount > 0 ? 'Needs review' : 'All clear',
           openTickets: openTicketsCount,
           pendingAccountRequests: pendingRequestsCount,
-          visitorsTodayCount,
-          totalVisitorsCount: landingVisitors.length,
-          convertedVisitorsCount,
+          visitorsTodayCount: visitorSummary.visitorsTodayCount,
+          totalVisitorsCount: visitorSummary.totalVisitorsCount,
+          convertedVisitorsCount: visitorSummary.convertedVisitorsCount,
         },
         recentShops,
         pendingPayments: pendingList,
-        pendingAccountRequestsList: pendingRequests.slice(0, 5),
+        pendingAccountRequestsList: pendingRequests,
         renewalQueue: renewalCandidates.slice(0, 12),
       };
     }, 30000);
@@ -615,11 +600,36 @@ adminRouter.post('/stores/:storeId/impersonate', async (req: AuthRequest, res: R
     if (!store) {
       return res.status(404).json({ error: 'Store not found.' });
     }
+    if (store.status === 'suspended') {
+      return res.status(403).json({
+        error: 'This shop is suspended. Activate the shop before opening its Store POS.',
+        code: 'ACCOUNT_SUSPENDED',
+      });
+    }
 
     const allUsers = await UsersRepo.getAll(storeId);
-    const owner = (await UsersRepo.findById(store.ownerId)) || allUsers.find((u) => u.role === 'Owner' || u.role === 'SuperAdmin');
+    const primaryOwner = store.ownerId ? await UsersRepo.findById(store.ownerId) : null;
+    const matchedPrimary =
+      primaryOwner && (primaryOwner.storeId === storeId || primaryOwner.role === 'Owner')
+        ? primaryOwner
+        : null;
+
+    const owner =
+      matchedPrimary ||
+      allUsers.find((u) => u.role === 'Owner' && u.status !== 'suspended' && u.status !== 'inactive') ||
+      allUsers.find((u) => u.role === 'Owner') ||
+      allUsers.find((u) => u.status === 'active') ||
+      allUsers[0];
+
     if (!owner) {
       return res.status(404).json({ error: 'Owner account not found for this store.' });
+    }
+
+    if (owner.status === 'suspended' || owner.status === 'inactive') {
+      return res.status(403).json({
+        error: 'The owner account for this store is suspended or inactive. Activate it first.',
+        code: 'USER_SUSPENDED',
+      });
     }
 
     const token = generateToken(owner as any);
@@ -1039,6 +1049,19 @@ adminRouter.patch('/stores/:storeId/staff/:userId/status', async (req: AuthReque
       return res.status(400).json({ error: 'Valid status required: active, suspended, inactive.' });
     }
 
+    const target = await UsersRepo.findById(userId);
+    if (!target || (target.storeId && target.storeId !== storeId)) {
+      return res.status(404).json({ error: 'Staff member not found in this store.' });
+    }
+
+    if (target._id === req.user?._id || target.role === 'SuperAdmin' || target.role === 'Admin') {
+      return res.status(403).json({ error: 'Platform administrator accounts cannot be suspended here.' });
+    }
+
+    if (target.role === 'Owner' && status !== 'active') {
+      return res.status(400).json({ error: 'Use "Suspend Shop" to suspend the store owner workspace.' });
+    }
+
     const adminUser = {
       id: req.user?._id || 'admin_console',
       name: req.user?.name || 'Admin Manager',
@@ -1047,7 +1070,7 @@ adminRouter.patch('/stores/:storeId/staff/:userId/status', async (req: AuthReque
     const updated = await UsersRepo.updateUserStatus(storeId, userId, status, adminUser);
     if (!updated) return res.status(404).json({ error: 'Staff member not found.' });
 
-    cache.invalidateUsers(storeId);
+    cache.invalidateUsers(storeId, userId);
 
     return res.json({
       success: true,
@@ -2252,13 +2275,22 @@ function getDhakaDayKey(dateInput?: string | Date): string {
 
 adminRouter.get('/visitors', async (req: AuthRequest, res: Response) => {
   try {
-    const range = typeof req.query.range === 'string' ? req.query.range.trim() : '30d';
-    const device = typeof req.query.device === 'string' ? req.query.device.trim() : 'all';
-    const conversion = typeof req.query.conversion === 'string' ? req.query.conversion.trim() : 'all';
-    const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
+    const rawRange = typeof req.query.range === 'string' ? req.query.range.trim() : '30d';
+    const range = ['today', '7d', '30d', 'all'].includes(rawRange) ? rawRange : '30d';
+    const rawDevice = typeof req.query.device === 'string' ? req.query.device.trim() : 'all';
+    const device = ['all', 'mobile', 'tablet', 'desktop'].includes(rawDevice) ? rawDevice : 'all';
+    const rawConversion = typeof req.query.conversion === 'string' ? req.query.conversion.trim() : 'all';
+    const conversion = ['all', 'converted', 'whatsapp', 'engaged', 'bounced'].includes(rawConversion) ? rawConversion : 'all';
+    const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase().slice(0, 100) : '';
     const limit = Math.min(Math.max(Number(req.query.limit) || 500, 1), 2000);
 
     const all = await LandingVisitorsRepo.getAll(2000);
+    const visitorSessionCounts = new Map<string, number>();
+    all.forEach((v) => {
+      const vid = v.visitorId || v.sessionId;
+      visitorSessionCounts.set(vid, (visitorSessionCounts.get(vid) || 0) + 1);
+    });
+
     const nowMs = Date.now();
     const todayKey = getDhakaDayKey(new Date(nowMs));
 
@@ -2296,7 +2328,7 @@ adminRouter.get('/visitors', async (req: AuthRequest, res: Response) => {
       .slice(0, 6);
 
     let filtered = rangeFiltered;
-    if (device && device !== 'all') {
+    if (device !== 'all') {
       filtered = filtered.filter((v) => v.deviceType === device);
     }
     if (conversion === 'converted') {
@@ -2316,6 +2348,8 @@ adminRouter.get('/visitors', async (req: AuthRequest, res: Response) => {
     if (search) {
       filtered = filtered.filter(
         (v) =>
+          (v.visitorId || '').toLowerCase().includes(search) ||
+          (v.sessionId || '').toLowerCase().includes(search) ||
           (v.referrerHost || '').toLowerCase().includes(search) ||
           (v.utmSource || '').toLowerCase().includes(search) ||
           (v.utmCampaign || '').toLowerCase().includes(search) ||
@@ -2328,6 +2362,22 @@ adminRouter.get('/visitors', async (req: AuthRequest, res: Response) => {
           (v.convertedPhone || '').includes(search)
       );
     }
+
+    const normalizedVisitors = filtered.slice(0, limit).map((v) => {
+      const totalForVisitor = visitorSessionCounts.get(v.visitorId || v.sessionId) || 1;
+      return {
+        ...v,
+        visitCount: Number(v.visitCount) > 0 ? Number(v.visitCount) : totalForVisitor,
+        actions: Array.isArray(v.actions)
+          ? v.actions.map((a: any) => ({
+              type: a?.type || 'engagement',
+              ...(a?.label ? { label: a.label } : {}),
+              timestamp: a?.timestamp || a?.at || v.lastActiveAt || v.firstSeenAt,
+              at: a?.at || a?.timestamp || v.lastActiveAt || v.firstSeenAt,
+            }))
+          : [],
+      };
+    });
 
     const totalSessions = rangeFiltered.length;
     const conversionRate = totalSessions > 0 ? Number(((convertedCount / totalSessions) * 100).toFixed(1)) : 0;
@@ -2354,7 +2404,7 @@ adminRouter.get('/visitors', async (req: AuthRequest, res: Response) => {
           standard: standardInterest,
         },
       },
-      visitors: filtered.slice(0, limit),
+      visitors: normalizedVisitors,
     });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || 'Failed to load landing visitors.' });
@@ -2363,8 +2413,11 @@ adminRouter.get('/visitors', async (req: AuthRequest, res: Response) => {
 
 adminRouter.delete('/visitors/:visitorId', async (req: AuthRequest, res: Response) => {
   try {
-    const { visitorId } = req.params;
-    const deleted = await LandingVisitorsRepo.delete(visitorId);
+    const rawId = typeof req.params.visitorId === 'string' ? req.params.visitorId.trim() : '';
+    if (!rawId || rawId.length > 128) {
+      return res.status(400).json({ error: 'Valid visitor record ID is required.' });
+    }
+    const deleted = await LandingVisitorsRepo.delete(rawId);
     if (!deleted) {
       return res.status(404).json({ error: 'Visitor record not found.' });
     }
@@ -2376,7 +2429,14 @@ adminRouter.delete('/visitors/:visitorId', async (req: AuthRequest, res: Respons
 
 adminRouter.delete('/visitors', async (req: AuthRequest, res: Response) => {
   try {
-    const olderThanDays = req.query.olderThanDays ? Number(req.query.olderThanDays) : undefined;
+    let olderThanDays: number | undefined;
+    if (req.query.olderThanDays !== undefined && String(req.query.olderThanDays).trim() !== '') {
+      const parsed = Number(req.query.olderThanDays);
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 3650) {
+        return res.status(400).json({ error: 'olderThanDays must be an integer between 1 and 3650.' });
+      }
+      olderThanDays = parsed;
+    }
     const deletedCount = await LandingVisitorsRepo.purge(olderThanDays);
     return res.json({
       success: true,

@@ -16,6 +16,7 @@ import {
   parseRoute,
   getAdminPath,
   navigateToUrl,
+  AdminRequestsSubTab,
   AdminBillingSubTab,
   AdminSettingsSubTab,
 } from '../utils/router';
@@ -33,6 +34,9 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
   const [headerSearch, setHeaderSearch] = useState('');
   const [selectedShopIdForDetails, setSelectedShopIdForDetails] = useState<string | null>(() =>
     initialParsed.zone === 'admin' && initialParsed.adminTab === 'shops' ? initialParsed.adminItemId : null
+  );
+  const [requestsSubTab, setRequestsSubTab] = useState<AdminRequestsSubTab>(() =>
+    initialParsed.zone === 'admin' ? initialParsed.adminRequestsTab : 'requests'
   );
   const [billingSubTab, setBillingSubTab] = useState<AdminBillingSubTab>(() =>
     initialParsed.zone === 'admin' ? initialParsed.adminBillingTab : 'payments'
@@ -97,10 +101,12 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
     navigateToUrl(getAdminPath('billing', { billingSubTab: subTab }));
   }, []);
 
-  const handleNavigateToRequests = useCallback((requestId?: string) => {
+  const handleNavigateToRequests = useCallback((requestId?: string, subTab: AdminRequestsSubTab = 'requests') => {
+    const resolvedSubTab: AdminRequestsSubTab = requestId ? 'requests' : subTab;
+    setRequestsSubTab(resolvedSubTab);
     if (requestId) setSelectedRequestId(requestId);
     setCurrentTabState('requests');
-    navigateToUrl(getAdminPath('requests', { itemId: requestId || null }));
+    navigateToUrl(getAdminPath('requests', { itemId: requestId || null, requestsSubTab: resolvedSubTab }));
   }, []);
 
   const refreshAdminAlerts = useCallback(async () => {
@@ -212,6 +218,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
       const parsed = parseRoute();
       if (parsed.zone === 'admin') {
         setCurrentTabState(parsed.adminTab);
+        setRequestsSubTab(parsed.adminRequestsTab);
         setBillingSubTab(parsed.adminBillingTab);
         setAdminSettingsSubTab(parsed.adminSettingsTab);
         setSelectedShopIdForDetails(parsed.adminTab === 'shops' ? parsed.adminItemId : null);
@@ -276,6 +283,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
     }
     navigateToUrl(
       getAdminPath(tab, {
+        requestsSubTab: tab === 'requests' ? requestsSubTab : undefined,
         billingSubTab: tab === 'billing' ? billingSubTab : undefined,
         settingsSubTab: tab === 'settings' ? adminSettingsSubTab : undefined,
       })
@@ -321,7 +329,8 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
               }}
               onNavigateToBilling={(subTab) => handleNavigateToBilling(subTab)}
               onNavigateToSupport={() => handleNavigateToSupport(false)}
-              onNavigateToRequests={() => handleNavigateToRequests()}
+              onNavigateToRequests={() => handleNavigateToRequests(undefined, 'requests')}
+              onNavigateToVisitors={() => handleNavigateToRequests(undefined, 'visitors')}
               onReviewPayment={(payment) => handleNavigateToBilling('payments', payment)}
               onAddPayment={() => handleNavigateToBilling('payments', undefined, true)}
               onSendBroadcast={() => handleNavigateToSupport(true)}
@@ -333,6 +342,11 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
           {currentTab === 'requests' && (
             <AdminRequestsScreen
               searchQuery={headerSearch}
+              initialSubTab={requestsSubTab}
+              onSubTabChange={(nextSubTab) => {
+                setRequestsSubTab(nextSubTab);
+                navigateToUrl(getAdminPath('requests', { requestsSubTab: nextSubTab }));
+              }}
               initialSelectedRequestId={selectedRequestId}
               onClearSelectedRequest={() => setSelectedRequestId(null)}
               onNavigateToShop={(shopId) => handleNavigateToShops(shopId)}

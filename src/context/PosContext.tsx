@@ -52,6 +52,7 @@ import {
   getLocallyCachedAnalyticsSummary,
   getOfflineSalesQueue,
   saveOfflineAuthProfile,
+  markOfflineAuthSuspended,
   verifyOfflineAuthCredentials,
   updateOfflineAuthProfileUser,
   updateOfflineAuthProfileCredentials,
@@ -141,7 +142,7 @@ interface PosContextType {
   isFeatureEnabled: (featureKey: string, defaultValue?: boolean) => boolean;
   switchStorePreset: (storeKey: 'grocery' | 'fashion' | 'electronics') => void;
   switchStaffUser: (user: StaffUser) => void;
-  logoutUser: () => void;
+  logoutUser: (options?: { skipNavigate?: boolean } | any) => void;
   loginUser: (user: StaffUser) => void;
   updateProfile: (payload: {
     name?: string;
@@ -295,6 +296,9 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [sessionNoticeMessage, setSessionNoticeMessage] = useState<string | null>(null);
   const [subscriptionExpired, setSubscriptionExpired] = useState(false);
 
+  const currentUserRef = useRef<StaffUser | null>(currentUser);
+  currentUserRef.current = currentUser;
+
   const [cart, setCart] = useState<CartItem[]>([]);
   const [discountType, setDiscountType] = useState<'percentage' | 'flat'>('flat');
   const [discountValue, setDiscountValue] = useState<number>(0);
@@ -439,8 +443,20 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             setStoreInfo(res.store);
             cacheStoreInfoLocally(res.store, activeScope);
             setSubscriptionExpired(res.store.subscription?.status === 'expired');
+            const resolvedStoreId = res.store.id || (res.store as any)._id;
+            if (res.store.status === 'active' && resolvedStoreId && currentUserRef.current?.storeId === resolvedStoreId) {
+              markOfflineAuthSuspended({ storeId: resolvedStoreId, suspended: false });
+            }
           }
         }).catch((err) => {
+          if (!isLikelyNetworkError(err) && err?.status === 403 && (err?.code === 'ACCOUNT_SUSPENDED' || err?.code === 'USER_SUSPENDED')) {
+            handleAccountSuspended({
+              code: err.code,
+              message: err.message,
+              type: err.code === 'USER_SUSPENDED' ? 'user' : 'store',
+            });
+            return;
+          }
           console.warn('[Offline Fallback] Store fetch notice, loading from cache:', err.message);
           const cached = getLocallyCachedStoreInfo(activeScope);
           if (cached) setStoreInfo(cached);
@@ -510,9 +526,19 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
         }).catch((err) => {
           console.warn('[MongoDB] User profile notice:', err.message);
-          if (!isLikelyNetworkError(err) && (err.status === 401 || (err.message && err.message.includes('User account no longer exists')))) {
-            setSessionNoticeMessage(err.message || 'User account no longer exists. Please sign in again.');
-            logoutUser();
+          if (!isLikelyNetworkError(err)) {
+            if (err.status === 403 && (err.code === 'ACCOUNT_SUSPENDED' || err.code === 'USER_SUSPENDED')) {
+              handleAccountSuspended({
+                code: err.code,
+                message: err.message,
+                type: err.code === 'USER_SUSPENDED' ? 'user' : 'store',
+              });
+              return;
+            }
+            if (err.status === 401 || (err.message && err.message.includes('User account no longer exists'))) {
+              setSessionNoticeMessage(err.message || 'User account no longer exists. Please sign in again.');
+              logoutUser({ skipNavigate: true });
+            }
           }
         }),
 
@@ -651,13 +677,45 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const unsubConnect = subscribeToRealtimeEvent('connect', () => setSocketConnected(true));
     const unsubDisconnect = subscribeToRealtimeEvent('disconnect', () => setSocketConnected(false));
     const unsubSuspended = subscribeToRealtimeEvent('ACCOUNT_SUSPENDED', (data: any) => {
-      setSuspendedAlertMessage(data?.message || 'Your account has been suspended.');
-      disconnectSocket();
-      setSocketConnected(false);
-      setStoredToken(null);
-      setCurrentUser(null);
+      handleAccountSuspended({
+        type: 'store',
+        code: 'ACCOUNT_SUSPENDED',
+        storeId: data?.storeId,
+        message: data?.message,
+      });
     });
-    const unsubActivated = subscribeToRealtimeEvent('ACCOUNT_ACTIVATED', () => {
+    const unsubUserSuspended = subscribeToRealtimeEvent('USER_SUSPENDED', (data: any) => {
+      const activeUser = currentUserRef.current;
+      if (data?.userId && activeUser && data.userId === activeUser.id) {
+        handleAccountSuspended({
+          type: 'user',
+          code: 'USER_SUSPENDED',
+          userId: data.userId,
+          storeId: data.storeId,
+          message: data?.message,
+        });
+      } else if (data?.userId) {
+        setStaffUsers((prev) => {
+          const next = prev.map((u) => (u.id === data.userId ? { ...u, status: 'suspended' as const } : u));
+          cacheStaffUsersLocally(next, getActiveOfflineScope());
+          return next;
+        });
+      }
+    });
+    const unsubUserActivated = subscribeToRealtimeEvent('USER_ACTIVATED', (data: any) => {
+      if (data?.userId) {
+        markOfflineAuthSuspended({ userId: data.userId, suspended: false });
+        setStaffUsers((prev) => {
+          const next = prev.map((u) => (u.id === data.userId ? { ...u, status: 'active' as const } : u));
+          cacheStaffUsersLocally(next, getActiveOfflineScope());
+          return next;
+        });
+      }
+    });
+    const unsubActivated = subscribeToRealtimeEvent('ACCOUNT_ACTIVATED', (data: any) => {
+      if (data?.storeId) {
+        markOfflineAuthSuspended({ storeId: data.storeId, suspended: false });
+      }
       setSuspendedAlertMessage(null);
       fetchAllData();
     });
@@ -691,15 +749,27 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const handleUnauthorized = (e: any) => {
       const msg = e?.detail?.message || 'User account no longer exists or session expired. Please sign in again.';
       setSessionNoticeMessage(msg);
-      logoutUser();
+      logoutUser({ skipNavigate: true });
+    };
+    const handleWindowSuspended = (e: any) => {
+      const code = e?.detail?.code;
+      handleAccountSuspended({
+        code,
+        type: code === 'USER_SUSPENDED' ? 'user' : 'store',
+        message: e?.detail?.message,
+      });
     };
     window.addEventListener('shoppos:auth_unauthorized', handleUnauthorized);
+    window.addEventListener('shoppos:account_suspended', handleWindowSuspended);
 
     return () => {
       window.removeEventListener('shoppos:auth_unauthorized', handleUnauthorized);
+      window.removeEventListener('shoppos:account_suspended', handleWindowSuspended);
       unsubConnect();
       unsubDisconnect();
       unsubSuspended();
+      unsubUserSuspended();
+      unsubUserActivated();
       unsubActivated();
       unsubStoreUpdated();
       unsubFeaturesUpdated();
@@ -1842,6 +1912,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         token: data.token,
         password: creds.password || creds.pin,
       });
+      invalidateClientCache();
       loginUser(loggedUser);
       try {
         window.dispatchEvent(new CustomEvent('shoppos:network_online'));
@@ -1860,37 +1931,52 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const impersonateStore = async (storeId: string): Promise<boolean> => {
-    try {
-      const data = await api.adminImpersonateStore(storeId);
-      if (data.token && data.user) {
-        setStoredToken(data.token);
-        const loggedUser: StaffUser = {
-          id: data.user._id,
-          storeId: data.user.storeId,
-          name: data.user.name,
-          email: data.user.email,
-          role: data.user.role,
-          avatarInitials: data.user.name.charAt(0).toUpperCase(),
-          pin: data.user.pin,
-          permissions: data.user.permissions,
-          status: data.user.status,
-          phone: data.user.phone,
-          lastLogin: data.user.lastLogin,
-        };
-        loginUser(loggedUser);
-        connectSocket(data.token);
-        if (data.store) {
-          setStoreInfo(data.store);
-          setSubscriptionExpired(data.store.subscription?.status === 'expired');
-        }
-        await fetchAllData();
-        return true;
-      }
-      return false;
-    } catch (err) {
-      console.error('Failed to impersonate store:', err);
-      return false;
+    const data = await api.adminImpersonateStore(storeId);
+    if (!data?.token || !data?.user) {
+      throw new Error('Owner account not found or unable to open store POS.');
     }
+
+    const resolvedUserId = String(data.user._id || data.user.id || '');
+    const resolvedName = String(data.user.name || data.store?.ownerName || 'Owner');
+    const resolvedStoreId = String(data.user.storeId || data.store?.id || data.store?._id || storeId);
+
+    invalidateClientCache();
+    setStoredToken(data.token);
+    setCart([]);
+    setProducts([]);
+    setSales([]);
+    setCustomers([]);
+    setStaffUsers([]);
+    setCategories([]);
+    setSubscriptionSnapshot(null);
+    setAnalyticsSummary(null);
+
+    const loggedUser: StaffUser = {
+      id: resolvedUserId,
+      storeId: resolvedStoreId,
+      name: resolvedName,
+      email: data.user.email || '',
+      role: data.user.role || 'Owner',
+      avatarInitials: resolvedName.charAt(0).toUpperCase(),
+      pin: data.user.pin,
+      permissions: data.user.permissions,
+      status: data.user.status || 'active',
+      phone: data.user.phone,
+      lastLogin: data.user.lastLogin,
+    };
+    setActiveOfflineScope(loggedUser.storeId || loggedUser.id);
+    loginUser(loggedUser);
+    connectSocket(data.token);
+    if (data.store) {
+      const normalizedStore: StoreInfo = {
+        ...data.store,
+        id: data.store.id || data.store._id,
+      };
+      setStoreInfo(normalizedStore);
+      setSubscriptionExpired(normalizedStore.subscription?.status === 'expired');
+    }
+    await fetchAllData();
+    return true;
   };
 
   const updateProfile = async (payload: {
@@ -1976,7 +2062,11 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const logoutUser = () => {
+  const logoutUser = (options?: { skipNavigate?: boolean } | any) => {
+    const skipNavigate =
+      options && typeof options === 'object' && 'skipNavigate' in options
+        ? Boolean(options.skipNavigate)
+        : false;
     if (autoBackupTimerRef.current) {
       clearTimeout(autoBackupTimerRef.current);
       autoBackupTimerRef.current = null;
@@ -1985,6 +2075,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setSocketConnected(false);
     setCurrentUser(null);
     setStoredToken(null);
+    invalidateClientCache();
     setCart([]);
     setProducts([]);
     setSales([]);
@@ -1998,8 +2089,49 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       localStorage.removeItem('shoppos_current_user');
       localStorage.removeItem('shoppos_jwt_token');
     } catch {}
-    navigateToUrl('/');
+    if (!skipNavigate) {
+      navigateToUrl('/');
+    }
   };
+
+  function handleAccountSuspended(params: {
+    message?: string;
+    code?: string;
+    type?: 'store' | 'user';
+    userId?: string;
+    storeId?: string;
+  }) {
+    const activeUser = currentUserRef.current;
+    if (!activeUser) return;
+    const isPlatformAdmin = activeUser.role === 'SuperAdmin' || activeUser.role === 'Admin';
+    if (isPlatformAdmin) return;
+
+    const isUserScope = params.type === 'user' || params.code === 'USER_SUSPENDED';
+    const msg =
+      params.message ||
+      (isUserScope
+        ? 'আপনার ইউজার অ্যাকাউন্টটি স্থগিত করা হয়েছে। অ্যাডমিনের সাথে যোগাযোগ করুন।'
+        : 'আপনার দোকানের অ্যাকাউন্টটি স্থগিত করা হয়েছে। সাপোর্টে যোগাযোগ করুন।');
+
+    if (isUserScope) {
+      markOfflineAuthSuspended({
+        userId: params.userId || activeUser.id,
+        suspended: true,
+        suspendReason: msg,
+      });
+    } else {
+      markOfflineAuthSuspended({
+        userId: activeUser.id,
+        storeId: params.storeId || activeUser.storeId,
+        suspended: true,
+        suspendReason: msg,
+      });
+    }
+
+    setSessionNoticeMessage(null);
+    setSuspendedAlertMessage(msg);
+    logoutUser({ skipNavigate: true });
+  }
 
   const refreshAfterSaleAdjustment = async () => {
     invalidateClientCache(['/api/sales', '/api/products', '/api/customers', '/api/analytics']);

@@ -80,7 +80,7 @@ export async function authenticateToken(
 
       if (store.status === 'suspended') {
         return res.status(403).json({
-          error: 'Your store account has been suspended. Please contact support.',
+          error: store.suspendReason || 'Your store account has been suspended. Please contact support.',
           code: 'ACCOUNT_SUSPENDED',
         });
       }
@@ -131,7 +131,7 @@ export async function requireActiveSubscription(
 
   if (req.store.status === 'suspended' || req.store.subscription?.status === 'suspended') {
     return res.status(403).json({
-      error: 'Your store account has been suspended. Please contact support.',
+      error: req.store.suspendReason || 'Your store account has been suspended. Please contact support.',
       code: 'ACCOUNT_SUSPENDED',
     });
   }

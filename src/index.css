@@ -47,9 +47,108 @@
   background: #94a3b8;
 }
 
-/* Hidden on screen; visible only inside print preview */
+/* Hidden on screen; visible inside print preview or isolated print document */
 #app-print-root {
   display: none;
+}
+
+body.is-printing-document #app-print-root {
+  display: block !important;
+  position: static !important;
+  width: 100% !important;
+  height: auto !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  background: white !important;
+  color: #000000 !important;
+  visibility: visible !important;
+}
+
+body.is-printing-document #app-print-root.print-variant-receipt #printable-receipt,
+body.is-printing-document #app-print-root.print-variant-receipt #printable-settings-test-receipt {
+  position: static !important;
+  margin: 0 auto !important;
+  background: white !important;
+  color: #000000 !important;
+  box-shadow: none !important;
+  border: none !important;
+  border-radius: 0 !important;
+  max-width: 100% !important;
+}
+
+body.is-printing-document #app-print-root.print-variant-receipt.print-format-58mm #printable-receipt,
+body.is-printing-document #app-print-root.print-variant-receipt.print-format-58mm #printable-settings-test-receipt {
+  width: 54mm !important;
+  max-width: 54mm !important;
+  padding: 1.5mm 1mm !important;
+  font-size: 9.5px !important;
+  line-height: 1.25 !important;
+}
+
+body.is-printing-document #app-print-root.print-variant-receipt.print-format-80mm #printable-receipt,
+body.is-printing-document #app-print-root.print-variant-receipt.print-format-80mm #printable-settings-test-receipt {
+  width: 74mm !important;
+  max-width: 74mm !important;
+  padding: 2mm 1.5mm !important;
+  font-size: 11px !important;
+  line-height: 1.35 !important;
+}
+
+body.is-printing-document #app-print-root.print-variant-receipt.print-format-A4 #printable-receipt,
+body.is-printing-document #app-print-root.print-variant-receipt.print-format-A4 #printable-settings-test-receipt {
+  width: 100% !important;
+  max-width: 190mm !important;
+  padding: 0 !important;
+  font-size: 13px !important;
+  line-height: 1.45 !important;
+}
+
+body.is-printing-document #app-print-root.print-variant-due.print-format-58mm > * {
+  width: 54mm !important;
+  max-width: 54mm !important;
+  margin: 0 auto !important;
+  padding: 1.5mm 1mm !important;
+  font-size: 9.5px !important;
+  line-height: 1.3 !important;
+}
+
+body.is-printing-document #app-print-root.print-variant-due.print-format-80mm > * {
+  width: 74mm !important;
+  max-width: 74mm !important;
+  margin: 0 auto !important;
+  padding: 2mm 1.5mm !important;
+  font-size: 11px !important;
+  line-height: 1.35 !important;
+}
+
+body.is-printing-document #app-print-root.print-variant-due.print-format-A4 > * {
+  width: 100% !important;
+  max-width: 190mm !important;
+  margin: 0 auto !important;
+  padding: 0 !important;
+  font-size: 12.5px !important;
+  line-height: 1.45 !important;
+}
+
+body.is-printing-document #app-print-root.print-variant-barcode #printable-barcode-sheet {
+  display: block !important;
+  width: 100% !important;
+  background: white !important;
+  color: #000000 !important;
+}
+
+body.is-printing-document #app-print-root.print-variant-barcode .barcode-label-card {
+  break-inside: avoid !important;
+  page-break-inside: avoid !important;
+}
+
+body.is-printing-document #app-print-root.print-variant-report #printable-profit-report {
+  display: block !important;
+  width: 100% !important;
+  max-width: 190mm !important;
+  margin: 0 auto !important;
+  background: white !important;
+  color: #0f172a !important;
 }
 
 /* Unified print styles for Receipt, Due Ledger/Voucher, Profit Report & Barcode Labels */
@@ -65,8 +164,8 @@
   }
 
   /* Portal-based printing (ReceiptModal, DueScreen, ProfitAnalyticsScreen) */
-  body.is-printing-portal #root,
-  body.has-barcode-print-modal #root {
+  body.is-printing-portal:not(.is-printing-document) #root,
+  body.has-barcode-print-modal:not(.is-printing-document) #root {
     display: none !important;
   }
 
@@ -89,7 +188,8 @@
   }
 
   /* Barcode print portal */
-  body.has-barcode-print-modal #printable-barcode-sheet {
+  body.has-barcode-print-modal #printable-barcode-sheet,
+  #app-print-root.print-variant-barcode #printable-barcode-sheet {
     display: block !important;
     position: static !important;
     width: 100% !important;
@@ -103,17 +203,20 @@
     print-color-adjust: exact !important;
   }
 
-  body.has-barcode-print-modal #printable-barcode-sheet * {
+  body.has-barcode-print-modal #printable-barcode-sheet *,
+  #app-print-root.print-variant-barcode #printable-barcode-sheet * {
     visibility: visible !important;
   }
 
-  body.has-barcode-print-modal .barcode-label-card {
+  body.has-barcode-print-modal .barcode-label-card,
+  #app-print-root.print-variant-barcode .barcode-label-card {
     break-inside: avoid !important;
     page-break-inside: avoid !important;
   }
 
   /* Receipt print formatting (58mm / 80mm / A4) */
-  #app-print-root.print-variant-receipt #printable-receipt {
+  #app-print-root.print-variant-receipt #printable-receipt,
+  #app-print-root.print-variant-receipt #printable-settings-test-receipt {
     position: static !important;
     margin: 0 auto !important;
     background: white !important;
@@ -124,7 +227,8 @@
     max-width: 100% !important;
   }
 
-  #app-print-root.print-variant-receipt.print-format-58mm #printable-receipt {
+  #app-print-root.print-variant-receipt.print-format-58mm #printable-receipt,
+  #app-print-root.print-variant-receipt.print-format-58mm #printable-settings-test-receipt {
     width: 54mm !important;
     max-width: 54mm !important;
     padding: 1.5mm 1mm !important;
@@ -132,15 +236,18 @@
     line-height: 1.25 !important;
   }
 
-  #app-print-root.print-variant-receipt.print-format-58mm #printable-receipt h2 {
+  #app-print-root.print-variant-receipt.print-format-58mm #printable-receipt h2,
+  #app-print-root.print-variant-receipt.print-format-58mm #printable-settings-test-receipt h2 {
     font-size: 13px !important;
   }
 
-  #app-print-root.print-variant-receipt.print-format-58mm #printable-receipt .receipt-total {
+  #app-print-root.print-variant-receipt.print-format-58mm #printable-receipt .receipt-total,
+  #app-print-root.print-variant-receipt.print-format-58mm #printable-settings-test-receipt .receipt-total {
     font-size: 12px !important;
   }
 
-  #app-print-root.print-variant-receipt.print-format-80mm #printable-receipt {
+  #app-print-root.print-variant-receipt.print-format-80mm #printable-receipt,
+  #app-print-root.print-variant-receipt.print-format-80mm #printable-settings-test-receipt {
     width: 74mm !important;
     max-width: 74mm !important;
     padding: 2mm 1.5mm !important;
@@ -148,11 +255,13 @@
     line-height: 1.35 !important;
   }
 
-  #app-print-root.print-variant-receipt.print-format-80mm #printable-receipt h2 {
+  #app-print-root.print-variant-receipt.print-format-80mm #printable-receipt h2,
+  #app-print-root.print-variant-receipt.print-format-80mm #printable-settings-test-receipt h2 {
     font-size: 15px !important;
   }
 
-  #app-print-root.print-variant-receipt.print-format-A4 #printable-receipt {
+  #app-print-root.print-variant-receipt.print-format-A4 #printable-receipt,
+  #app-print-root.print-variant-receipt.print-format-A4 #printable-settings-test-receipt {
     width: 100% !important;
     max-width: 190mm !important;
     padding: 0 !important;
@@ -160,7 +269,8 @@
     line-height: 1.45 !important;
   }
 
-  #app-print-root.print-variant-receipt.print-format-A4 #printable-receipt h2 {
+  #app-print-root.print-variant-receipt.print-format-A4 #printable-receipt h2,
+  #app-print-root.print-variant-receipt.print-format-A4 #printable-settings-test-receipt h2 {
     font-size: 20px !important;
   }
 

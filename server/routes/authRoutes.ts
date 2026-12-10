@@ -58,10 +58,16 @@ authRouter.post('/login', async (req: AuthRequest, res: Response) => {
     }
 
     if (!isPlatformAdmin) {
-      const store = await StoreRepo.getStore(user.storeId);
-      if (store && store.status === 'suspended') {
+      const store = user.storeId ? await StoreRepo.getStore(user.storeId) : null;
+      if (!store) {
         return res.status(403).json({
-          error: 'Your store account has been suspended. Please contact support.',
+          error: 'Store account not found or no longer active.',
+          code: 'STORE_NOT_FOUND',
+        });
+      }
+      if (store.status === 'suspended') {
+        return res.status(403).json({
+          error: store.suspendReason || 'Your store account has been suspended. Please contact support.',
           code: 'ACCOUNT_SUSPENDED',
         });
       }
@@ -358,6 +364,13 @@ authRouter.put(
         existing.role === 'SuperAdmin' ||
         (store && (store.ownerId === targetId || store.phone === existing.phone));
 
+      if (status !== undefined && !['active', 'suspended', 'inactive'].includes(status)) {
+        return res.status(400).json({ error: 'Invalid status. Allowed values: active, suspended, inactive.' });
+      }
+      if (targetId === req.user!._id && status && status !== 'active') {
+        return res.status(400).json({ error: 'You cannot suspend your own account.' });
+      }
+
       const updates: any = {};
       if (name) updates.name = name.trim();
       if (role && !isOwner) updates.role = role;
@@ -392,7 +405,7 @@ authRouter.put(
         details: `Updated staff "${updated.name}" (${updated.role}) in store ${storeId}`,
       });
 
-      if (status && status !== existing.status) {
+      if (status && !isOwner && status !== existing.status) {
         if (status === 'active') {
           emitUserActivated(targetId, storeId);
         } else {
@@ -410,7 +423,7 @@ authRouter.put(
         });
       }
 
-      cache.invalidateUsers(storeId);
+      cache.invalidateUsers(storeId, targetId);
       const { passwordHash: _, pinHash: __, ...safeUser } = updated;
       return res.json({ success: true, user: safeUser });
     } catch {

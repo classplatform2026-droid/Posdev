@@ -229,6 +229,7 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({ onGoToLogin }) => 
   const initialTrackedRef = useRef<boolean>(false);
   const engagedSentRef = useRef<boolean>(false);
   const lastExitBeaconMsRef = useRef<number>(0);
+  const lastExitStateRef = useRef<{ duration: number; scroll: number; plan: string } | null>(null);
   const preferredPlanRef = useRef<'free' | 'standard'>(preferredPlan);
 
   useEffect(() => {
@@ -324,11 +325,24 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({ onGoToLogin }) => 
     const flushExit = () => {
       const now = Date.now();
       if (now - lastExitBeaconMsRef.current < 400) return;
-      lastExitBeaconMsRef.current = now;
       computeScrollPercent();
+      const durationSeconds = Math.max(0, Math.round((now - sessionStartMsRef.current) / 1000));
+      const scrollPercent = Math.max(0, Math.min(100, Math.round(maxScrollRef.current)));
+      const currentPlan = preferredPlanRef.current;
+      const prev = lastExitStateRef.current;
+      if (
+        prev &&
+        durationSeconds - prev.duration < 2 &&
+        scrollPercent <= prev.scroll &&
+        currentPlan === prev.plan
+      ) {
+        return;
+      }
+      lastExitBeaconMsRef.current = now;
+      lastExitStateRef.current = { duration: durationSeconds, scroll: scrollPercent, plan: currentPlan };
       sendVisitorTrack('page_exit', {
         useBeacon: true,
-        planInterest: preferredPlanRef.current,
+        planInterest: currentPlan,
       });
     };
 

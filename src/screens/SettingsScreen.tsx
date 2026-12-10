@@ -41,6 +41,7 @@ import {
 import { parseRoute, getStorePath, navigateToUrl, SettingsSubTab } from '../utils/router';
 import { subscribeToRealtimeEvent } from '../services/socket';
 import { LocalBackupPanel } from '../components/LocalBackupPanel';
+import { printDomElement } from '../utils/printElement';
 
 interface SupportMessage {
   id: string;
@@ -1133,11 +1134,30 @@ export const SettingsScreen: React.FC = () => {
 
           {/* Section 3: রসিদ প্রিন্টার */}
           <div className="pt-5 border-t border-slate-100 space-y-3.5">
-            <div>
-              <h2 className="text-sm sm:text-base font-bold text-slate-900">রসিদ প্রিন্টারের মাপ</h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                ক্যাশমেমো প্রিন্ট করার জন্য থার্মাল রোল বা A4 কাগজের মাপ বেছে নিন
-              </p>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm sm:text-base font-bold text-slate-900">রসিদ প্রিন্টারের মাপ</h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  ক্যাশমেমো প্রিন্ট করার জন্য থার্মাল রোল বা A4 কাগজের মাপ বেছে নিন
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const fmt = (printerSize || '80mm') as '58mm' | '80mm' | 'A4';
+                  printDomElement('printable-settings-test-receipt', {
+                    pageSize: fmt,
+                    margin: fmt === '58mm' ? '1.5mm' : fmt === '80mm' ? '2.5mm' : '10mm',
+                    variantClassName: `print-variant-receipt print-format-${fmt}`,
+                    title: `Test Print (${fmt}) — ${storeName || storeInfo.name}`,
+                    fileName: `test-print-${fmt}`,
+                  });
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors cursor-pointer self-start sm:self-auto shrink-0"
+              >
+                <Printer className="w-3.5 h-3.5 text-blue-600" />
+                <span>টেস্ট প্রিন্ট ({printerSize})</span>
+              </button>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1180,6 +1200,33 @@ export const SettingsScreen: React.FC = () => {
                   </button>
                 );
               })}
+            </div>
+
+            {/* Hidden Test Print Template */}
+            <div id="printable-settings-test-receipt" className="hidden text-slate-900 bg-white">
+              <div className="text-center pb-2 mb-2 border-b border-dashed border-slate-300">
+                <h2 className="font-bold text-base">{storeName || storeInfo.name}</h2>
+                {branch && <p className="text-[11px] text-slate-600">{branch}</p>}
+                {address && <p className="text-[10px] text-slate-500">{address}</p>}
+                <p className="text-[10px] font-mono mt-1">TEST PRINT • {printerSize}</p>
+              </div>
+              <div className="space-y-1 text-xs border-b border-dashed border-slate-300 pb-2 mb-2">
+                <div className="flex justify-between">
+                  <span>নমুনা পণ্য ১ x 2</span>
+                  <span className="font-mono font-bold">{currency || storeInfo.currency} 200</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>নমুনা পণ্য ২ x 1</span>
+                  <span className="font-mono font-bold">{currency || storeInfo.currency} 150</span>
+                </div>
+              </div>
+              <div className="flex justify-between font-bold text-sm pb-2 border-b border-dashed border-slate-300">
+                <span>মোট বিল</span>
+                <span className="font-mono receipt-total">{currency || storeInfo.currency} 350</span>
+              </div>
+              <p className="text-center text-[10px] text-slate-500 pt-2">
+                {receiptFooter || 'ধন্যবাদ! প্রিন্টার সঠিকভাবে কাজ করছে।'}
+              </p>
             </div>
           </div>
 
