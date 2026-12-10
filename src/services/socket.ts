@@ -131,6 +131,14 @@ export function connectSocket(token: string) {
     notifyListeners('ADMIN_NOTICE', data);
   });
 
+  socket.on('ACCOUNT_REQUEST_CREATED', (data: any) => {
+    notifyListeners('ACCOUNT_REQUEST_CREATED', data);
+  });
+
+  socket.on('ACCOUNT_REQUEST_UPDATED', (data: any) => {
+    notifyListeners('ACCOUNT_REQUEST_UPDATED', data);
+  });
+
   socket.on('SCANNER_BARCODE_RECEIVED', (data: any) => {
     notifyListeners('SCANNER_BARCODE_RECEIVED', data);
   });

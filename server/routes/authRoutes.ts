@@ -32,10 +32,14 @@ authRouter.post('/login', async (req: AuthRequest, res: Response) => {
       });
     }
 
-    const { number, phone, identifier: rawIdentifier, email, password } = req.body;
-    const identifier = (number || phone || rawIdentifier || email || '').toString().trim();
+    const { number, phone, identifier: rawIdentifier, email, password } = req.body || {};
+    const candidateId = [number, phone, rawIdentifier, email].find(
+      (v) => typeof v === 'string' && v.trim().length > 0
+    );
+    const identifier = typeof candidateId === 'string' ? candidateId.trim() : '';
+    const secret = typeof password === 'string' ? password : '';
 
-    if (!identifier || !password) {
+    if (!identifier || !secret) {
       return res.status(400).json({ error: 'Please enter both mobile number and password.' });
     }
 

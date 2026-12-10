@@ -13,9 +13,15 @@ import {
   Pencil,
   Check,
   X,
+  WifiOff,
 } from 'lucide-react';
 import { usePos } from '../context/PosContext';
-import { api } from '../services/api';
+import { api, isLikelyNetworkError } from '../services/api';
+import {
+  cacheProfitAnalyticsLocally,
+  getLocallyCachedProfitAnalytics,
+} from '../services/offlineQueue';
+import { buildOfflineProfitAnalyticsReport } from '../utils/offlineProfitAnalytics';
 import {
   computeAutoWidths,
   downloadXlsxWorkbook,
@@ -90,6 +96,7 @@ export const ProfitAnalyticsScreen: React.FC = () => {
     products,
     updateProduct,
     setSelectedSaleForReceipt,
+    isOnline,
   } = usePos();
 
   const hasStandardAccess = canUseFeature('profit_analytics');
@@ -116,6 +123,7 @@ export const ProfitAnalyticsScreen: React.FC = () => {
   const [serverLocked, setServerLocked] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [isOfflineReport, setIsOfflineReport] = useState<boolean>(false);
   const [hoveredChartIdx, setHoveredChartIdx] = useState<number | null>(null);
 
   const [activeTab, setActiveTab] = useState<BreakdownTab>('products');
@@ -134,18 +142,73 @@ export const ProfitAnalyticsScreen: React.FC = () => {
   const [savingCost, setSavingCost] = useState<boolean>(false);
   const [costFeedback, setCostFeedback] = useState<string | null>(null);
 
+  const storeScope = storeInfo?.id || 'default';
+  const profitCacheKey =
+    preset === 'custom' ? `custom_${appliedCustom.start}_${appliedCustom.end}` : preset;
+
+  const applyLocalOfflineReport = useCallback(() => {
+    const localReport = buildOfflineProfitAnalyticsReport({
+      sales,
+      products,
+      storeInfo,
+      preset,
+      startDate: appliedCustom.start,
+      endDate: appliedCustom.end,
+      planId: subscriptionSnapshot?.planId,
+      planName: subscriptionSnapshot?.planName,
+      retentionDays: subscriptionSnapshot?.retentionDays,
+    });
+    const cached = getLocallyCachedProfitAnalytics(profitCacheKey, storeScope);
+    const chosen =
+      localReport.kpis.completedOrders === 0 &&
+      localReport.discountAndRefundImpact.refundedOrdersCount === 0 &&
+      cached &&
+      (cached.kpis.completedOrders > 0 || cached.discountAndRefundImpact.refundedOrdersCount > 0)
+        ? cached
+        : localReport;
+
+    setReport(chosen);
+    setIsOfflineReport(true);
+    setErrorMsg(null);
+    setHoveredChartIdx(null);
+    if ((preset === 'year' || preset === 'all') && chosen.trendSeries.monthly.length > 1) {
+      setGranularity('monthly');
+    } else if (preset !== 'year' && preset !== 'all') {
+      setGranularity('daily');
+    }
+  }, [
+    sales,
+    products,
+    storeInfo,
+    preset,
+    appliedCustom.start,
+    appliedCustom.end,
+    subscriptionSnapshot?.planId,
+    subscriptionSnapshot?.planName,
+    subscriptionSnapshot?.retentionDays,
+    profitCacheKey,
+    storeScope,
+  ]);
+
   const fetchReport = useCallback(async () => {
     if (!hasStandardAccess) {
       setServerLocked(true);
       setReport(null);
+      setIsOfflineReport(false);
+      setLoading(false);
+      return;
+    }
+
+    setErrorMsg(null);
+    setServerLocked(false);
+
+    if (!isOnline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+      applyLocalOfflineReport();
       setLoading(false);
       return;
     }
 
     setLoading(true);
-    setErrorMsg(null);
-    setServerLocked(false);
-
     try {
       const data = await api.getProfitAnalytics(
         preset === 'custom'
@@ -153,6 +216,8 @@ export const ProfitAnalyticsScreen: React.FC = () => {
           : { preset }
       );
       setReport(data);
+      setIsOfflineReport(false);
+      cacheProfitAnalyticsLocally(profitCacheKey, data, storeScope);
       setHoveredChartIdx(null);
       if ((preset === 'year' || preset === 'all') && data.trendSeries.monthly.length > 1) {
         setGranularity('monthly');
@@ -163,17 +228,29 @@ export const ProfitAnalyticsScreen: React.FC = () => {
       if (err?.code === 'FEATURE_LOCKED' || err?.status === 403) {
         setServerLocked(true);
         setReport(null);
+        setIsOfflineReport(false);
+      } else if (isLikelyNetworkError(err)) {
+        applyLocalOfflineReport();
       } else {
         setErrorMsg(err?.message || 'লাভ-ক্ষতির তথ্য লোড করা যায়নি।');
       }
     } finally {
       setLoading(false);
     }
-  }, [hasStandardAccess, preset, appliedCustom.start, appliedCustom.end]);
+  }, [
+    hasStandardAccess,
+    isOnline,
+    preset,
+    appliedCustom.start,
+    appliedCustom.end,
+    profitCacheKey,
+    storeScope,
+    applyLocalOfflineReport,
+  ]);
 
   useEffect(() => {
     fetchReport();
-  }, [fetchReport, sales.length, products.length, subscriptionSnapshot?.planId]);
+  }, [fetchReport, sales, products, subscriptionSnapshot?.planId]);
 
   const isLocked = !hasStandardAccess || serverLocked;
   const currency = report?.currency || storeInfo.currency || '৳';
@@ -1224,6 +1301,12 @@ export const ProfitAnalyticsScreen: React.FC = () => {
             </span>
           ) : (
             <span className="text-xs text-slate-400">লোড হচ্ছে...</span>
+          )}
+          {isOfflineReport && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-semibold">
+              <WifiOff className="w-3 h-3 text-amber-600" />
+              <span>অফলাইন লোকাল হিসাব</span>
+            </span>
           )}
         </div>
 

@@ -53,6 +53,12 @@ import {
   getOfflineSalesQueue,
   saveOfflineAuthProfile,
   verifyOfflineAuthCredentials,
+  updateOfflineAuthProfileUser,
+  updateOfflineAuthProfileCredentials,
+  hasOfflineAuthProfiles,
+  normalizeBdPhoneClient,
+  cacheStaffUsersLocally,
+  getLocallyCachedStaffUsers,
 } from '../services/offlineQueue';
 import { syncEngine, SyncState, BlockedSyncItem } from '../services/syncEngine';
 import {
@@ -234,7 +240,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [products, setProducts] = useState<Product[]>(() => getLocallyCachedProducts() || []);
   const [sales, setSales] = useState<Sale[]>(() => mergeQueuedSalesWithList(getLocallyCachedSales() || []));
   const [storeInfo, setStoreInfo] = useState<StoreInfo>(() => getLocallyCachedStoreInfo() || INITIAL_STORE_INFO);
-  const [staffUsers, setStaffUsers] = useState<StaffUser[]>([]);
+  const [staffUsers, setStaffUsers] = useState<StaffUser[]>(() => getLocallyCachedStaffUsers() || []);
   const [categories, setCategories] = useState<string[]>(() => getLocallyCachedCategories() || []);
 
   // Realtime offline/online sync state
@@ -264,9 +270,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!token) return null;
       const saved = localStorage.getItem('shoppos_current_user');
       if (!saved) return null;
-      const parsed = JSON.parse(saved) as StaffUser;
-      setActiveOfflineScope(parsed.storeId || parsed.id);
-      return parsed;
+      return JSON.parse(saved) as StaffUser;
     } catch {
       return null;
     }
@@ -406,6 +410,29 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return;
       }
 
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        const cachedStore = getLocallyCachedStoreInfo(activeScope);
+        if (cachedStore) {
+          setStoreInfo(cachedStore);
+          setSubscriptionExpired(cachedStore.subscription?.status === 'expired');
+        }
+        const cachedCats = getLocallyCachedCategories(activeScope);
+        if (cachedCats && cachedCats.length > 0) setCategories(cachedCats);
+        const cachedProds = getLocallyCachedProducts(activeScope);
+        if (cachedProds) setProducts(cachedProds);
+        const cachedSales = getLocallyCachedSales(activeScope) || [];
+        setSales(mergeQueuedSalesWithList(cachedSales, activeScope));
+        const cachedStaff = getLocallyCachedStaffUsers(activeScope);
+        if (cachedStaff) setStaffUsers(cachedStaff);
+        const cachedCusts = getLocallyCachedCustomers(activeScope);
+        if (cachedCusts) setCustomers(cachedCusts);
+        const cachedSub = getLocallyCachedSubscription(activeScope);
+        if (cachedSub) setSubscriptionSnapshot(cachedSub);
+        const cachedSum = getLocallyCachedAnalyticsSummary(activeScope);
+        if (cachedSum) setAnalyticsSummary(cachedSum);
+        return;
+      }
+
       await Promise.allSettled([
         api.getStore().then((res) => {
           if (res && res.store) {
@@ -476,6 +503,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             };
             setActiveOfflineScope(normalizedUser.storeId || normalizedUser.id);
             setCurrentUser(normalizedUser);
+            updateOfflineAuthProfileUser(normalizedUser);
             try {
               localStorage.setItem('shoppos_current_user', JSON.stringify(normalizedUser));
             } catch {}
@@ -490,7 +518,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         api.getUsers().then((res) => {
           if (res.users) {
-            setStaffUsers(res.users.map((u) => ({
+            const normalizedStaff: StaffUser[] = res.users.map((u) => ({
               id: u._id,
               storeId: u.storeId,
               name: u.name,
@@ -502,9 +530,15 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               status: u.status,
               phone: u.phone,
               lastLogin: u.lastLogin,
-            })));
+            }));
+            setStaffUsers(normalizedStaff);
+            cacheStaffUsersLocally(normalizedStaff, activeScope);
           }
-        }).catch((err) => console.warn('[MongoDB] Staff users notice:', err.message)),
+        }).catch((err) => {
+          console.warn('[Offline Fallback] Staff users notice, loading from cache:', err.message);
+          const cachedStaff = getLocallyCachedStaffUsers(activeScope);
+          if (cachedStaff) setStaffUsers(cachedStaff);
+        }),
 
         api.getCustomers().then((res) => {
           if (res.customers) {
@@ -580,8 +614,33 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   useEffect(() => {
+    if (currentUser) {
+      setActiveOfflineScope(currentUser.storeId || currentUser.id);
+    }
+  }, [currentUser?.storeId, currentUser?.id]);
+
+  useEffect(() => {
     fetchAllData();
   }, [fetchAllData]);
+
+  const wasOnlineRef = useRef<boolean>(syncState.isOnline);
+  useEffect(() => {
+    const transitionedOnline = !wasOnlineRef.current && syncState.isOnline;
+    wasOnlineRef.current = syncState.isOnline;
+    if (!syncState.isOnline || !currentUser) return;
+
+    const token = getStoredToken();
+    if (token && !isSocketConnected()) {
+      connectSocket(token);
+      if (transitionedOnline) {
+        invalidateClientCache();
+        fetchAllData();
+      }
+    } else if (transitionedOnline) {
+      invalidateClientCache();
+      fetchAllData();
+    }
+  }, [syncState.isOnline, currentUser?.id, fetchAllData]);
 
   useEffect(() => {
     const token = getStoredToken();
@@ -752,9 +811,12 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return currentUser.permissions?.includes(permission) ?? false;
   };
 
+  const getOfflineScope = () => currentUser?.storeId || storeInfo?.id || getActiveOfflineScope();
+  const isCurrentlyOffline = () => !syncState.isOnline || (typeof navigator !== 'undefined' && !navigator.onLine);
+
   const completeSale = async (customerInfo?: { name?: string; phone?: string }): Promise<Sale | null> => {
     if (cart.length === 0) return null;
-    const isDigital = paymentMethod === 'bKash' || paymentMethod === 'Nagad';
+    const isDigital = paymentMethod === 'bKash' || paymentMethod === 'Nagad' || paymentMethod === 'Card';
     const isDue = paymentMethod === 'Due';
     const receivedNum = isDigital
       ? cartTotal
@@ -833,8 +895,15 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const dueAmt = salePayload.paymentMethod === 'Due' ? salePayload.total : (salePayload.total - (salePayload.amountReceived || 0));
         if (dueAmt > 0 && (salePayload.customerPhone || salePayload.customerName)) {
           setCustomers((prev) => {
-            const phone = (salePayload.customerPhone || '').trim();
-            const existing = prev.find((c) => phone && c.phone === phone);
+            const rawPhone = (salePayload.customerPhone || '').trim();
+            const normPhone = normalizeBdPhoneClient(rawPhone);
+            const cleanName = (salePayload.customerName || '').trim();
+            const existing = prev.find((c) => {
+              if (normPhone && normalizeBdPhoneClient(c.phone) === normPhone) return true;
+              if (rawPhone && c.phone === rawPhone) return true;
+              if (!normPhone && cleanName && c.name.trim().toLowerCase() === cleanName.toLowerCase()) return true;
+              return false;
+            });
             const now = new Date().toISOString();
             const txId = `tx_off_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
             if (existing) {
@@ -860,8 +929,8 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               const newCustId = `cust_off_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
               const newCust: Customer = {
                 id: newCustId,
-                name: salePayload.customerName || 'Customer',
-                phone: phone || 'N/A',
+                name: cleanName || 'Customer',
+                phone: normPhone || rawPhone || '',
                 totalDue: dueAmt,
                 totalPaid: 0,
                 createdAt: now,
@@ -943,72 +1012,161 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const addProduct = async (newProdData: Omit<Product, 'id'>) => {
+    const activeScope = getOfflineScope();
+    const saveOfflineProduct = () => {
+      const skuClean = (newProdData.sku || '').trim().toLowerCase();
+      const barcodeClean = (newProdData.barcode || '').trim().toLowerCase();
+      if (skuClean && products.some((p) => (p.sku || '').trim().toLowerCase() === skuClean)) {
+        throw new Error(`এই SKU ("${newProdData.sku}") ইতোমধ্যে অন্য পণ্যে ব্যবহৃত হয়েছে।`);
+      }
+      if (barcodeClean && products.some((p) => (p.barcode || '').trim().toLowerCase() === barcodeClean)) {
+        throw new Error(`এই বারকোড ("${newProdData.barcode}") ইতোমধ্যে অন্য পণ্যে ব্যবহৃত হয়েছে।`);
+      }
+      const tempId = `prod_off_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const localProd: Product = {
+        ...newProdData,
+        id: tempId,
+        storeId: activeScope !== 'default' ? activeScope : undefined,
+      };
+      setProducts((prev) => {
+        const next = [localProd, ...prev];
+        cacheProductsLocally(next, activeScope);
+        return next;
+      });
+      queueOfflineOperation(
+        'product_create',
+        { tempProductId: tempId, product: newProdData },
+        activeScope
+      );
+      scheduleAutoBackup();
+    };
+
+    if (isCurrentlyOffline()) {
+      saveOfflineProduct();
+      return;
+    }
+
     try {
       const res = await api.createProduct(newProdData);
       setProducts((prev) => {
         const next = [res.product, ...prev];
-        cacheProductsLocally(next);
+        cacheProductsLocally(next, activeScope);
         return next;
       });
       refreshSubscription();
       scheduleAutoBackup();
     } catch (err: any) {
+      if (isLikelyNetworkError(err)) {
+        saveOfflineProduct();
+        return;
+      }
       console.error('Failed to create product:', err);
       throw err;
     }
   };
 
   const updateProduct = async (id: string, updates: Partial<Product>) => {
+    const activeScope = getOfflineScope();
+    const saveOfflineProductUpdate = () => {
+      setProducts((prev) => {
+        const next = prev.map((p) => (p.id === id ? { ...p, ...updates } : p));
+        cacheProductsLocally(next, activeScope);
+        return next;
+      });
+      queueOfflineOperation('product_update', { productId: id, updates }, activeScope);
+      scheduleAutoBackup();
+    };
+
+    if (isCurrentlyOffline()) {
+      saveOfflineProductUpdate();
+      return;
+    }
+
     try {
       const res = await api.updateProduct(id, updates);
       setProducts((prev) => {
         const next = prev.map((p) => (p.id === id ? res.product : p));
-        cacheProductsLocally(next);
+        cacheProductsLocally(next, activeScope);
         return next;
       });
       scheduleAutoBackup();
     } catch (err: any) {
+      if (isLikelyNetworkError(err)) {
+        saveOfflineProductUpdate();
+        return;
+      }
       console.error('Failed to update product:', err);
       throw err;
     }
   };
 
   const deleteProduct = async (id: string) => {
+    const activeScope = getOfflineScope();
+    const saveOfflineProductDelete = () => {
+      setProducts((prev) => {
+        const next = prev.filter((p) => p.id !== id);
+        cacheProductsLocally(next, activeScope);
+        return next;
+      });
+      removeFromCart(id);
+      queueOfflineOperation('product_delete', { productId: id }, activeScope);
+      scheduleAutoBackup();
+    };
+
+    if (isCurrentlyOffline()) {
+      saveOfflineProductDelete();
+      return;
+    }
+
     try {
       await api.deleteProduct(id);
       setProducts((prev) => {
         const next = prev.filter((p) => p.id !== id);
-        cacheProductsLocally(next);
+        cacheProductsLocally(next, activeScope);
         return next;
       });
       removeFromCart(id);
       refreshSubscription();
       scheduleAutoBackup();
     } catch (err: any) {
+      if (isLikelyNetworkError(err)) {
+        saveOfflineProductDelete();
+        return;
+      }
       console.error('Failed to delete product on server:', err);
       throw err;
     }
   };
 
   const adjustStock = async (id: string, newStock: number) => {
+    const activeScope = getOfflineScope();
     const safeStock = Math.max(0, newStock);
+    const saveOfflineStock = () => {
+      setProducts((prev) => {
+        const next = prev.map((p) => (p.id === id ? { ...p, stock: safeStock } : p));
+        cacheProductsLocally(next, activeScope);
+        return next;
+      });
+      queueOfflineOperation('stock_adjust', { productId: id, stock: safeStock }, activeScope);
+      scheduleAutoBackup();
+    };
+
+    if (isCurrentlyOffline()) {
+      saveOfflineStock();
+      return;
+    }
+
     try {
       const res = await api.adjustStock(id, safeStock);
       setProducts((prev) => {
         const next = prev.map((p) => (p.id === id ? res.product : p));
-        cacheProductsLocally(next);
+        cacheProductsLocally(next, activeScope);
         return next;
       });
       scheduleAutoBackup();
     } catch (err: any) {
       if (isLikelyNetworkError(err)) {
-        setProducts((prev) => {
-          const next = prev.map((p) => (p.id === id ? { ...p, stock: safeStock } : p));
-          cacheProductsLocally(next);
-          return next;
-        });
-        queueOfflineOperation('stock_adjust', { productId: id, stock: safeStock });
-        scheduleAutoBackup();
+        saveOfflineStock();
         return;
       }
       throw err;
@@ -1018,60 +1176,114 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const addCategory = async (name: string): Promise<string> => {
     const trimmed = name.trim();
     if (!trimmed) return '';
+    const activeScope = getOfflineScope();
+    const saveOfflineCat = () => {
+      setCategories((prev) => {
+        const next = prev.includes(trimmed) ? prev : [...prev, trimmed];
+        cacheCategoriesLocally(next, activeScope);
+        return next;
+      });
+      queueOfflineOperation('category_create', { name: trimmed }, activeScope);
+      scheduleAutoBackup();
+      return trimmed;
+    };
+
+    if (isCurrentlyOffline()) {
+      return saveOfflineCat();
+    }
+
     try {
       const res = await api.createCategory(trimmed);
       setCategories((prev) => {
         const next = prev.includes(res.category) ? prev : [...prev, res.category];
-        cacheCategoriesLocally(next);
+        cacheCategoriesLocally(next, activeScope);
         return next;
       });
       scheduleAutoBackup();
       return res.category;
     } catch (err: any) {
       if (isLikelyNetworkError(err)) {
-        setCategories((prev) => {
-          const next = prev.includes(trimmed) ? prev : [...prev, trimmed];
-          cacheCategoriesLocally(next);
-          return next;
-        });
-        scheduleAutoBackup();
-        return trimmed;
+        return saveOfflineCat();
       }
       throw err;
     }
   };
 
   const deleteCategory = async (name: string): Promise<void> => {
+    const activeScope = getOfflineScope();
+    const saveOfflineCatDelete = () => {
+      setCategories((prev) => {
+        const next = prev.filter((c) => c !== name);
+        cacheCategoriesLocally(next, activeScope);
+        return next;
+      });
+      setProducts((prev) => {
+        const next = prev.map((p) =>
+          p.category.toLowerCase() === name.toLowerCase() ? { ...p, category: 'Grocery' } : p
+        );
+        cacheProductsLocally(next, activeScope);
+        return next;
+      });
+      queueOfflineOperation('category_delete', { name }, activeScope);
+      scheduleAutoBackup();
+    };
+
+    if (isCurrentlyOffline()) {
+      saveOfflineCatDelete();
+      return;
+    }
+
     try {
       await api.deleteCategory(name);
       setCategories((prev) => {
         const next = prev.filter((c) => c !== name);
-        cacheCategoriesLocally(next);
+        cacheCategoriesLocally(next, activeScope);
+        return next;
+      });
+      setProducts((prev) => {
+        const next = prev.map((p) =>
+          p.category.toLowerCase() === name.toLowerCase() ? { ...p, category: 'Grocery' } : p
+        );
+        cacheProductsLocally(next, activeScope);
         return next;
       });
       scheduleAutoBackup();
     } catch (err: any) {
+      if (isLikelyNetworkError(err)) {
+        saveOfflineCatDelete();
+        return;
+      }
       console.error('Failed to delete category on server:', err);
       throw new Error(err?.message || 'Failed to delete category from server.');
     }
   };
 
   const updateStoreInfo = async (updates: Partial<StoreInfo>) => {
+    const activeScope = getOfflineScope();
+    const saveOfflineStore = () => {
+      setStoreInfo((prev) => {
+        const next = { ...prev, ...updates };
+        cacheStoreInfoLocally(next, activeScope);
+        return next;
+      });
+      queueOfflineOperation('store_update', { updates }, activeScope);
+      scheduleAutoBackup();
+    };
+
+    if (isCurrentlyOffline()) {
+      saveOfflineStore();
+      return;
+    }
+
     try {
       const res = await api.updateStore(updates);
       setStoreInfo(res.store);
-      cacheStoreInfoLocally(res.store);
+      cacheStoreInfoLocally(res.store, activeScope);
       refreshSubscription();
       scheduleAutoBackup();
     } catch (err: any) {
       if (isLikelyNetworkError(err)) {
-        setStoreInfo((prev) => {
-          const next = { ...prev, ...updates };
-          cacheStoreInfoLocally(next);
-          return next;
-        });
-        queueOfflineOperation('store_update', { updates });
-        scheduleAutoBackup();
+        saveOfflineStore();
         return;
       }
       throw err;
@@ -1079,11 +1291,12 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const refreshStoreInfo = async () => {
+    const activeScope = getOfflineScope();
     try {
       const res = await api.getStore();
       if (res && res.store) {
         setStoreInfo(res.store);
-        cacheStoreInfoLocally(res.store);
+        cacheStoreInfoLocally(res.store, activeScope);
         setSubscriptionExpired(res.store.subscription?.status === 'expired');
       }
     } catch (err: any) {
@@ -1092,24 +1305,110 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const fetchCustomers = useCallback(async () => {
+    const activeScope = currentUser?.storeId || storeInfo?.id || getActiveOfflineScope();
     try {
       const res = await api.getCustomers();
       if (res.customers) {
         setCustomers(res.customers);
-        cacheCustomersLocally(res.customers);
+        cacheCustomersLocally(res.customers, activeScope);
       }
     } catch {
-      const cached = getLocallyCachedCustomers();
+      const cached = getLocallyCachedCustomers(activeScope);
       if (cached) setCustomers(cached);
     }
-  }, []);
+  }, [currentUser?.storeId, storeInfo?.id]);
 
   const createCustomer = async (data: { name: string; phone: string; address?: string; initialDue?: number }): Promise<Customer> => {
+    const activeScope = getOfflineScope();
+    const saveOfflineCustomer = (): Customer => {
+      const cleanPhone = data.phone.trim();
+      const normPhone = normalizeBdPhoneClient(cleanPhone);
+      const cleanName = data.name.trim();
+      const dueAmt = Math.max(0, Number(data.initialDue) || 0);
+      const now = new Date().toISOString();
+      const existing = customers.find(
+        (c) => (normPhone && normalizeBdPhoneClient(c.phone) === normPhone) || (cleanPhone && c.phone === cleanPhone)
+      );
+      const tempId = existing?.id || `cust_off_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+
+      const localCust: Customer = existing
+        ? {
+            ...existing,
+            name: cleanName || existing.name,
+            address: data.address !== undefined ? data.address : existing.address,
+            totalDue: (existing.totalDue || 0) + dueAmt,
+            transactions:
+              dueAmt > 0
+                ? [
+                    {
+                      id: `tx_off_${Date.now()}`,
+                      customerId: existing.id,
+                      type: 'due',
+                      amount: dueAmt,
+                      balanceAfter: (existing.totalDue || 0) + dueAmt,
+                      date: now,
+                      note: 'পূর্বের বকেয়া (অফলাইন)',
+                    },
+                    ...(existing.transactions || []),
+                  ]
+                : existing.transactions,
+          }
+        : {
+            id: tempId,
+            name: cleanName,
+            phone: normPhone || cleanPhone,
+            address: data.address,
+            totalDue: dueAmt,
+            totalPaid: 0,
+            createdAt: now,
+            lastTransactionDate: dueAmt > 0 ? now : undefined,
+            transactions:
+              dueAmt > 0
+                ? [
+                    {
+                      id: `tx_off_${Date.now()}`,
+                      customerId: tempId,
+                      type: 'due',
+                      amount: dueAmt,
+                      balanceAfter: dueAmt,
+                      date: now,
+                      note: 'প্রারম্ভিক বকেয়া (অফলাইন)',
+                    },
+                  ]
+                : [],
+          };
+
+      setCustomers((prev) => {
+        const next = existing ? prev.map((c) => (c.id === existing.id ? localCust : c)) : [localCust, ...prev];
+        cacheCustomersLocally(next, activeScope);
+        return next;
+      });
+
+      queueOfflineOperation(
+        'customer_create',
+        {
+          name: cleanName,
+          phone: normPhone || cleanPhone,
+          address: data.address,
+          initialDue: dueAmt,
+          tempCustomerId: tempId,
+        },
+        activeScope
+      );
+
+      scheduleAutoBackup();
+      return localCust;
+    };
+
+    if (isCurrentlyOffline()) {
+      return saveOfflineCustomer();
+    }
+
     try {
       const res = await api.createCustomer(data);
       setCustomers((prev) => {
         const next = [res.customer, ...prev.filter((c) => c.id !== res.customer.id)];
-        cacheCustomersLocally(next);
+        cacheCustomersLocally(next, activeScope);
         return next;
       });
       refreshSubscription();
@@ -1117,71 +1416,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return res.customer;
     } catch (err: any) {
       if (isLikelyNetworkError(err)) {
-        const cleanPhone = data.phone.trim();
-        const cleanName = data.name.trim();
-        const dueAmt = Math.max(0, Number(data.initialDue) || 0);
-        const now = new Date().toISOString();
-        const existing = customers.find((c) => cleanPhone && c.phone === cleanPhone);
-        const tempId = existing?.id || `cust_off_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-
-        const localCust: Customer = existing
-          ? {
-              ...existing,
-              name: cleanName || existing.name,
-              address: data.address !== undefined ? data.address : existing.address,
-              totalDue: (existing.totalDue || 0) + dueAmt,
-              transactions: dueAmt > 0
-                ? [{
-                    id: `tx_off_${Date.now()}`,
-                    customerId: existing.id,
-                    type: 'due',
-                    amount: dueAmt,
-                    balanceAfter: (existing.totalDue || 0) + dueAmt,
-                    date: now,
-                    note: 'পূর্বের বকেয়া (অফলাইন)',
-                  }, ...(existing.transactions || [])]
-                : existing.transactions,
-            }
-          : {
-              id: tempId,
-              name: cleanName,
-              phone: cleanPhone,
-              address: data.address,
-              totalDue: dueAmt,
-              totalPaid: 0,
-              createdAt: now,
-              lastTransactionDate: dueAmt > 0 ? now : undefined,
-              transactions: dueAmt > 0
-                ? [{
-                    id: `tx_off_${Date.now()}`,
-                    customerId: tempId,
-                    type: 'due',
-                    amount: dueAmt,
-                    balanceAfter: dueAmt,
-                    date: now,
-                    note: 'প্রারম্ভিক বকেয়া (অফলাইন)',
-                  }]
-                : [],
-            };
-
-        setCustomers((prev) => {
-          const next = existing
-            ? prev.map((c) => (c.id === existing.id ? localCust : c))
-            : [localCust, ...prev];
-          cacheCustomersLocally(next);
-          return next;
-        });
-
-        queueOfflineOperation('customer_create', {
-          name: cleanName,
-          phone: cleanPhone,
-          address: data.address,
-          initialDue: dueAmt,
-          tempCustomerId: tempId,
-        });
-
-        scheduleAutoBackup();
-        return localCust;
+        return saveOfflineCustomer();
       }
       throw err;
     }
@@ -1191,11 +1426,77 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     customerId: string,
     payload: { amount: number; paymentMethod?: string; note?: string }
   ): Promise<{ customer: Customer; transaction: CustomerTransaction }> => {
+    const activeScope = getOfflineScope();
+    const saveOfflinePayment = () => {
+      const amt = Math.max(0, Number(payload.amount) || 0);
+      if (amt <= 0) {
+        throw new Error('টাকার পরিমাণ শূন্যের চেয়ে বেশি হতে হবে।');
+      }
+      const target = customers.find((c) => c.id === customerId);
+      if (!target) {
+        throw new Error('কাস্টমার খুঁজে পাওয়া যায়নি।');
+      }
+      const currentDue = Number(target.totalDue) || 0;
+      if (currentDue <= 0) {
+        throw new Error('কাস্টমারের কোনো বকেয়া নেই।');
+      }
+      if (amt > currentDue + 0.01) {
+        throw new Error(`জমার পরিমাণ বকেয়ার (৳ ${currentDue}) চেয়ে বেশি হতে পারবে না।`);
+      }
+
+      const now = new Date().toISOString();
+      const newDue = Math.max(0, Math.round((currentDue - amt) * 100) / 100);
+      const newPaid = Math.round(((target.totalPaid || 0) + amt) * 100) / 100;
+      const createdTx: CustomerTransaction = {
+        id: `tx_off_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        customerId: target.id,
+        type: 'payment',
+        amount: amt,
+        balanceAfter: newDue,
+        date: now,
+        paymentMethod: payload.paymentMethod || 'Cash',
+        note: payload.note || 'বকেয়া টাকা জমা (অফলাইন)',
+      };
+      const updatedCust: Customer = {
+        ...target,
+        totalDue: newDue,
+        totalPaid: newPaid,
+        lastTransactionDate: now,
+        transactions: [createdTx, ...(target.transactions || [])],
+      };
+
+      setCustomers((prev) => {
+        const next = prev.map((c) => (c.id === customerId ? updatedCust : c));
+        cacheCustomersLocally(next, activeScope);
+        return next;
+      });
+      queueOfflineOperation(
+        'customer_payment',
+        {
+          customerId,
+          customerPhone: target.phone,
+          customerName: target.name,
+          amount: amt,
+          paymentMethod: payload.paymentMethod || 'Cash',
+          note: payload.note || 'বকেয়া টাকা জমা (অফলাইন)',
+          receivedBy: currentUser?.name || 'Staff',
+        },
+        activeScope
+      );
+      playBeep('success');
+      scheduleAutoBackup();
+      return { customer: updatedCust, transaction: createdTx };
+    };
+
+    if (isCurrentlyOffline()) {
+      return saveOfflinePayment();
+    }
+
     try {
       const res = await api.collectCustomerPayment(customerId, payload);
       setCustomers((prev) => {
         const next = prev.map((c) => (c.id === customerId ? res.customer : c));
-        cacheCustomersLocally(next);
+        cacheCustomersLocally(next, activeScope);
         return next;
       });
       playBeep('success');
@@ -1203,126 +1504,123 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return res;
     } catch (err: any) {
       if (isLikelyNetworkError(err)) {
-        const amt = Number(payload.amount);
-        const now = new Date().toISOString();
-        const target = customers.find((c) => c.id === customerId);
-        let updatedCust: Customer | null = null;
-        let createdTx: CustomerTransaction | null = null;
-        setCustomers((prev) => {
-          const next = prev.map((c) => {
-            if (c.id === customerId) {
-              const newDue = Math.max(0, (c.totalDue || 0) - amt);
-              const newPaid = (c.totalPaid || 0) + amt;
-              createdTx = {
-                id: `tx_off_${Date.now()}`,
-                customerId: c.id,
-                type: 'payment',
-                amount: amt,
-                balanceAfter: newDue,
-                date: now,
-                paymentMethod: payload.paymentMethod || 'Cash',
-                note: payload.note || 'বকেয়া টাকা জমা (অফলাইন)',
-              };
-              updatedCust = {
-                ...c,
-                totalDue: newDue,
-                totalPaid: newPaid,
-                lastTransactionDate: now,
-                transactions: [createdTx, ...(c.transactions || [])],
-              };
-              return updatedCust;
-            }
-            return c;
-          });
-          cacheCustomersLocally(next);
-          return next;
-        });
-        queueOfflineOperation('customer_payment', {
-          customerId,
-          customerPhone: target?.phone,
-          customerName: target?.name,
-          amount: amt,
-          paymentMethod: payload.paymentMethod || 'Cash',
-          note: payload.note || 'বকেয়া টাকা জমা (অফলাইন)',
-          receivedBy: currentUser?.name || 'Staff',
-        });
-        playBeep('success');
-        if (updatedCust && createdTx) {
-          scheduleAutoBackup();
-          return { customer: updatedCust, transaction: createdTx };
-        }
+        return saveOfflinePayment();
       }
       throw err;
     }
   };
 
   const addCustomerDue = async (customerId: string, payload: { amount: number; note?: string }): Promise<Customer> => {
+    const activeScope = getOfflineScope();
+    const saveOfflineDue = (): Customer => {
+      const amt = Math.max(0, Number(payload.amount) || 0);
+      if (amt <= 0) {
+        throw new Error('বকেয়ার পরিমাণ শূন্যের চেয়ে বেশি হতে হবে।');
+      }
+      const target = customers.find((c) => c.id === customerId);
+      if (!target) {
+        throw new Error('কাস্টমার খুঁজে পাওয়া যায়নি।');
+      }
+      const now = new Date().toISOString();
+      const newDue = Math.round(((target.totalDue || 0) + amt) * 100) / 100;
+      const tx: CustomerTransaction = {
+        id: `tx_off_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        customerId: target.id,
+        type: 'due',
+        amount: amt,
+        balanceAfter: newDue,
+        date: now,
+        note: payload.note || 'ম্যানুয়াল বকেয়া যোগ (অফলাইন)',
+      };
+      const updatedCust: Customer = {
+        ...target,
+        totalDue: newDue,
+        lastTransactionDate: now,
+        transactions: [tx, ...(target.transactions || [])],
+      };
+
+      setCustomers((prev) => {
+        const next = prev.map((c) => (c.id === customerId ? updatedCust : c));
+        cacheCustomersLocally(next, activeScope);
+        return next;
+      });
+      queueOfflineOperation(
+        'customer_due',
+        {
+          customerId,
+          customerPhone: target.phone,
+          customerName: target.name,
+          amount: amt,
+          note: payload.note || 'ম্যানুয়াল বকেয়া যোগ (অফলাইন)',
+        },
+        activeScope
+      );
+      scheduleAutoBackup();
+      return updatedCust;
+    };
+
+    if (isCurrentlyOffline()) {
+      return saveOfflineDue();
+    }
+
     try {
       const res = await api.addCustomerDue(customerId, payload);
       setCustomers((prev) => {
         const next = prev.map((c) => (c.id === customerId ? res.customer : c));
-        cacheCustomersLocally(next);
+        cacheCustomersLocally(next, activeScope);
         return next;
       });
       scheduleAutoBackup();
       return res.customer;
     } catch (err: any) {
       if (isLikelyNetworkError(err)) {
-        const amt = Math.max(0, Number(payload.amount) || 0);
-        const now = new Date().toISOString();
-        const target = customers.find((c) => c.id === customerId);
-        let updatedCust: Customer | null = null;
-        setCustomers((prev) => {
-          const next = prev.map((c) => {
-            if (c.id === customerId) {
-              const newDue = (c.totalDue || 0) + amt;
-              const tx: CustomerTransaction = {
-                id: `tx_off_${Date.now()}`,
-                customerId: c.id,
-                type: 'due',
-                amount: amt,
-                balanceAfter: newDue,
-                date: now,
-                note: payload.note || 'ম্যানুয়াল বকেয়া যোগ (অফলাইন)',
-              };
-              updatedCust = {
-                ...c,
-                totalDue: newDue,
-                lastTransactionDate: now,
-                transactions: [tx, ...(c.transactions || [])],
-              };
-              return updatedCust;
-            }
-            return c;
-          });
-          cacheCustomersLocally(next);
-          return next;
-        });
-        if (updatedCust) {
-          queueOfflineOperation('customer_due', {
-            customerId,
-            customerPhone: target?.phone,
-            customerName: target?.name,
-            amount: amt,
-            note: payload.note || 'ম্যানুয়াল বকেয়া যোগ (অফলাইন)',
-          });
-          scheduleAutoBackup();
-          return updatedCust;
-        }
+        return saveOfflineDue();
       }
       throw err;
     }
   };
 
   const deleteCustomer = async (customerId: string): Promise<void> => {
-    await api.deleteCustomer(customerId);
-    setCustomers((prev) => {
-      const next = prev.filter((c) => c.id !== customerId);
-      cacheCustomersLocally(next);
-      return next;
-    });
-    refreshSubscription();
-    scheduleAutoBackup();
+    const activeScope = getOfflineScope();
+    const saveOfflineCustomerDelete = () => {
+      const target = customers.find((c) => c.id === customerId);
+      if (target && (target.totalDue || 0) > 0) {
+        throw new Error(`কাস্টমারের বকেয়া (৳ ${target.totalDue}) পরিশোধ না করা পর্যন্ত ডিলিট করা যাবে না।`);
+      }
+      setCustomers((prev) => {
+        const next = prev.filter((c) => c.id !== customerId);
+        cacheCustomersLocally(next, activeScope);
+        return next;
+      });
+      queueOfflineOperation(
+        'customer_delete',
+        { customerId, customerPhone: target?.phone },
+        activeScope
+      );
+      scheduleAutoBackup();
+    };
+
+    if (isCurrentlyOffline()) {
+      saveOfflineCustomerDelete();
+      return;
+    }
+
+    try {
+      await api.deleteCustomer(customerId);
+      setCustomers((prev) => {
+        const next = prev.filter((c) => c.id !== customerId);
+        cacheCustomersLocally(next, activeScope);
+        return next;
+      });
+      refreshSubscription();
+      scheduleAutoBackup();
+    } catch (err: any) {
+      if (isLikelyNetworkError(err)) {
+        saveOfflineCustomerDelete();
+        return;
+      }
+      throw err;
+    }
   };
 
   const isPageEnabled = useCallback(
@@ -1374,26 +1672,30 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const fetchStaffUsers = async () => {
+    const activeScope = getOfflineScope();
     try {
       const res = await api.getUsers();
       if (res.users) {
-        setStaffUsers(
-          res.users.map((u) => ({
-            id: u._id,
-            name: u.name,
-            email: u.email,
-            role: u.role,
-            avatarInitials: u.name.charAt(0).toUpperCase(),
-            pin: u.pin,
-            permissions: u.permissions,
-            status: u.status,
-            phone: u.phone,
-            lastLogin: u.lastLogin,
-          }))
-        );
+        const list: StaffUser[] = res.users.map((u) => ({
+          id: u._id,
+          storeId: u.storeId,
+          name: u.name,
+          email: u.email,
+          role: u.role,
+          avatarInitials: u.name.charAt(0).toUpperCase(),
+          pin: u.pin,
+          permissions: u.permissions,
+          status: u.status,
+          phone: u.phone,
+          lastLogin: u.lastLogin,
+        }));
+        setStaffUsers(list);
+        cacheStaffUsersLocally(list, activeScope);
       }
     } catch (err) {
-      console.warn('Could not fetch staff users', err);
+      console.warn('Could not fetch staff users, loading from cache:', err);
+      const cached = getLocallyCachedStaffUsers(activeScope);
+      if (cached) setStaffUsers(cached);
     }
   };
 
@@ -1460,8 +1762,64 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     password?: string;
     pin?: string;
   }): Promise<boolean> => {
+    setSuspendedAlertMessage(null);
+    setSessionNoticeMessage(null);
+
+    const attemptOfflineLogin = async (): Promise<boolean> => {
+      const inputPhone = (creds.number || creds.phone || creds.identifier || '').trim();
+      const secret = creds.password || creds.pin || '';
+      const verified = await verifyOfflineAuthCredentials(inputPhone, secret);
+      if (verified?.user) {
+        const scope = verified.user.storeId || verified.user.id;
+        if (verified.token) {
+          setStoredToken(verified.token);
+        }
+        try {
+          localStorage.setItem('shoppos_current_user', JSON.stringify(verified.user));
+        } catch {}
+        setActiveOfflineScope(scope);
+        setCurrentUser(verified.user);
+
+        // Immediately hydrate state from store-scoped local caches
+        const cachedProds = getLocallyCachedProducts(scope);
+        if (cachedProds) setProducts(cachedProds);
+        const cachedCusts = getLocallyCachedCustomers(scope);
+        if (cachedCusts) setCustomers(cachedCusts);
+        const cachedStore = getLocallyCachedStoreInfo(scope);
+        if (cachedStore) {
+          setStoreInfo(cachedStore);
+          setSubscriptionExpired(cachedStore.subscription?.status === 'expired');
+        }
+        const cachedCats = getLocallyCachedCategories(scope);
+        if (cachedCats) setCategories(cachedCats);
+        const cachedSales = getLocallyCachedSales(scope) || [];
+        setSales(mergeQueuedSalesWithList(cachedSales, scope));
+        const cachedSub = getLocallyCachedSubscription(scope);
+        if (cachedSub) setSubscriptionSnapshot(cachedSub);
+        const cachedSum = getLocallyCachedAnalyticsSummary(scope);
+        if (cachedSum) setAnalyticsSummary(cachedSum);
+        const cachedStaff = getLocallyCachedStaffUsers(scope);
+        if (cachedStaff) setStaffUsers(cachedStaff);
+        setIsLoading(false);
+        setIsInitialLoading(false);
+        return true;
+      }
+
+      if (!hasOfflineAuthProfiles()) {
+        throw new Error('এই ডিভাইসে এখনো কোনো অ্যাকাউন্ট অফলাইনের জন্য সংরক্ষিত নেই। প্রথমবার লগইন করতে ইন্টারনেট সংযোগ প্রয়োজন।');
+      }
+      throw new Error('অফলাইনে ভুল মোবাইল নম্বর বা পাসওয়ার্ড দেওয়া হয়েছে, অথবা এই অ্যাকাউন্টে পূর্বে এই ডিভাইসে লগইন করা হয়নি।');
+    };
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return await attemptOfflineLogin();
+    }
+
     try {
-      const data = await api.login(creds);
+      const data = await api.login(
+        creds,
+        !syncState.isOnline ? { timeoutMs: 5000 } : undefined
+      );
       const loggedUser: StaffUser = {
         id: data.user._id,
         storeId: data.user.storeId,
@@ -1485,6 +1843,9 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         password: creds.password || creds.pin,
       });
       loginUser(loggedUser);
+      try {
+        window.dispatchEvent(new CustomEvent('shoppos:network_online'));
+      } catch {}
       if (data.token) {
         connectSocket(data.token);
       }
@@ -1492,38 +1853,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return true;
     } catch (err: any) {
       if (isLikelyNetworkError(err)) {
-        const inputPhone = (creds.number || creds.phone || creds.identifier || '').trim();
-        const secret = creds.password || creds.pin || '';
-        const verified = await verifyOfflineAuthCredentials(inputPhone, secret);
-        if (verified?.user) {
-          console.log('[Offline Login] Verified offline credentials for', verified.user.name);
-          const scope = verified.user.storeId || verified.user.id;
-          setActiveOfflineScope(scope);
-          if (verified.token) {
-            setStoredToken(verified.token);
-          }
-          try {
-            localStorage.setItem('shoppos_current_user', JSON.stringify(verified.user));
-          } catch {}
-          setCurrentUser(verified.user);
-          // Immediately hydrate state from store-scoped local caches
-          const cachedProds = getLocallyCachedProducts(scope);
-          if (cachedProds) setProducts(cachedProds);
-          const cachedCusts = getLocallyCachedCustomers(scope);
-          if (cachedCusts) setCustomers(cachedCusts);
-          const cachedStore = getLocallyCachedStoreInfo(scope);
-          if (cachedStore) setStoreInfo(cachedStore);
-          const cachedCats = getLocallyCachedCategories(scope);
-          if (cachedCats) setCategories(cachedCats);
-          const cachedSales = getLocallyCachedSales(scope) || [];
-          setSales(mergeQueuedSalesWithList(cachedSales, scope));
-          const cachedSub = getLocallyCachedSubscription(scope);
-          if (cachedSub) setSubscriptionSnapshot(cachedSub);
-          const cachedSum = getLocallyCachedAnalyticsSummary(scope);
-          if (cachedSum) setAnalyticsSummary(cachedSum);
-          return true;
-        }
-        throw new Error('অফলাইনে ভুল মোবাইল নম্বর বা পাসওয়ার্ড দেওয়া হয়েছে, অথবা পূর্বে এই ডিভাইসে লগইন করা হয়নি।');
+        return await attemptOfflineLogin();
       }
       throw err;
     }
@@ -1573,29 +1903,76 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     currentPassword?: string;
     password?: string;
   }) => {
-    const res = await api.updateProfile(payload);
-    if (res?.user) {
+    const activeScope = getOfflineScope();
+    const saveOfflineProfile = () => {
+      if (payload.password || payload.currentPassword) {
+        throw new Error('অফলাইনে পাসওয়ার্ড পরিবর্তন করা যাবে না। পাসওয়ার্ড পরিবর্তনের জন্য ইন্টারনেটে যুক্ত হোন।');
+      }
+      if (!currentUser) return;
+      const cleanName = payload.name !== undefined ? String(payload.name).trim() : currentUser.name;
+      if (!cleanName) {
+        throw new Error('নাম খালি রাখা যাবে না।');
+      }
+      const { currentPassword: _cp, password: _p, ...safeUpdates } = payload;
       const updatedUser: StaffUser = {
-        id: res.user._id,
-        storeId: res.user.storeId,
-        name: res.user.name,
-        email: res.user.email,
-        role: res.user.role,
-        avatarInitials: (res.user.name || 'A').charAt(0).toUpperCase(),
-        pin: res.user.pin,
-        permissions: res.user.permissions,
-        status: res.user.status,
-        phone: res.user.phone,
-        altPhone: res.user.altPhone,
-        nid: res.user.nid,
-        address: res.user.address,
-        extraInfo: res.user.extraInfo,
-        lastLogin: res.user.lastLogin,
+        ...currentUser,
+        ...safeUpdates,
+        name: cleanName,
+        avatarInitials: cleanName.charAt(0).toUpperCase(),
       };
       setCurrentUser(updatedUser);
+      updateOfflineAuthProfileUser(updatedUser);
       try {
         localStorage.setItem('shoppos_current_user', JSON.stringify(updatedUser));
       } catch {}
+      queueOfflineOperation('profile_update', { updates: safeUpdates }, activeScope);
+    };
+
+    if (isCurrentlyOffline()) {
+      saveOfflineProfile();
+      return;
+    }
+
+    try {
+      const res = await api.updateProfile(payload);
+      if (res?.user) {
+        const updatedUser: StaffUser = {
+          id: res.user._id,
+          storeId: res.user.storeId,
+          name: res.user.name,
+          email: res.user.email,
+          role: res.user.role,
+          avatarInitials: (res.user.name || 'A').charAt(0).toUpperCase(),
+          pin: res.user.pin,
+          permissions: res.user.permissions,
+          status: res.user.status,
+          phone: res.user.phone,
+          altPhone: res.user.altPhone,
+          nid: res.user.nid,
+          address: res.user.address,
+          extraInfo: res.user.extraInfo,
+          lastLogin: res.user.lastLogin,
+        };
+        setCurrentUser(updatedUser);
+        if (payload.password && payload.password.trim()) {
+          await updateOfflineAuthProfileCredentials({
+            user: updatedUser,
+            password: payload.password.trim(),
+            token: getStoredToken(),
+          });
+        } else {
+          updateOfflineAuthProfileUser(updatedUser);
+        }
+        try {
+          localStorage.setItem('shoppos_current_user', JSON.stringify(updatedUser));
+        } catch {}
+      }
+    } catch (err: any) {
+      if (isLikelyNetworkError(err)) {
+        saveOfflineProfile();
+        return;
+      }
+      throw err;
     }
   };
 

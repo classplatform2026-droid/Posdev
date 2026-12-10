@@ -104,6 +104,8 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({ onGoToLogin }) => 
     referenceId: string;
     whatsappUrl: string;
     shopName: string;
+    planLabel: string;
+    alreadyPending?: boolean;
   } | null>(null);
 
   useEffect(() => {
@@ -200,10 +202,30 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({ onGoToLogin }) => 
   const handleSelectPlanForDemo = (planKey: 'free' | 'standard') => {
     setPreferredPlan(planKey);
     setSubmittedResult(null);
+    setFormError(null);
     const el = document.getElementById('demo-request');
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
+  };
+
+  const normalizeLandingPhone = (raw: string): string => {
+    const banglaDigits: Record<string, string> = {
+      '০': '0',
+      '১': '1',
+      '২': '2',
+      '৩': '3',
+      '৪': '4',
+      '৫': '5',
+      '৬': '6',
+      '৭': '7',
+      '৮': '8',
+      '৯': '9',
+    };
+    const ascii = raw.replace(/[০-৯]/g, (ch) => banglaDigits[ch] ?? ch);
+    const cleaned = ascii.trim().replace(/[\s\-()]/g, '').replace(/^\+?88/, '');
+    if (/^1[3-9]\d{8}$/.test(cleaned)) return `0${cleaned}`;
+    return cleaned;
   };
 
   const handleSubmitDemoRequest = async (e: React.FormEvent) => {
@@ -211,7 +233,7 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({ onGoToLogin }) => 
     setFormError(null);
 
     const cleanShop = shopName.trim();
-    const normalizedPhone = ownerPhone.trim().replace(/[\s\-()]/g, '').replace(/^\+?88/, '');
+    const normalizedPhone = normalizeLandingPhone(ownerPhone);
 
     if (cleanShop.length < 2) {
       setFormError('অনুগ্রহ করে আপনার দোকানের নাম লিখুন।');
@@ -221,6 +243,14 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({ onGoToLogin }) => 
       setFormError('১১ সংখ্যার সঠিক মোবাইল নম্বর দিন (যেমন: 017XXXXXXXX)।');
       return;
     }
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setFormError('ইন্টারনেট সংযোগ নেই। অনলাইন হয়ে আবার চেষ্টা করুন অথবা সরাসরি WhatsApp-এ মেসেজ দিন।');
+      return;
+    }
+
+    const planLabel = preferredPlan === 'standard'
+      ? `Standard (৳${standardPlan?.price ?? 399}/মাস)`
+      : 'Free (৳০/মাস)';
 
     setFormSubmitting(true);
     try {
@@ -234,6 +264,8 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({ onGoToLogin }) => 
         referenceId: res.referenceId,
         whatsappUrl: res.whatsappUrl,
         shopName: cleanShop,
+        planLabel,
+        alreadyPending: (res as any).alreadyPending,
       });
       setShopName('');
       setOwnerPhone('');
@@ -613,10 +645,12 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({ onGoToLogin }) => 
                     <CheckCircle2 className="w-6 h-6 text-emerald-600 shrink-0 mt-0.5" />
                     <div>
                       <h3 className="text-base font-bold text-slate-900">
-                        ধন্যবাদ! আপনার রিকোয়েস্ট জমা হয়েছে
+                        {submittedResult.alreadyPending
+                          ? 'আপনার পেন্ডিং রিকোয়েস্ট হালনাগাদ হয়েছে'
+                          : 'ধন্যবাদ! আপনার রিকোয়েস্ট জমা হয়েছে'}
                       </h3>
                       <p className="text-sm text-slate-600 mt-1">
-                        দোকান: <strong>{submittedResult.shopName}</strong> · রেফারেন্স:{' '}
+                        দোকান: <strong>{submittedResult.shopName}</strong> ({submittedResult.planLabel}) · রেফারেন্স:{' '}
                         <span className="font-mono tabular-nums font-semibold">#{submittedResult.referenceId}</span>
                       </p>
                       <p className="text-xs text-slate-500 mt-1">

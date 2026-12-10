@@ -273,7 +273,14 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
       }
     } catch (err: any) {
       console.warn('Failed to load shop details:', err);
-      onShowToast?.(err?.message || 'Failed to load shop details.', 'danger');
+      if (err?.status === 404) {
+        onShowToast?.('This shop no longer exists or was deleted.', 'danger');
+        setSelectedShopId(null);
+        setShopDetails(null);
+        onClearSelectedShop?.();
+      } else {
+        onShowToast?.(err?.message || 'Failed to load shop details.', 'danger');
+      }
     } finally {
       setDetailsLoading(false);
     }

@@ -10,6 +10,7 @@ import {
   SupportRepo,
   CustomersRepo,
   NoticesRepo,
+  UsersRepo,
   getDbStatus,
 } from '../db.ts';
 import {
@@ -957,7 +958,7 @@ posRouter.post(
   }
 );
 
-// POST /api/offline/sync-operations - Sync queued offline customer, payment, due, stock, and store mutations
+// POST /api/offline/sync-operations - Sync queued offline inventory, category, customer, payment, due, stock, store, and profile mutations
 posRouter.post(
   '/offline/sync-operations',
   authenticateToken as any,
@@ -970,18 +971,22 @@ posRouter.post(
       }
       const { operations } = req.body;
       if (!Array.isArray(operations) || operations.length === 0) {
-        return res.json({ success: true, syncedIds: [], count: 0, blocked: [] });
+        return res.json({ success: true, syncedIds: [], count: 0, idMappings: {}, blocked: [] });
       }
 
       const syncedIds: string[] = [];
       const blocked: Array<{ opId?: string; type?: string; error: string; code?: string }> = [];
+      const idMappings: Record<string, string> = {};
 
-      const hasStockPerm =
-        req.user!.role === 'SuperAdmin' ||
-        req.user!.role === 'Admin' ||
-        req.user!.role === 'Owner' ||
-        Boolean(req.user!.permissions?.includes('products.stock'));
-      const canEditStore = ['SuperAdmin', 'Admin', 'Owner'].includes(req.user!.role);
+      const role = req.user!.role;
+      const perms = req.user!.permissions || [];
+      const isElevated = role === 'SuperAdmin' || role === 'Admin' || role === 'Owner';
+      const hasStockPerm = isElevated || perms.includes('products.stock');
+      const hasProductCreatePerm = isElevated || perms.includes('products.create');
+      const hasProductEditPerm = isElevated || perms.includes('products.edit');
+      const hasProductDeletePerm = isElevated || perms.includes('products.delete');
+      const hasCategoryPerm = isElevated || role === 'Manager';
+      const canEditStore = isElevated;
 
       for (const op of operations) {
         const opId = op?.opId;
@@ -999,14 +1004,200 @@ posRouter.post(
             continue;
           }
 
-          if (type === 'customer_create') {
-            const cleanPhone = String(payload.phone || '').trim();
-            const cleanName = String(payload.name || '').trim();
-            if (!cleanPhone || !cleanName) {
+          if (type === 'category_create') {
+            if (!hasCategoryPerm) {
+              blocked.push({
+                opId,
+                type,
+                code: 'FORBIDDEN',
+                error: 'ক্যাটাগরি তৈরি করার অনুমতি নেই।',
+              });
+              continue;
+            }
+            const catName = String(payload.name || '').trim();
+            if (catName) {
+              await CategoriesRepo.create(storeId, catName);
+              cache.invalidateCategories(storeId);
+            }
+            if (opId) syncedIds.push(opId);
+          } else if (type === 'category_delete') {
+            if (!hasCategoryPerm) {
+              blocked.push({
+                opId,
+                type,
+                code: 'FORBIDDEN',
+                error: 'ক্যাটাগরি ডিলিট করার অনুমতি নেই।',
+              });
+              continue;
+            }
+            const catName = String(payload.name || '').trim();
+            if (catName) {
+              await CategoriesRepo.delete(storeId, catName);
+              const storeProducts = await ProductsRepo.getAll(storeId);
+              for (const p of storeProducts) {
+                if (p.category.toLowerCase() === catName.toLowerCase()) {
+                  await ProductsRepo.update(storeId, p._id, { category: 'Grocery' });
+                }
+              }
+              cache.invalidateCategories(storeId);
+              cache.invalidateProducts(storeId);
+            }
+            if (opId) syncedIds.push(opId);
+          } else if (type === 'product_create') {
+            if (!hasProductCreatePerm) {
+              blocked.push({
+                opId,
+                type,
+                code: 'FORBIDDEN',
+                error: 'নতুন পণ্য যোগ করার অনুমতি নেই।',
+              });
+              continue;
+            }
+            const prodData = payload.product || payload;
+            const cleanName = String(prodData.name || '').trim();
+            const parsedPrice = Number(prodData.price);
+            if (!cleanName || !Number.isFinite(parsedPrice) || parsedPrice < 0) {
+              blocked.push({
+                opId,
+                type,
+                code: 'INVALID_PAYLOAD',
+                error: 'পণ্যের নাম ও বিক্রয় মূল্য সঠিক নয়।',
+              });
+              continue;
+            }
+
+            const skuStr = String(prodData.sku || '').trim();
+            const barcodeStr = String(prodData.barcode || '').trim();
+            const existingAll = await ProductsRepo.getAll(storeId);
+            const idempotentMatch = existingAll.find(
+              (p) =>
+                (barcodeStr && p.barcode && p.barcode.trim().toLowerCase() === barcodeStr.toLowerCase()) ||
+                (skuStr && p.sku && p.sku.trim().toLowerCase() === skuStr.toLowerCase())
+            );
+            if (idempotentMatch) {
+              if (payload.tempProductId && String(payload.tempProductId) !== idempotentMatch._id) {
+                idMappings[String(payload.tempProductId)] = idempotentMatch._id;
+              }
               if (opId) syncedIds.push(opId);
               continue;
             }
-            const existing = await CustomersRepo.findByPhone(storeId, cleanPhone);
+
+            const limitCheck = await assertLimitAvailable(storeId, 'products');
+            if (!limitCheck.allowed) {
+              blocked.push({
+                opId,
+                type,
+                code: 'PLAN_LIMIT_REACHED',
+                error: limitCheck.message || 'Product limit reached.',
+              });
+              continue;
+            }
+
+            const parsedCost = Math.max(0, Number(prodData.costPrice) || 0);
+            const parsedStock = Math.max(0, Number(prodData.stock) || 0);
+            const parsedLow = Math.max(0, Number(prodData.lowStockThreshold ?? 5) || 5);
+
+            const rawStoreType = String(prodData.storeType || 'grocery').trim();
+            const safeStoreType: 'all' | 'electronics' | 'fashion' | 'grocery' =
+              rawStoreType === 'electronics' || rawStoreType === 'fashion' || rawStoreType === 'grocery' || rawStoreType === 'all'
+                ? rawStoreType
+                : 'grocery';
+
+            const created = await ProductsRepo.create({
+              storeId,
+              name: cleanName,
+              sku: skuStr || `SKU-${Date.now().toString().slice(-4)}`,
+              barcode: barcodeStr || Date.now().toString().slice(-8),
+              category: String(prodData.category || 'Grocery').trim() || 'Grocery',
+              storeType: safeStoreType,
+              costPrice: parsedCost,
+              price: parsedPrice,
+              stock: parsedStock,
+              lowStockThreshold: parsedLow,
+              unit: String(prodData.unit || 'Pcs'),
+              iconType: String(prodData.iconType || 'box'),
+              color: String(prodData.color || '#3B82F6'),
+              isArchived: false,
+            });
+            if (payload.tempProductId) {
+              idMappings[String(payload.tempProductId)] = created._id;
+            }
+            cache.invalidateProducts(storeId);
+            if (opId) syncedIds.push(opId);
+          } else if (type === 'product_update') {
+            if (!hasProductEditPerm) {
+              blocked.push({
+                opId,
+                type,
+                code: 'FORBIDDEN',
+                error: 'পণ্য সম্পাদনার অনুমতি নেই।',
+              });
+              continue;
+            }
+            const rawId = String(payload.productId || '');
+            const targetId = idMappings[rawId] || rawId;
+            const existing = await ProductsRepo.findById(storeId, targetId);
+            if (!existing) {
+              blocked.push({
+                opId,
+                type,
+                code: 'PRODUCT_NOT_FOUND',
+                error: 'আপডেটের জন্য পণ্যটি সার্ভারে পাওয়া যায়নি।',
+              });
+              continue;
+            }
+            const upd = payload.updates || {};
+            const allowedUpdates: Record<string, any> = {};
+            if (typeof upd.name === 'string' && upd.name.trim()) allowedUpdates.name = upd.name.trim();
+            if (typeof upd.sku === 'string') allowedUpdates.sku = upd.sku.trim();
+            if (typeof upd.barcode === 'string') allowedUpdates.barcode = upd.barcode.trim();
+            if (typeof upd.category === 'string' && upd.category.trim()) allowedUpdates.category = upd.category.trim();
+            if (
+              upd.storeType === 'all' ||
+              upd.storeType === 'electronics' ||
+              upd.storeType === 'fashion' ||
+              upd.storeType === 'grocery'
+            ) {
+              allowedUpdates.storeType = upd.storeType;
+            }
+            if (typeof upd.unit === 'string' && upd.unit.trim()) allowedUpdates.unit = upd.unit.trim();
+            if (typeof upd.iconType === 'string' && upd.iconType.trim()) allowedUpdates.iconType = upd.iconType.trim();
+            if (typeof upd.color === 'string' && upd.color.trim()) allowedUpdates.color = upd.color.trim();
+            for (const numField of ['price', 'costPrice', 'stock', 'lowStockThreshold'] as const) {
+              if (upd[numField] !== undefined) {
+                const n = Number(upd[numField]);
+                if (Number.isFinite(n) && n >= 0) allowedUpdates[numField] = n;
+              }
+            }
+            if (Object.keys(allowedUpdates).length > 0) {
+              await ProductsRepo.update(storeId, targetId, allowedUpdates);
+              cache.invalidateProducts(storeId);
+              cache.del(`product:${storeId}:${targetId}`);
+            }
+            if (opId) syncedIds.push(opId);
+          } else if (type === 'product_delete') {
+            if (!hasProductDeletePerm) {
+              blocked.push({
+                opId,
+                type,
+                code: 'FORBIDDEN',
+                error: 'পণ্য ডিলিট করার অনুমতি নেই।',
+              });
+              continue;
+            }
+            const rawId = String(payload.productId || '');
+            const targetId = idMappings[rawId] || rawId;
+            await ProductsRepo.delete(storeId, targetId);
+            cache.invalidateProducts(storeId);
+            if (opId) syncedIds.push(opId);
+          } else if (type === 'customer_create') {
+            const cleanPhone = String(payload.phone || '').trim();
+            const cleanName = String(payload.name || '').trim();
+            if (!cleanName) {
+              if (opId) syncedIds.push(opId);
+              continue;
+            }
+            const existing = cleanPhone ? await CustomersRepo.findByPhone(storeId, cleanPhone) : null;
             if (!existing) {
               const limitCheck = await assertLimitAvailable(storeId, 'customers');
               if (!limitCheck.allowed) {
@@ -1020,13 +1211,17 @@ posRouter.post(
               }
             }
             const alreadyApplied = opId ? await CustomersRepo.hasOfflineOp(storeId, opId) : false;
+            let savedCust = existing;
             if (!alreadyApplied) {
-              await CustomersRepo.createOrUpdate(storeId, {
+              savedCust = await CustomersRepo.createOrUpdate(storeId, {
                 name: cleanName,
                 phone: cleanPhone,
                 address: payload.address ? String(payload.address).trim() : undefined,
                 initialDue: existing ? 0 : Math.max(0, Number(payload.initialDue) || 0),
               });
+            }
+            if (savedCust && payload.tempCustomerId) {
+              idMappings[String(payload.tempCustomerId)] = savedCust._id;
             }
             if (opId) syncedIds.push(opId);
           } else if (type === 'customer_payment') {
@@ -1035,9 +1230,11 @@ posRouter.post(
               if (opId) syncedIds.push(opId);
               continue;
             }
+            const rawCustId = payload.customerId ? String(payload.customerId) : '';
+            const mappedCustId = idMappings[rawCustId] || rawCustId;
             let targetCustomer =
-              payload.customerId && !String(payload.customerId).startsWith('cust_off_')
-                ? await CustomersRepo.findById(storeId, String(payload.customerId))
+              mappedCustId && !mappedCustId.startsWith('cust_off_')
+                ? await CustomersRepo.findById(storeId, mappedCustId)
                 : null;
             if (!targetCustomer && payload.customerPhone) {
               targetCustomer = await CustomersRepo.findByPhone(storeId, String(payload.customerPhone));
@@ -1070,9 +1267,11 @@ posRouter.post(
               if (opId) syncedIds.push(opId);
               continue;
             }
+            const rawCustId = payload.customerId ? String(payload.customerId) : '';
+            const mappedCustId = idMappings[rawCustId] || rawCustId;
             let targetCustomer =
-              payload.customerId && !String(payload.customerId).startsWith('cust_off_')
-                ? await CustomersRepo.findById(storeId, String(payload.customerId))
+              mappedCustId && !mappedCustId.startsWith('cust_off_')
+                ? await CustomersRepo.findById(storeId, mappedCustId)
                 : null;
             if (!targetCustomer && payload.customerPhone) {
               targetCustomer = await CustomersRepo.findByPhone(storeId, String(payload.customerPhone));
@@ -1088,12 +1287,26 @@ posRouter.post(
             }
             await CustomersRepo.addDueTransaction(storeId, {
               customerName: targetCustomer?.name || String(payload.customerName || 'Customer'),
-              customerPhone: targetCustomer?.phone || String(payload.customerPhone || 'N/A'),
+              customerPhone: targetCustomer?.phone || String(payload.customerPhone || ''),
               amount: Number(payload.amount),
               note: payload.note || 'ম্যানুয়াল বকেয়া যোগ (অফলাইন)',
               date: op?.createdAt,
               offlineOpId: opId,
             });
+            if (opId) syncedIds.push(opId);
+          } else if (type === 'customer_delete') {
+            const rawCustId = payload.customerId ? String(payload.customerId) : '';
+            const mappedCustId = idMappings[rawCustId] || rawCustId;
+            let targetCustomer =
+              mappedCustId && !mappedCustId.startsWith('cust_off_')
+                ? await CustomersRepo.findById(storeId, mappedCustId)
+                : null;
+            if (!targetCustomer && payload.customerPhone) {
+              targetCustomer = await CustomersRepo.findByPhone(storeId, String(payload.customerPhone));
+            }
+            if (targetCustomer) {
+              await CustomersRepo.delete(storeId, targetCustomer._id);
+            }
             if (opId) syncedIds.push(opId);
           } else if (type === 'stock_adjust') {
             if (!hasStockPerm) {
@@ -1105,7 +1318,9 @@ posRouter.post(
               });
               continue;
             }
-            const updated = await ProductsRepo.adjustStock(storeId, String(payload.productId), Number(payload.stock));
+            const rawProdId = String(payload.productId || '');
+            const targetProdId = idMappings[rawProdId] || rawProdId;
+            const updated = await ProductsRepo.adjustStock(storeId, targetProdId, Number(payload.stock));
             if (!updated) {
               blocked.push({
                 opId,
@@ -1150,6 +1365,22 @@ posRouter.post(
               cache.invalidateStores(storeId);
             }
             if (opId) syncedIds.push(opId);
+          } else if (type === 'profile_update') {
+            const upd = payload.updates || {};
+            const existingUser = await UsersRepo.findById(req.user!._id);
+            if (existingUser) {
+              const userUpdates: Record<string, any> = {};
+              if (typeof upd.name === 'string' && upd.name.trim()) userUpdates.name = upd.name.trim();
+              if (typeof upd.email === 'string') userUpdates.email = upd.email.trim().toLowerCase();
+              if (upd.altPhone !== undefined) userUpdates.altPhone = String(upd.altPhone).trim();
+              if (upd.nid !== undefined) userUpdates.nid = String(upd.nid).trim();
+              if (upd.address !== undefined) userUpdates.address = String(upd.address).trim();
+              if (upd.extraInfo !== undefined) userUpdates.extraInfo = String(upd.extraInfo).trim();
+              if (Object.keys(userUpdates).length > 0) {
+                await UsersRepo.update(existingUser.storeId || storeId, existingUser._id, userUpdates);
+              }
+            }
+            if (opId) syncedIds.push(opId);
           } else {
             if (opId) syncedIds.push(opId);
           }
@@ -1167,13 +1398,16 @@ posRouter.post(
       if (syncedIds.length > 0) {
         cache.invalidateCustomers(storeId);
         cache.invalidateProducts(storeId);
+        cache.invalidateCategories(storeId);
         cache.invalidateStores(storeId);
+        cache.invalidateUsers(storeId);
       }
 
       return res.json({
         success: true,
         syncedIds,
         count: syncedIds.length,
+        idMappings,
         blocked,
       });
     } catch (err: any) {

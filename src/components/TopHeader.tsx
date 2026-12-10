@@ -26,6 +26,12 @@ import { useScannerBridge } from '../context/ScannerBridgeContext';
 import { playSound } from '../utils/sound';
 import { ShopMasterLogo } from './ShopMasterLogo';
 import { api, invalidateClientCache } from '../services/api';
+import {
+  cacheSupportTicketsLocally,
+  getLocallyCachedSupportTickets,
+  cacheAdminNoticesLocally,
+  getLocallyCachedAdminNotices,
+} from '../services/offlineQueue';
 import { subscribeToRealtimeEvent } from '../services/socket';
 import { getStorePath, navigateToUrl } from '../utils/router';
 
@@ -69,8 +75,12 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
 
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [notificationFilter, setNotificationFilter] = useState<'all' | 'stock' | 'support' | 'admin'>('all');
-  const [supportTickets, setSupportTickets] = useState<any[]>([]);
-  const [storeNotices, setStoreNotices] = useState<any[]>([]);
+  const [supportTickets, setSupportTickets] = useState<any[]>(
+    () => getLocallyCachedSupportTickets(storageScope) || []
+  );
+  const [storeNotices, setStoreNotices] = useState<any[]>(
+    () => getLocallyCachedAdminNotices(storageScope) || []
+  );
   const [selectedNoticeToRead, setSelectedNoticeToRead] = useState<any | null>(null);
   const [adminMessages, setAdminMessages] = useState<Array<{
     id: string;
@@ -105,7 +115,11 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     } catch {
       setAdminMessages([]);
     }
-  }, [readStorageKey, dismissedStorageKey, adminMsgStorageKey]);
+    const cachedTickets = getLocallyCachedSupportTickets(storageScope);
+    if (cachedTickets) setSupportTickets(cachedTickets);
+    const cachedNotices = getLocallyCachedAdminNotices(storageScope);
+    if (cachedNotices) setStoreNotices(cachedNotices);
+  }, [readStorageKey, dismissedStorageKey, adminMsgStorageKey, storageScope]);
 
   // Automatically re-enable dismissed stock alerts when a product recovers or changes alert tier
   useEffect(() => {
@@ -166,6 +180,13 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
 
     let active = true;
     const loadTicketsAndNotices = async () => {
+      if (!isOnline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+        const cachedTickets = getLocallyCachedSupportTickets(storageScope);
+        const cachedNotices = getLocallyCachedAdminNotices(storageScope);
+        if (active && cachedTickets) setSupportTickets(cachedTickets);
+        if (active && cachedNotices) setStoreNotices(cachedNotices);
+        return;
+      }
       try {
         const [ticketRes, noticeRes] = await Promise.all([
           api.getStoreSupportTickets().catch(() => null),
@@ -173,9 +194,11 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
         ]);
         if (active && ticketRes?.tickets) {
           setSupportTickets(ticketRes.tickets);
+          cacheSupportTicketsLocally(ticketRes.tickets, storageScope);
         }
         if (active && noticeRes?.notices) {
           setStoreNotices(noticeRes.notices);
+          cacheAdminNoticesLocally(noticeRes.notices, storageScope);
         }
       } catch {
         // Ignore offline/network error
@@ -210,10 +233,11 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
         const incomingId = incoming._id || incoming.id;
         setSupportTickets((prev) => {
           const exists = prev.some((t) => (t._id || t.id) === incomingId);
-          if (exists) {
-            return prev.map((t) => ((t._id || t.id) === incomingId ? incoming : t));
-          }
-          return [incoming, ...prev];
+          const next = exists
+            ? prev.map((t) => ((t._id || t.id) === incomingId ? incoming : t))
+            : [incoming, ...prev];
+          cacheSupportTicketsLocally(next, storageScope);
+          return next;
         });
       } else {
         loadTicketsAndNotices();
@@ -290,10 +314,12 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
 
       const incomingId = incoming._id || incoming.id;
       setStoreNotices((prev) => {
-        if (incomingId && prev.some((n) => (n._id || n.id) === incomingId)) {
-          return prev.map((n) => ((n._id || n.id) === incomingId ? { ...n, ...incoming } : n));
-        }
-        return [incoming, ...prev];
+        const next =
+          incomingId && prev.some((n) => (n._id || n.id) === incomingId)
+            ? prev.map((n) => ((n._id || n.id) === incomingId ? { ...n, ...incoming } : n))
+            : [incoming, ...prev];
+        cacheAdminNoticesLocally(next, storageScope);
+        return next;
       });
     });
 
@@ -333,21 +359,27 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
       unsubSubExpired();
       unsubAdminNotice();
     };
-  }, [currentUser, storeInfo?.id, adminMsgStorageKey, readStorageKey]);
+  }, [currentUser, storeInfo?.id, adminMsgStorageKey, readStorageKey, isOnline, storageScope]);
 
   // Refresh support tickets and admin notices when opening the notification menu
   useEffect(() => {
-    if (!notificationsOpen || !currentUser) return;
+    if (!notificationsOpen || !currentUser || !isOnline) return;
     invalidateClientCache('/api/notices');
     invalidateClientCache('/api/support');
     Promise.all([
       api.getStoreSupportTickets().catch(() => null),
       api.getStoreNotices().catch(() => null),
     ]).then(([ticketRes, noticeRes]) => {
-      if (ticketRes?.tickets) setSupportTickets(ticketRes.tickets);
-      if (noticeRes?.notices) setStoreNotices(noticeRes.notices);
+      if (ticketRes?.tickets) {
+        setSupportTickets(ticketRes.tickets);
+        cacheSupportTicketsLocally(ticketRes.tickets, storageScope);
+      }
+      if (noticeRes?.notices) {
+        setStoreNotices(noticeRes.notices);
+        cacheAdminNoticesLocally(noticeRes.notices, storageScope);
+      }
     });
-  }, [notificationsOpen, currentUser]);
+  }, [notificationsOpen, currentUser, isOnline, storageScope]);
 
   const openSettingsTab = (tab: 'profile' | 'store' | 'subscription' | 'support', ticketId?: string) => {
     if (tab === 'subscription') {

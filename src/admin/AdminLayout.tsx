@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { usePos } from '../context/PosContext';
 import { api, invalidateClientCache } from '../services/api';
 import { subscribeToRealtimeEvent } from '../services/socket';
@@ -199,12 +199,24 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
     };
   }, [refreshAdminAlerts]);
 
-  const showToast = (message: string, type: 'success' | 'danger' = 'success') => {
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  const showToast = useCallback((message: string, type: 'success' | 'danger' = 'success') => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
     setToast({ message, type });
-    setTimeout(() => {
+    toastTimerRef.current = setTimeout(() => {
       setToast(null);
+      toastTimerRef.current = null;
     }, 3500);
-  };
+  }, []);
 
   const handleSelectTab = (tab: AdminTab) => {
     setCurrentTabState(tab);

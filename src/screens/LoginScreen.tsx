@@ -12,23 +12,33 @@ import {
 } from 'lucide-react';
 import { usePos } from '../context/PosContext';
 import { ShopMasterLogo } from '../components/ShopMasterLogo';
+import { hasOfflineAuthProfiles } from '../services/offlineQueue';
 
 interface LoginScreenProps {
   onBackToLanding?: () => void;
 }
 
 export const LoginScreen: React.FC<LoginScreenProps> = ({ onBackToLanding }) => {
-  const { loginWithCredentials, suspendedAlertMessage, sessionNoticeMessage, setSessionNoticeMessage } = usePos();
+  const {
+    loginWithCredentials,
+    suspendedAlertMessage,
+    setSuspendedAlertMessage,
+    sessionNoticeMessage,
+    setSessionNoticeMessage,
+    isOnline,
+  } = usePos();
   const [number, setNumber] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const offlineReady = hasOfflineAuthProfiles();
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setSessionNoticeMessage(null);
+    setSuspendedAlertMessage(null);
 
     const cleanNum = number.trim();
     if (!cleanNum) {
@@ -102,20 +112,22 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onBackToLanding }) => 
             </div>
           )}
 
-          {error && !suspendedAlertMessage && (
+          {error && (
             <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700 flex items-start gap-2 animate-in fade-in">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
               <span className="leading-relaxed font-medium">{error}</span>
             </div>
           )}
 
-          {typeof navigator !== 'undefined' && !navigator.onLine && (
+          {(!isOnline || (typeof navigator !== 'undefined' && !navigator.onLine)) && (
             <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800 flex items-start gap-2 animate-in fade-in">
               <WifiOff className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
               <div>
                 <p className="font-bold text-amber-900">ইন্টারনেট সংযোগ নেই (Offline)</p>
                 <p className="mt-0.5 text-amber-700 leading-relaxed">
-                  পূর্বে এই ডিভাইসে লগইন করা থাকলে নিজের মোবাইল নম্বর ও পাসওয়ার্ড দিয়ে অফলাইন মোডে প্রবেশ করতে পারবেন।
+                  {offlineReady
+                    ? 'পূর্বে এই ডিভাইসে লগইন করা থাকলে নিজের মোবাইল নম্বর ও পাসওয়ার্ড দিয়ে অফলাইন মোডে প্রবেশ করতে পারবেন।'
+                    : 'এই ডিভাইসে এখনো কোনো অফলাইন অ্যাকাউন্ট সংরক্ষিত নেই। প্রথমবার লগইন করতে ইন্টারনেট সংযোগ চালু করুন।'}
                 </p>
               </div>
             </div>
@@ -129,6 +141,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onBackToLanding }) => 
               <Phone className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
+                autoComplete="username"
                 required
                 autoFocus
                 value={number}
@@ -147,6 +160,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onBackToLanding }) => 
               <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 type={showPassword ? 'text' : 'password'}
+                autoComplete="current-password"
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}

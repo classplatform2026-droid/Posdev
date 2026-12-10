@@ -35,12 +35,42 @@ function checkDemoRateLimit(ip: string): boolean {
   return true;
 }
 
+const BANGLA_DIGITS_MAP: Record<string, string> = {
+  '০': '0',
+  '১': '1',
+  '২': '2',
+  '৩': '3',
+  '৪': '4',
+  '৫': '5',
+  '৬': '6',
+  '৭': '7',
+  '৮': '8',
+  '৯': '9',
+};
+
+function toAsciiDigits(raw: string): string {
+  return raw.replace(/[০-৯]/g, (ch) => BANGLA_DIGITS_MAP[ch] ?? ch);
+}
+
 function normalizeBangladeshPhone(raw: string): string | null {
-  const cleaned = raw.replace(/[\s\-()]/g, '').replace(/^\+?88/, '');
+  const ascii = toAsciiDigits(raw || '');
+  const cleaned = ascii.replace(/[\s\-()]/g, '').replace(/^\+?88/, '');
   if (/^01[3-9]\d{8}$/.test(cleaned)) {
     return cleaned;
   }
+  if (/^1[3-9]\d{8}$/.test(cleaned)) {
+    return `0${cleaned}`;
+  }
   return null;
+}
+
+function formatBangladeshWhatsappNumber(rawPhone: string): string {
+  const normalized = normalizeBangladeshPhone(rawPhone);
+  if (normalized) return `88${normalized}`;
+  const digits = toAsciiDigits(rawPhone || '').replace(/[^\d]/g, '');
+  if (digits.startsWith('880')) return digits;
+  if (digits.startsWith('0')) return `88${digits}`;
+  return `880${digits}`;
 }
 
 publicRouter.get('/landing-config', async (_req: Request, res: Response) => {
@@ -89,8 +119,11 @@ publicRouter.post('/demo-request', async (req: Request, res: Response) => {
     const shopName = typeof req.body?.shopName === 'string' ? req.body.shopName.trim().slice(0, 100) : '';
     const ownerName = typeof req.body?.ownerName === 'string' ? req.body.ownerName.trim().slice(0, 80) : '';
     const rawPhone = typeof req.body?.ownerPhone === 'string' ? req.body.ownerPhone.trim() : '';
-    const storeType = typeof req.body?.storeType === 'string' ? req.body.storeType.trim().slice(0, 60) : 'মুদি ও সাধারণ দোকান';
-    const preferredPlan = req.body?.preferredPlan === 'standard' ? 'standard' : 'free';
+    const storeType = typeof req.body?.storeType === 'string' && req.body.storeType.trim()
+      ? req.body.storeType.trim().slice(0, 60)
+      : 'মুদি ও জেনারেল স্টোর';
+    const rawPlan = typeof req.body?.preferredPlan === 'string' ? req.body.preferredPlan.trim().toLowerCase() : '';
+    const preferredPlan = rawPlan === 'standard' ? 'standard' : 'free';
     const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 300) : '';
 
     if (shopName.length < 2) {
@@ -105,32 +138,54 @@ publicRouter.post('/demo-request', async (req: Request, res: Response) => {
     const planLabel = preferredPlan === 'standard' ? 'Standard (৳৩৯৯/মাস)' : 'Free (৳০/মাস)';
     const displayOwner = ownerName || shopName;
 
-    const created = await AccountRequestsRepo.create({
-      shopName,
-      ownerName: displayOwner,
-      ownerPhone: validPhone,
-      storeType,
-      preferredPlan,
-      note: note || undefined,
-    });
+    const existingPending = await AccountRequestsRepo.findPendingByPhone(validPhone);
+    let requestRecord = existingPending;
+    let alreadyPending = false;
 
-    emitToAdmin('ACCOUNT_REQUEST_CREATED', {
-      requestId: created._id,
-      request: created,
-    });
+    if (existingPending) {
+      alreadyPending = true;
+      const updated = await AccountRequestsRepo.update(existingPending._id, {
+        shopName,
+        ownerName: displayOwner,
+        storeType,
+        preferredPlan,
+        ...(note ? { note } : {}),
+      });
+      if (updated) requestRecord = updated;
+      emitToAdmin('ACCOUNT_REQUEST_UPDATED', {
+        requestId: requestRecord!._id,
+        request: requestRecord,
+      });
+    } else {
+      requestRecord = await AccountRequestsRepo.create({
+        shopName,
+        ownerName: displayOwner,
+        ownerPhone: validPhone,
+        storeType,
+        preferredPlan,
+        note: note || undefined,
+      });
+      emitToAdmin('ACCOUNT_REQUEST_CREATED', {
+        requestId: requestRecord._id,
+        request: requestRecord,
+      });
+    }
 
     const settings = await PlatformSettingsRepo.getSettings().catch(() => null);
-    const supportPhone = (settings?.supportPhone || process.env.SUPPORT_PHONE || '01915647290').replace(/[^\d]/g, '');
-    const waNumber = supportPhone.startsWith('88') ? supportPhone : `88${supportPhone}`;
+    const supportPhone = settings?.supportPhone || process.env.SUPPORT_PHONE || '01915647290';
+    const waNumber = formatBangladeshWhatsappNumber(supportPhone);
     const waText = encodeURIComponent(
       `আসসালামু আলাইকুম, আমি "${shopName}" (${storeType}) এর জন্য ShopPOS ডেমো ও নতুন অ্যাকাউন্ট নিতে চাই। আমার মোবাইল: ${validPhone}, পছন্দের প্যাকেজ: ${planLabel}।`
     );
 
-    return res.status(201).json({
+    return res.status(alreadyPending ? 200 : 201).json({
       success: true,
-      referenceId: created._id.slice(-6).toUpperCase(),
+      alreadyPending,
+      referenceId: requestRecord!._id.slice(-6).toUpperCase(),
       whatsappUrl: `https://wa.me/${waNumber}?text=${waText}`,
-      message: 'আপনার ডেমো রিকোয়েস্ট সফলভাবে জমা হয়েছে।',
+      message: alreadyPending
+        ? 'আপনার পেন্ডিং রিকোয়েস্টের তথ্য হালনাগাদ করা হয়েছে। আমাদের টিম শীঘ্রই যোগাযোগ করবে।'
+        : 'আপনার ডেমো রিকোয়েস্ট সফলভাবে জমা হয়েছে।',
     });
   } catch (err) {
     console.error('Demo request error:', err);

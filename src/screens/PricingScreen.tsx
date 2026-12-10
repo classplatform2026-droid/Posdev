@@ -9,9 +9,14 @@ import {
   Copy,
   Send,
   Lock,
+  WifiOff,
 } from 'lucide-react';
 import { usePos } from '../context/PosContext';
-import { api } from '../services/api';
+import { api, isLikelyNetworkError } from '../services/api';
+import {
+  cacheStorePaymentsLocally,
+  getLocallyCachedStorePayments,
+} from '../services/offlineQueue';
 import { PricingPlan, UsageMetric } from '../types';
 
 const BKASH_SEND_MONEY_NUMBER = '01991725107';
@@ -103,10 +108,13 @@ export const PricingScreen: React.FC = () => {
     customers,
     sales,
     currentUser,
+    isOnline,
   } = usePos();
 
+  const storeScope = storeInfo?.id || currentUser?.storeId || currentUser?.id || 'default';
+
   const [refreshing, setRefreshing] = useState(false);
-  const [payments, setPayments] = useState<any[]>([]);
+  const [payments, setPayments] = useState<any[]>(() => getLocallyCachedStorePayments(storeScope) || []);
   const [loadingPayments, setLoadingPayments] = useState(false);
   const [verifyingPaymentId, setVerifyingPaymentId] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
@@ -177,13 +185,27 @@ export const PricingScreen: React.FC = () => {
     };
   }, [subscriptionSnapshot?.usage, isStandard, products.length, customers.length, sales]);
 
+  useEffect(() => {
+    const cached = getLocallyCachedStorePayments(storeScope);
+    if (cached) setPayments(cached);
+  }, [storeScope]);
+
   const loadPayments = async () => {
+    if (!isOnline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+      const cached = getLocallyCachedStorePayments(storeScope);
+      if (cached) setPayments(cached);
+      return;
+    }
     setLoadingPayments(true);
     try {
       const res = await api.getStorePayments();
-      if (res?.payments) setPayments(res.payments);
+      if (res?.payments) {
+        setPayments(res.payments);
+        cacheStorePaymentsLocally(res.payments, storeScope);
+      }
     } catch {
-      // non-blocking
+      const cached = getLocallyCachedStorePayments(storeScope);
+      if (cached) setPayments(cached);
     } finally {
       setLoadingPayments(false);
     }
@@ -192,9 +214,16 @@ export const PricingScreen: React.FC = () => {
   useEffect(() => {
     refreshSubscription();
     loadPayments();
-  }, [refreshSubscription]);
+  }, [refreshSubscription, isOnline, storeScope]);
 
   const handleRefresh = async () => {
+    if (!isOnline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+      setFeedback({
+        type: 'error',
+        message: 'অফলাইন মোডে লোকাল তথ্য দেখানো হচ্ছে। সার্ভার থেকে আপডেট আনতে ইন্টারনেট চালু করুন।',
+      });
+      return;
+    }
     setRefreshing(true);
     try {
       await Promise.all([refreshSubscription(), refreshStoreInfo(), loadPayments()]);
@@ -235,6 +264,14 @@ export const PricingScreen: React.FC = () => {
   const handleInitiateUpgrade = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
+
+    if (!isOnline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+      setFeedback({
+        type: 'error',
+        message: 'প্ল্যান আপগ্রেড বা পেমেন্ট জমা দিতে ইন্টারনেট সংযোগ প্রয়োজন। অফলাইনে বর্তমান প্ল্যান চালু থাকবে।',
+      });
+      return;
+    }
 
     if (LOCKED_PAYMENT_METHODS.has(selectedMethod)) {
       setFeedback({
@@ -286,13 +323,25 @@ export const PricingScreen: React.FC = () => {
       setPaymentNotes('');
       await Promise.all([loadPayments(), refreshSubscription(), refreshStoreInfo()]);
     } catch (err: any) {
-      setFeedback({ type: 'error', message: err?.message || 'Failed to initiate upgrade payment.' });
+      setFeedback({
+        type: 'error',
+        message: isLikelyNetworkError(err)
+          ? 'ইন্টারনেট সংযোগ না থাকায় পেমেন্ট জমা দেওয়া যায়নি। সংযোগ ফিরলে আবার চেষ্টা করুন।'
+          : err?.message || 'Failed to initiate upgrade payment.',
+      });
     } finally {
       setSubmitting(false);
     }
   };
 
   const handleVerifyPayment = async (paymentId: string) => {
+    if (!isOnline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+      setFeedback({
+        type: 'error',
+        message: 'পেমেন্ট স্ট্যাটাস যাচাই করতে ইন্টারনেট সংযোগ প্রয়োজন।',
+      });
+      return;
+    }
     setVerifyingPaymentId(paymentId);
     setFeedback(null);
     try {
@@ -303,7 +352,12 @@ export const PricingScreen: React.FC = () => {
       });
       await Promise.all([loadPayments(), refreshSubscription(), refreshStoreInfo()]);
     } catch (err: any) {
-      setFeedback({ type: 'error', message: err?.message || 'Could not verify payment status.' });
+      setFeedback({
+        type: 'error',
+        message: isLikelyNetworkError(err)
+          ? 'নেটওয়ার্ক সমস্যার কারণে পেমেন্ট যাচাই করা যায়নি।'
+          : err?.message || 'Could not verify payment status.',
+      });
     } finally {
       setVerifyingPaymentId(null);
     }
@@ -364,6 +418,13 @@ export const PricingScreen: React.FC = () => {
           )}
         </div>
       </div>
+
+      {!isOnline && (
+        <div className="px-4 py-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center gap-2.5">
+          <WifiOff className="w-4 h-4 text-amber-600 shrink-0" />
+          <span>অফলাইন মোড চালু — সংরক্ষিত প্ল্যান ও পেমেন্ট ইতিহাস দেখানো হচ্ছে। নতুন আপগ্রেড পেমেন্ট করতে ইন্টারনেট সংযোগ চালু করুন।</span>
+        </div>
+      )}
 
       {/* Feedback / Expiry Alerts */}
       {feedback && (

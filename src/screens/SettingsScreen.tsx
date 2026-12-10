@@ -28,9 +28,16 @@ import {
   Crown,
   Globe,
   HardDrive,
+  WifiOff,
 } from 'lucide-react';
 import { usePos } from '../context/PosContext';
-import { api } from '../services/api';
+import { api, isLikelyNetworkError } from '../services/api';
+import {
+  cacheSupportTicketsLocally,
+  getLocallyCachedSupportTickets,
+  cacheAdminNoticesLocally,
+  getLocallyCachedAdminNotices,
+} from '../services/offlineQueue';
 import { parseRoute, getStorePath, navigateToUrl, SettingsSubTab } from '../utils/router';
 import { subscribeToRealtimeEvent } from '../services/socket';
 import { LocalBackupPanel } from '../components/LocalBackupPanel';
@@ -70,7 +77,10 @@ export const SettingsScreen: React.FC = () => {
     updateStoreInfo,
     canUseFeature,
     setActiveScreen,
+    isOnline,
   } = usePos();
+
+  const storeScope = storeInfo?.id || currentUser?.storeId || currentUser?.id || 'default';
 
   const [activeTab, setActiveTabState] = useState<SettingsSubTab>(() => {
     return parseRoute().settingsTab;
@@ -120,6 +130,7 @@ export const SettingsScreen: React.FC = () => {
   const [timezone, setTimezone] = useState(storeInfo.timezone || 'Asia/Dhaka');
   const [savingStore, setSavingStore] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
+  const [storeFeedback, setStoreFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   useEffect(() => {
     if (storeInfo) {
@@ -135,12 +146,15 @@ export const SettingsScreen: React.FC = () => {
   }, [storeInfo]);
 
   // Support & Tickets State
-  const [supportTickets, setSupportTickets] = useState<SupportTicket[]>([]);
+  const [supportTickets, setSupportTickets] = useState<SupportTicket[]>(
+    () => getLocallyCachedSupportTickets(storeScope) || []
+  );
   const [supportLoading, setSupportLoading] = useState(false);
   const [newTicketModalOpen, setNewTicketModalOpen] = useState(false);
   const [selectedTicketForChat, setSelectedTicketForChat] = useState<SupportTicket | null>(null);
   const [ownerReplyText, setOwnerReplyText] = useState('');
   const [ownerReplySubmitting, setOwnerReplySubmitting] = useState(false);
+  const [ownerReplyError, setOwnerReplyError] = useState<string | null>(null);
   const [ticketCategory, setTicketCategory] = useState('POS ও বিলিং');
   const [ticketSubject, setTicketSubject] = useState('');
   const [ticketMessage, setTicketMessage] = useState('');
@@ -148,16 +162,31 @@ export const SettingsScreen: React.FC = () => {
   const [ticketSubmitting, setTicketSubmitting] = useState(false);
   const [ticketError, setTicketError] = useState<string | null>(null);
   const [ticketFeedback, setTicketFeedback] = useState<string | null>(null);
-  const [adminNotices, setAdminNotices] = useState<any[]>([]);
+  const [adminNotices, setAdminNotices] = useState<any[]>(
+    () => getLocallyCachedAdminNotices(storeScope) || []
+  );
   const [noticesLoading, setNoticesLoading] = useState(false);
   const [selectedAdminNotice, setSelectedAdminNotice] = useState<any | null>(null);
 
+  useEffect(() => {
+    const cachedTickets = getLocallyCachedSupportTickets(storeScope);
+    if (cachedTickets) setSupportTickets(cachedTickets);
+    const cachedNotices = getLocallyCachedAdminNotices(storeScope);
+    if (cachedNotices) setAdminNotices(cachedNotices);
+  }, [storeScope]);
+
   const fetchSupportTickets = async () => {
+    if (!isOnline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+      const cached = getLocallyCachedSupportTickets(storeScope);
+      if (cached) setSupportTickets(cached);
+      return;
+    }
     setSupportLoading(true);
     try {
       const res = await api.getStoreSupportTickets();
       if (res && res.tickets) {
         setSupportTickets(res.tickets);
+        cacheSupportTicketsLocally(res.tickets, storeScope);
         let pendingTicketId: string | null = null;
         try {
           pendingTicketId = sessionStorage.getItem('shoppos_open_ticket_id');
@@ -179,6 +208,8 @@ export const SettingsScreen: React.FC = () => {
         }
       }
     } catch (err: any) {
+      const cached = getLocallyCachedSupportTickets(storeScope);
+      if (cached) setSupportTickets(cached);
       console.warn('Failed to load support tickets:', err.message);
     } finally {
       setSupportLoading(false);
@@ -186,14 +217,21 @@ export const SettingsScreen: React.FC = () => {
   };
 
   const fetchAdminNotices = async () => {
+    if (!isOnline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+      const cached = getLocallyCachedAdminNotices(storeScope);
+      if (cached) setAdminNotices(cached);
+      return;
+    }
     setNoticesLoading(true);
     try {
       const res = await api.getStoreNotices();
       if (res && res.notices) {
         setAdminNotices(res.notices);
+        cacheAdminNoticesLocally(res.notices, storeScope);
       }
     } catch {
-      // safe fallback
+      const cached = getLocallyCachedAdminNotices(storeScope);
+      if (cached) setAdminNotices(cached);
     } finally {
       setNoticesLoading(false);
     }
@@ -282,10 +320,11 @@ export const SettingsScreen: React.FC = () => {
         const incomingId = incoming._id || incoming.id;
         setSupportTickets((prev) => {
           const exists = prev.some((t) => (t._id || t.id) === incomingId);
-          if (exists) {
-            return prev.map((t) => ((t._id || t.id) === incomingId ? incoming : t));
-          }
-          return [incoming, ...prev];
+          const next = exists
+            ? prev.map((t) => ((t._id || t.id) === incomingId ? incoming : t))
+            : [incoming, ...prev];
+          cacheSupportTicketsLocally(next, storeScope);
+          return next;
         });
         setSelectedTicketForChat((prev) => {
           if (prev && (prev._id || prev.id) === incomingId) return incoming;
@@ -305,10 +344,12 @@ export const SettingsScreen: React.FC = () => {
 
       const incomingId = incoming._id || incoming.id;
       setAdminNotices((prev) => {
-        if (incomingId && prev.some((n) => (n._id || n.id) === incomingId)) {
-          return prev.map((n) => ((n._id || n.id) === incomingId ? { ...n, ...incoming } : n));
-        }
-        return [incoming, ...prev];
+        const next =
+          incomingId && prev.some((n) => (n._id || n.id) === incomingId)
+            ? prev.map((n) => ((n._id || n.id) === incomingId ? { ...n, ...incoming } : n))
+            : [incoming, ...prev];
+        cacheAdminNoticesLocally(next, storeScope);
+        return next;
       });
     });
 
@@ -444,6 +485,7 @@ export const SettingsScreen: React.FC = () => {
   const handleSaveStore = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingStore(true);
+    setStoreFeedback(null);
     try {
       await updateStoreInfo({
         name: storeName.trim(),
@@ -456,17 +498,33 @@ export const SettingsScreen: React.FC = () => {
         timezone,
       });
       setSavedSuccess(true);
-      setTimeout(() => setSavedSuccess(false), 2500);
+      setStoreFeedback({
+        type: 'success',
+        message: !isOnline
+          ? 'অফলাইন: সেটিংস লোকালি সংরক্ষিত হয়েছে — অনলাইনে গেলে সিঙ্ক হবে।'
+          : 'সেটিংস সংরক্ষিত হয়েছে',
+      });
+      setTimeout(() => {
+        setSavedSuccess(false);
+        setStoreFeedback(null);
+      }, 3000);
+    } catch (err: any) {
+      setStoreFeedback({
+        type: 'error',
+        message: err?.message || 'দোকানের সেটিংস সংরক্ষণ করা যায়নি।',
+      });
     } finally {
       setSavingStore(false);
     }
   };
 
-
-
   const handleCreateTicket = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!ticketSubject.trim() || !ticketMessage.trim()) return;
+    if (!isOnline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+      setTicketError('নতুন সাপোর্ট টিকেট পাঠাতে ইন্টারনেট সংযোগ প্রয়োজন।');
+      return;
+    }
     setTicketSubmitting(true);
     setTicketError(null);
     setTicketFeedback(null);
@@ -492,7 +550,11 @@ export const SettingsScreen: React.FC = () => {
         setTicketError('টিকেট জমা দেওয়া যায়নি। আবার চেষ্টা করুন।');
       }
     } catch (err: any) {
-      setTicketError(err.message || 'টিকেট তৈরি করতে সমস্যা হয়েছে।');
+      setTicketError(
+        isLikelyNetworkError(err)
+          ? 'নেটওয়ার্ক সংযোগ না থাকায় টিকেট পাঠানো যায়নি।'
+          : err.message || 'টিকেট তৈরি করতে সমস্যা হয়েছে।'
+      );
     } finally {
       setTicketSubmitting(false);
     }
@@ -501,9 +563,14 @@ export const SettingsScreen: React.FC = () => {
   const handleSendOwnerReply = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedTicketForChat || !ownerReplyText.trim()) return;
+    if (!isOnline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+      setOwnerReplyError('উত্তর পাঠাতে ইন্টারনেট সংযোগ প্রয়োজন।');
+      return;
+    }
     const ticketId = selectedTicketForChat._id || selectedTicketForChat.id;
     if (!ticketId) return;
 
+    setOwnerReplyError(null);
     setOwnerReplySubmitting(true);
     try {
       const res = await api.sendStoreSupportReply(ticketId, ownerReplyText.trim());
@@ -513,7 +580,11 @@ export const SettingsScreen: React.FC = () => {
         await fetchSupportTickets();
       }
     } catch (err: any) {
-      console.warn('Failed to send reply:', err.message);
+      setOwnerReplyError(
+        isLikelyNetworkError(err)
+          ? 'নেটওয়ার্ক সংযোগ বিচ্ছিন্ন। সংযোগ ফিরলে আবার চেষ্টা করুন।'
+          : err?.message || 'উত্তর পাঠানো যায়নি।'
+      );
     } finally {
       setOwnerReplySubmitting(false);
     }
@@ -1115,7 +1186,20 @@ export const SettingsScreen: React.FC = () => {
           {/* Single Footer Save Action */}
           <div className="pt-4 border-t border-slate-100 flex items-center justify-between gap-3">
             <div className="text-xs">
-              {savedSuccess ? (
+              {storeFeedback ? (
+                <span
+                  className={`font-semibold inline-flex items-center gap-1.5 ${
+                    storeFeedback.type === 'success' ? 'text-emerald-700' : 'text-rose-600'
+                  }`}
+                >
+                  {storeFeedback.type === 'success' ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                  )}
+                  <span>{storeFeedback.message}</span>
+                </span>
+              ) : savedSuccess ? (
                 <span className="text-emerald-700 font-semibold inline-flex items-center gap-1.5">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600" />
                   <span>সেটিংস সংরক্ষিত হয়েছে</span>
@@ -1143,6 +1227,12 @@ export const SettingsScreen: React.FC = () => {
       {/* TAB 4: সাপোর্ট (Quick Contact Card + Ticket List with Modals) */}
       {activeTab === 'support' && (
         <div className="space-y-4">
+          {!isOnline && (
+            <div className="px-4 py-3 rounded-2xl bg-amber-50 border border-amber-200 flex items-center gap-2.5 text-xs text-amber-900">
+              <WifiOff className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>অফলাইন মোডে সংরক্ষিত সাপোর্ট টিকেট ও অ্যাডমিন নোটিশ দেখা যাচ্ছে। নতুন টিকেট বা উত্তর পাঠাতে ইন্টারনেট চালু করুন।</span>
+            </div>
+          )}
           {/* Priority Support Status Banner */}
           {canUseFeature('priority_support') ? (
             <div className="px-4 py-3 rounded-2xl bg-blue-50 border border-blue-200 flex items-center justify-between gap-3">
@@ -1666,6 +1756,13 @@ export const SettingsScreen: React.FC = () => {
                 })
               )}
             </div>
+
+            {ownerReplyError && (
+              <div className="mb-2 px-3 py-2 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center gap-2">
+                <AlertCircle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                <span>{ownerReplyError}</span>
+              </div>
+            )}
 
             <form onSubmit={handleSendOwnerReply} className="pt-3 border-t border-slate-100 flex gap-2">
               <input

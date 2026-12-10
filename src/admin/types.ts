@@ -122,6 +122,7 @@ export interface AdminAccountRequestItem {
   status: 'pending' | 'contacted' | 'approved' | 'rejected';
   adminNote?: string;
   createdStoreId?: string;
+  createdStoreExists?: boolean;
   createdOwnerId?: string;
   reviewedBy?: string;
   reviewedAt?: string;

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   UserPlus,
   Search,
@@ -19,6 +19,7 @@ import {
   AlertCircle,
   FileText,
   Crown,
+  RotateCcw,
 } from 'lucide-react';
 import { api, invalidateClientCache } from '../../services/api';
 import { subscribeToRealtimeEvent } from '../../services/socket';
@@ -33,19 +34,44 @@ interface AdminRequestsScreenProps {
   onAlertsChanged?: () => void;
 }
 
+const BANGLA_DIGIT_MAP: Record<string, string> = {
+  '০': '0',
+  '১': '1',
+  '২': '2',
+  '৩': '3',
+  '৪': '4',
+  '৫': '5',
+  '৬': '6',
+  '৭': '7',
+  '৮': '8',
+  '৯': '9',
+};
+
+function normalizeBdPhoneInput(raw: string): string {
+  const ascii = (raw || '').replace(/[০-৯]/g, (ch) => BANGLA_DIGIT_MAP[ch] ?? ch);
+  const cleaned = ascii.trim().replace(/[\s\-()]/g, '').replace(/^\+?88/, '');
+  if (/^1[3-9]\d{8}$/.test(cleaned)) return `0${cleaned}`;
+  return cleaned;
+}
+
 function mapStoreTypeOption(rawType: string): string {
   const lower = (rawType || '').toLowerCase();
-  if (lower.includes('ফার্মেসি') || lower.includes('pharmacy')) return 'pharmacy';
+  if (lower.includes('ফার্মেসি') || lower.includes('মেডিকেল') || lower.includes('pharmacy') || lower.includes('medical')) return 'pharmacy';
   if (lower.includes('ফ্যাশন') || lower.includes('গার্মেন্টস') || lower.includes('fashion')) return 'fashion';
   if (lower.includes('ইলেকট্রনিক্স') || lower.includes('মোবাইল') || lower.includes('electronics')) return 'electronics';
-  if (lower.includes('রেস্টুরেন্ট') || lower.includes('restaurant')) return 'restaurant';
+  if (lower.includes('রেস্টুরেন্ট') || lower.includes('ক্যাফে') || lower.includes('restaurant') || lower.includes('cafe')) return 'restaurant';
   if (lower.includes('মুদি') || lower.includes('grocery')) return 'grocery';
   return 'general';
 }
 
 function buildDirectWhatsappUrl(phone: string, shopName: string): string {
-  const digits = (phone || '').replace(/[^\d]/g, '');
-  const waNumber = digits.startsWith('88') ? digits : `88${digits}`;
+  const normalized = normalizeBdPhoneInput(phone);
+  const digits = normalized.replace(/[^\d]/g, '');
+  const waNumber = digits.startsWith('880')
+    ? digits
+    : digits.startsWith('0')
+    ? `88${digits}`
+    : `880${digits}`;
   const text = encodeURIComponent(
     `আসসালামু আলাইকুম, আপনার "${shopName}" দোকানের ShopPOS অ্যাকাউন্ট রিকোয়েস্টের বিষয়ে যোগাযোগ করছি।`
   );
@@ -115,25 +141,59 @@ export const AdminRequestsScreen: React.FC<AdminRequestsScreenProps> = ({
   // Delete confirm modal state
   const [deleteTarget, setDeleteTarget] = useState<AdminAccountRequestItem | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [fetchError, setFetchError] = useState<string | null>(null);
 
-  const combinedSearch = (searchQuery || localSearch).trim();
+  const onShowToastRef = useRef(onShowToast);
+  const onAlertsChangedRef = useRef(onAlertsChanged);
+  const onClearSelectedRequestRef = useRef(onClearSelectedRequest);
+  const fetchSeqRef = useRef(0);
+
+  useEffect(() => {
+    onShowToastRef.current = onShowToast;
+  }, [onShowToast]);
+
+  useEffect(() => {
+    onAlertsChangedRef.current = onAlertsChanged;
+  }, [onAlertsChanged]);
+
+  useEffect(() => {
+    onClearSelectedRequestRef.current = onClearSelectedRequest;
+  }, [onClearSelectedRequest]);
+
+  const combinedSearch = [searchQuery.trim(), localSearch.trim()].filter(Boolean).join(' ').trim();
+  const [debouncedSearch, setDebouncedSearch] = useState(combinedSearch);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(combinedSearch);
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [combinedSearch]);
 
   const fetchRequests = useCallback(async () => {
+    const reqId = ++fetchSeqRef.current;
     try {
       setLoading(true);
+      setFetchError(null);
       const res = await api.getAdminAccountRequests({
         status: statusFilter,
         plan: planFilter,
-        search: combinedSearch,
+        search: debouncedSearch,
       });
+      if (reqId !== fetchSeqRef.current) return;
       if (res?.requests) setRequests(res.requests);
       if (res?.counts) setCounts(res.counts);
     } catch (err: any) {
-      onShowToast?.(err?.message || 'Failed to load account requests.', 'danger');
+      if (reqId !== fetchSeqRef.current) return;
+      const msg = err?.message || 'Failed to load account requests.';
+      setFetchError(msg);
+      onShowToastRef.current?.(msg, 'danger');
     } finally {
-      setLoading(false);
+      if (reqId === fetchSeqRef.current) {
+        setLoading(false);
+      }
     }
-  }, [statusFilter, planFilter, combinedSearch, onShowToast]);
+  }, [statusFilter, planFilter, debouncedSearch]);
 
   useEffect(() => {
     fetchRequests();
@@ -141,8 +201,9 @@ export const AdminRequestsScreen: React.FC<AdminRequestsScreenProps> = ({
 
   useEffect(() => {
     const handleRealtime = () => {
-      invalidateClientCache('/api/admin/account-requests');
+      invalidateClientCache('/api/admin');
       fetchRequests();
+      onAlertsChangedRef.current?.();
     };
     const unsubCreated = subscribeToRealtimeEvent('ACCOUNT_REQUEST_CREATED', handleRealtime);
     const unsubUpdated = subscribeToRealtimeEvent('ACCOUNT_REQUEST_UPDATED', handleRealtime);
@@ -174,16 +235,57 @@ export const AdminRequestsScreen: React.FC<AdminRequestsScreenProps> = ({
   }, []);
 
   useEffect(() => {
-    if (initialSelectedRequestId && requests.length > 0) {
-      const match = requests.find((r) => r._id === initialSelectedRequestId);
-      if (match) {
-        if (match.status !== 'approved') {
-          openApproveModal(match);
-        }
-        onClearSelectedRequest?.();
+    if (!initialSelectedRequestId || loading) return;
+
+    const match = requests.find((r) => r._id === initialSelectedRequestId);
+    if (match) {
+      if (match.status !== 'approved') {
+        openApproveModal(match);
+      } else {
+        onShowToastRef.current?.('This request has already been approved.', 'success');
       }
+      onClearSelectedRequestRef.current?.();
+      return;
     }
-  }, [initialSelectedRequestId, requests, openApproveModal, onClearSelectedRequest]);
+
+    if (statusFilter !== 'all' || planFilter !== 'all' || localSearch.trim() !== '') {
+      setStatusFilter('all');
+      setPlanFilter('all');
+      setLocalSearch('');
+      setDebouncedSearch('');
+      return;
+    }
+
+    if (!searchQuery.trim() && !fetchError) {
+      onShowToastRef.current?.('Requested account inquiry was not found.', 'danger');
+      onClearSelectedRequestRef.current?.();
+    }
+  }, [
+    initialSelectedRequestId,
+    loading,
+    requests,
+    statusFilter,
+    planFilter,
+    localSearch,
+    searchQuery,
+    fetchError,
+    openApproveModal,
+  ]);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (deleteTarget && !deleting) {
+        setDeleteTarget(null);
+      } else if (noteModalTarget && !savingNote) {
+        setNoteModalTarget(null);
+      } else if (approveTarget && !approving) {
+        setApproveTarget(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [approveTarget, approving, noteModalTarget, savingNote, deleteTarget, deleting]);
 
   const handleMarkStatus = async (
     reqItem: AdminAccountRequestItem,
@@ -195,12 +297,12 @@ export const AdminRequestsScreen: React.FC<AdminRequestsScreenProps> = ({
         status: nextStatus,
         ...(noteOverride !== undefined ? { adminNote: noteOverride } : {}),
       });
-      onShowToast?.(`Request marked as ${nextStatus}.`, 'success');
-      invalidateClientCache('/api/admin/account-requests');
+      onShowToastRef.current?.(`Request marked as ${nextStatus}.`, 'success');
+      invalidateClientCache('/api/admin');
       await fetchRequests();
-      onAlertsChanged?.();
+      onAlertsChangedRef.current?.();
     } catch (err: any) {
-      onShowToast?.(err?.message || 'Failed to update status.', 'danger');
+      onShowToastRef.current?.(err?.message || 'Failed to update status.', 'danger');
     }
   };
 
@@ -213,17 +315,17 @@ export const AdminRequestsScreen: React.FC<AdminRequestsScreenProps> = ({
         ...(noteModalMode === 'reject' ? { status: 'rejected' } : {}),
         adminNote: noteInput.trim(),
       });
-      onShowToast?.(
+      onShowToastRef.current?.(
         noteModalMode === 'reject' ? 'Request rejected.' : 'Admin note saved.',
         'success'
       );
       setNoteModalTarget(null);
       setNoteInput('');
-      invalidateClientCache('/api/admin/account-requests');
+      invalidateClientCache('/api/admin');
       await fetchRequests();
-      onAlertsChanged?.();
+      onAlertsChangedRef.current?.();
     } catch (err: any) {
-      onShowToast?.(err?.message || 'Failed to save changes.', 'danger');
+      onShowToastRef.current?.(err?.message || 'Failed to save changes.', 'danger');
     } finally {
       setSavingNote(false);
     }
@@ -234,25 +336,39 @@ export const AdminRequestsScreen: React.FC<AdminRequestsScreenProps> = ({
     if (!approveTarget) return;
     setApproveError(null);
 
-    if (!approveForm.shopName.trim() || !approveForm.ownerName.trim()) {
-      setApproveError('Shop name and owner name are required.');
+    const cleanShop = approveForm.shopName.trim();
+    const cleanOwner = approveForm.ownerName.trim();
+    const normalizedPhone = normalizeBdPhoneInput(approveForm.ownerPhone);
+    const cleanPass = approveForm.ownerPassword.trim();
+    const cleanPin = approveForm.pin.trim();
+
+    if (cleanShop.length < 2 || !cleanOwner) {
+      setApproveError('Valid shop name and owner name are required.');
       return;
     }
-    if (approveForm.ownerPassword.trim().length < 4) {
+    if (!/^01[3-9]\d{8}$/.test(normalizedPhone)) {
+      setApproveError('Valid 11-digit mobile number (01XXXXXXXXX) is required.');
+      return;
+    }
+    if (cleanPass.length < 4) {
       setApproveError('Password must be at least 4 characters.');
+      return;
+    }
+    if (cleanPin.length > 0 && cleanPin.length < 4) {
+      setApproveError('Staff PIN must be at least 4 characters.');
       return;
     }
 
     setApproving(true);
     try {
       const res = await api.approveAdminAccountRequest(approveTarget._id, {
-        shopName: approveForm.shopName.trim(),
+        shopName: cleanShop,
         branch: approveForm.branch.trim() || 'Main Branch',
-        ownerName: approveForm.ownerName.trim(),
-        ownerPhone: approveForm.ownerPhone.trim(),
+        ownerName: cleanOwner,
+        ownerPhone: normalizedPhone,
         ownerEmail: approveForm.ownerEmail.trim() || undefined,
-        ownerPassword: approveForm.ownerPassword.trim(),
-        pin: approveForm.pin.trim() || '1234',
+        ownerPassword: cleanPass,
+        pin: cleanPin || '1234',
         storeType: approveForm.storeType,
         plan: approveForm.plan,
         seedProducts: approveForm.seedProducts,
@@ -263,10 +379,10 @@ export const AdminRequestsScreen: React.FC<AdminRequestsScreenProps> = ({
         credentials: res.credentials,
         whatsappShareUrl: res.whatsappShareUrl,
       });
-      onShowToast?.(res.message || 'Account created successfully.', 'success');
+      onShowToastRef.current?.(res.message || 'Account created successfully.', 'success');
       invalidateClientCache('/api/admin');
       await fetchRequests();
-      onAlertsChanged?.();
+      onAlertsChangedRef.current?.();
     } catch (err: any) {
       setApproveError(err?.message || 'Failed to approve request.');
     } finally {
@@ -279,19 +395,19 @@ export const AdminRequestsScreen: React.FC<AdminRequestsScreenProps> = ({
     setDeleting(true);
     try {
       await api.deleteAdminAccountRequest(deleteTarget._id);
-      onShowToast?.('Account request deleted.', 'success');
+      onShowToastRef.current?.('Account request deleted.', 'success');
       setDeleteTarget(null);
-      invalidateClientCache('/api/admin/account-requests');
+      invalidateClientCache('/api/admin');
       await fetchRequests();
-      onAlertsChanged?.();
+      onAlertsChangedRef.current?.();
     } catch (err: any) {
-      onShowToast?.(err?.message || 'Failed to delete request.', 'danger');
+      onShowToastRef.current?.(err?.message || 'Failed to delete request.', 'danger');
     } finally {
       setDeleting(false);
     }
   };
 
-  const handleCopyCredentials = () => {
+  const handleCopyCredentials = async () => {
     if (!provisionedResult) return;
     const c = provisionedResult.credentials;
     const text = [
@@ -302,10 +418,32 @@ export const AdminRequestsScreen: React.FC<AdminRequestsScreenProps> = ({
       `Password: ${c.loginPassword}`,
       `Staff PIN: ${c.pin}`,
     ].join('\n');
-    navigator.clipboard?.writeText(text).then(() => {
+
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        setCopiedCreds(true);
+        setTimeout(() => setCopiedCreds(false), 2000);
+        return;
+      }
+    } catch {
+      // Fallback below
+    }
+
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
       setCopiedCreds(true);
       setTimeout(() => setCopiedCreds(false), 2000);
-    });
+    } catch {
+      onShowToastRef.current?.('Could not copy automatically. Please copy manually.', 'danger');
+    }
   };
 
   const formatDateTime = (iso?: string) => {
@@ -490,6 +628,22 @@ export const AdminRequestsScreen: React.FC<AdminRequestsScreenProps> = ({
               </div>
             ))}
           </div>
+        ) : fetchError && requests.length === 0 ? (
+          <div className="py-12 px-4 text-center space-y-3">
+            <AlertCircle className="w-8 h-8 text-rose-400 mx-auto" />
+            <div>
+              <p className="text-sm font-semibold text-slate-800">Could not load account requests</p>
+              <p className="text-xs text-slate-500 max-w-md mx-auto mt-1">{fetchError}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => fetchRequests()}
+              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Retry</span>
+            </button>
+          </div>
         ) : requests.length === 0 ? (
           <div className="py-12 px-4 text-center space-y-2">
             <UserPlus className="w-8 h-8 text-slate-300 mx-auto" />
@@ -613,6 +767,18 @@ export const AdminRequestsScreen: React.FC<AdminRequestsScreenProps> = ({
                               <FileText className="w-3.5 h-3.5" />
                             </button>
 
+                            {reqItem.status === 'rejected' && (
+                              <button
+                                type="button"
+                                onClick={() => handleMarkStatus(reqItem, 'pending')}
+                                title="Reopen to pending"
+                                className="px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-700 rounded-lg font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                                <span>Reopen</span>
+                              </button>
+                            )}
+
                             {reqItem.status !== 'rejected' && (
                               <button
                                 type="button"
@@ -628,6 +794,10 @@ export const AdminRequestsScreen: React.FC<AdminRequestsScreenProps> = ({
                               </button>
                             )}
                           </>
+                        ) : reqItem.createdStoreId && reqItem.createdStoreExists === false ? (
+                          <span className="px-2.5 py-1.5 bg-slate-100 text-slate-500 rounded-lg font-medium">
+                            Shop deleted
+                          </span>
                         ) : (
                           reqItem.createdStoreId &&
                           onNavigateToShop && (

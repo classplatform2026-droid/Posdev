@@ -79,6 +79,20 @@ export const MobileScannerScreen: React.FC<MobileScannerScreenProps> = ({ initia
   const [isJoining, setIsJoining] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
   const [socketLive, setSocketLive] = useState(false);
+  const [isNetworkOnline, setIsNetworkOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+
+  useEffect(() => {
+    const onOnline = () => setIsNetworkOnline(true);
+    const onOffline = () => setIsNetworkOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
 
   // Camera state
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
@@ -115,6 +129,11 @@ export const MobileScannerScreen: React.FC<MobileScannerScreenProps> = ({ initia
       const cleaned = codeToJoin.toUpperCase().replace(/[^A-Z0-9]/g, '').trim();
       if (cleaned.length < 4) {
         setJoinError('পিসি থেকে পাওয়া ৬ অক্ষরের পেয়ারিং কোড লিখুন।');
+        return;
+      }
+
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setJoinError('ইন্টারনেট বা Wi-Fi সংযোগ নেই। ফোনের সংযোগ চালু করে পিসির সাথে যুক্ত হন।');
         return;
       }
 
@@ -203,6 +222,11 @@ export const MobileScannerScreen: React.FC<MobileScannerScreenProps> = ({ initia
       }
       lastScanRef.current = { code: barcode, time: now };
 
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setScanError('অফলাইন সংযোগ: পিসিতে স্ক্যান পাঠাতে Wi-Fi বা মোবাইল ডাটা চালু করুন।');
+        return;
+      }
+
       setScanError(null);
       setIsSending(true);
       playSound('beep');
@@ -258,7 +282,13 @@ export const MobileScannerScreen: React.FC<MobileScannerScreenProps> = ({ initia
         }
       } catch (err: any) {
         if (mountedRef.current) {
-          const msg = err?.message || 'পিসিতে পাঠাতে সমস্যা হয়েছে।';
+          const rawMsg = String(err?.message || '');
+          const isNetErr =
+            (typeof navigator !== 'undefined' && !navigator.onLine) ||
+            /failed to fetch|network|timeout|abort/i.test(rawMsg);
+          const msg = isNetErr
+            ? 'নেটওয়ার্ক সংযোগ বিচ্ছিন্ন। সংযোগ ফিরলে আবার স্ক্যান করুন।'
+            : rawMsg || 'পিসিতে পাঠাতে সমস্যা হয়েছে।';
           setScanError(msg);
           if (msg.includes('মেয়াদ শেষ') || msg.includes('বন্ধ')) {
             setSession(null);
@@ -443,6 +473,13 @@ export const MobileScannerScreen: React.FC<MobileScannerScreenProps> = ({ initia
               </p>
             </div>
 
+            {!isNetworkOnline && (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-start gap-2">
+                <WifiOff className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                <span>অফলাইন মোড: পিসির সাথে লাইভ বারকোড ব্রিজ ব্যবহার করতে Wi-Fi বা USB Tethering সংযোগ চালু করুন।</span>
+              </div>
+            )}
+
             {joinError && (
               <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-500" />
@@ -551,6 +588,12 @@ export const MobileScannerScreen: React.FC<MobileScannerScreenProps> = ({ initia
       </header>
 
       <main className="flex-1 max-w-md w-full mx-auto p-3.5 space-y-3.5">
+        {!isNetworkOnline && (
+          <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-start gap-2">
+            <WifiOff className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+            <span>নেটওয়ার্ক সংযোগ বিচ্ছিন্ন। সংযোগ ফিরলে পিসিতে স্ক্যান পাঠানো আবার চালু হবে।</span>
+          </div>
+        )}
         {/* Camera Box */}
         <div className="relative rounded-2xl overflow-hidden bg-slate-950 min-h-[250px] border border-slate-200 flex items-center justify-center">
           <div id="mobile-companion-reader" className="w-full h-full object-cover" />

@@ -503,7 +503,7 @@ export const SalesScreen: React.FC = () => {
 
   const handleConfirmAdjustment = async () => {
     if (!saleToRefund) return;
-    if (!isOnline) {
+    if (!isOnline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
       setRefundError('রিফান্ড বা পণ্য পরিবর্তন করতে ইন্টারনেট সংযোগ প্রয়োজন।');
       return;
     }
@@ -1145,6 +1145,12 @@ export const SalesScreen: React.FC = () => {
 
             {/* Body */}
             <div className="px-5 py-4 overflow-y-auto flex-1 space-y-4">
+              {!isOnline && (
+                <div className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900 flex items-center gap-2">
+                  <WifiOff className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                  <span>অফলাইন মোডে রিফান্ড বা পণ্য পরিবর্তন করা যাবে না। ইন্টারনেট চালু করে চেষ্টা করুন।</span>
+                </div>
+              )}
               {(saleToRefund.refundedTotal || 0) > 0 && (
                 <div className="px-3 py-2 rounded-xl bg-amber-50/70 border border-amber-200/70 text-[11px] text-amber-900 flex items-center justify-between">
                   <span>ইতিমধ্যে রিফান্ড হয়েছে</span>

@@ -1078,6 +1078,8 @@ export async function initDatabase() {
         await nativeDb.collection('sales_summaries').createIndex({ storeId: 1, periodType: 1, periodKey: 1 }, { unique: true });
         await nativeDb.collection('summary_applied_events').createIndex({ storeId: 1, saleId: 1, eventType: 1 });
         await nativeDb.collection('retention_logs').createIndex({ storeId: 1, executedAt: -1 });
+        await nativeDb.collection('account_requests').createIndex({ status: 1, createdAt: -1 });
+        await nativeDb.collection('account_requests').createIndex({ ownerPhone: 1, status: 1 });
       } catch {
         // Ignore index creation error
       }
@@ -1909,8 +1911,9 @@ export const StoreRepo = {
     billingCycle?: 'monthly' | 'yearly';
     seedProducts?: boolean;
   }): Promise<{ store: StoreDoc; owner: UserDoc }> {
-    const storeId = `store_${Date.now()}`;
-    const ownerId = `usr_${Date.now()}`;
+    const randSuffix = Math.floor(Math.random() * 1000);
+    const storeId = `store_${Date.now()}_${randSuffix}`;
+    const ownerId = `usr_${Date.now()}_${randSuffix}`;
     const salt = await bcrypt.genSalt(10);
     const rawPass = (payload.ownerPassword && payload.ownerPassword.trim()) ? payload.ownerPassword.trim() : '123456';
     const rawPin = (payload.pin && payload.pin.trim()) ? payload.pin.trim() : '1234';
@@ -2190,12 +2193,27 @@ export const StoreRepo = {
 
 export const UsersRepo = {
   async findByIdentifier(identifier: string): Promise<UserDoc | null> {
-    const clean = identifier.trim();
-    const digitsOnly = clean.replace(/[\s\-\(\)\+]/g, '');
+    const raw = typeof identifier === 'string' ? identifier : String(identifier || '');
+    const banglaDigits: Record<string, string> = {
+      '০': '0',
+      '১': '1',
+      '২': '2',
+      '৩': '3',
+      '৪': '4',
+      '৫': '5',
+      '৬': '6',
+      '৭': '7',
+      '৮': '8',
+      '৯': '9',
+    };
+    const clean = raw.replace(/[০-৯]/g, (c) => banglaDigits[c] ?? c).trim();
+    if (!clean) return null;
+    const digitsOnly = clean.replace(/\D/g, '');
+    const escapedClean = clean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
     if (isUsingRemoteMongo && nativeDb) {
       const orClauses: any[] = [
-        { email: { $regex: new RegExp(`^${clean}$`, 'i') } },
+        { email: { $regex: new RegExp(`^${escapedClean}$`, 'i') } },
         { phone: clean },
       ];
       if (digitsOnly.length >= 7) {
@@ -2208,9 +2226,12 @@ export const UsersRepo = {
     const doc = localDb.users.find((u) => {
       if (u.email && u.email.toLowerCase() === clean.toLowerCase()) return true;
       if (u.phone) {
-        if (u.phone.trim() === clean) return true;
-        const uDigits = u.phone.replace(/[\s\-\(\)\+]/g, '');
-        if (digitsOnly.length >= 7 && (uDigits.endsWith(digitsOnly) || digitsOnly.endsWith(uDigits))) return true;
+        const uClean = u.phone.replace(/[০-৯]/g, (c) => banglaDigits[c] ?? c).trim();
+        if (uClean === clean) return true;
+        const uDigits = uClean.replace(/\D/g, '');
+        if (digitsOnly.length >= 7 && uDigits.length >= 7 && (uDigits.endsWith(digitsOnly) || digitsOnly.endsWith(uDigits))) {
+          return true;
+        }
       }
       return false;
     }) || null;
@@ -4645,6 +4666,21 @@ export const AccountRequestsRepo = {
     }
     const doc = (localDb.account_requests || []).find((r) => r._id === id || (r as any).id === id) || null;
     return normalizeDoc<AccountRequestDoc>(doc);
+  },
+
+  async findPendingByPhone(phone: string): Promise<AccountRequestDoc | null> {
+    const cleanPhone = (phone || '').trim();
+    if (!cleanPhone) return null;
+    if (isUsingRemoteMongo && nativeDb) {
+      const doc = await nativeDb
+        .collection<any>('account_requests')
+        .findOne({ ownerPhone: cleanPhone, status: 'pending' }, { sort: { createdAt: -1 } });
+      return normalizeDoc<AccountRequestDoc>(doc);
+    }
+    const matches = (localDb.account_requests || [])
+      .filter((r) => r.ownerPhone === cleanPhone && r.status === 'pending')
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    return matches.length > 0 ? normalizeDoc<AccountRequestDoc>(matches[0]) : null;
   },
 
   async create(

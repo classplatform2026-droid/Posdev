@@ -1,10 +1,11 @@
-import { api, isLikelyNetworkError } from './api';
+import { api, getStoredToken, isLikelyNetworkError } from './api';
 import {
   getOfflineSalesQueue,
   removeSyncedOfflineSales,
   getOfflineOperationsQueue,
   removeSyncedOfflineOperations,
   getOfflineQueueCount,
+  rewriteOfflineQueuesIdMapping,
 } from './offlineQueue';
 
 type SyncListener = (state: SyncState) => void;
@@ -50,6 +51,25 @@ class SyncEngine {
         this.notify();
       });
 
+      window.addEventListener('shoppos:network_offline', () => {
+        this.lastNetworkFailAt = Date.now();
+        if (this.isOnline) {
+          this.isOnline = false;
+          this.notify();
+        }
+      });
+
+      window.addEventListener('shoppos:network_online', () => {
+        this.lastNetworkFailAt = 0;
+        if (!this.isOnline) {
+          this.isOnline = true;
+          this.notify();
+          if (!this.isSyncing && getOfflineQueueCount() > 0) {
+            this.syncOfflineSales(false);
+          }
+        }
+      });
+
       window.addEventListener('shoppos:offline_queue_changed', () => {
         // Re-prune blockedItems for anything removed from queue
         const saleIds = new Set(getOfflineSalesQueue().map((s) => s.offlineId));
@@ -59,9 +79,9 @@ class SyncEngine {
         );
         this.notify();
 
-        // Only auto-sync immediately if truly online and not immediately after a network failure
+        // Only auto-sync immediately if truly online, authenticated, and not immediately after a network failure
         const recentlyFailed = Date.now() - this.lastNetworkFailAt < 5000;
-        if (this.isOnline && !this.isSyncing && !recentlyFailed && getOfflineQueueCount() > 0) {
+        if (this.isOnline && !this.isSyncing && !recentlyFailed && Boolean(getStoredToken()) && getOfflineQueueCount() > 0) {
           this.syncOfflineSales(false);
         }
       });
@@ -84,6 +104,7 @@ class SyncEngine {
           }
         }
 
+        if (!getStoredToken()) return;
         const totalPending = getOfflineQueueCount();
         if (totalPending === 0) return;
 
@@ -172,6 +193,10 @@ class SyncEngine {
       return { success: true, syncedCount: 0 };
     }
 
+    if (!getStoredToken()) {
+      return { success: false, syncedCount: 0 };
+    }
+
     this.isSyncing = true;
     this.lastError = null;
     this.notify();
@@ -180,34 +205,59 @@ class SyncEngine {
     const nextBlocked: BlockedSyncItem[] = [];
 
     try {
-      // Phase 1: Pre-sale operations (customer_create, stock_adjust, store_update)
-      const preSaleOps = opsQueue.filter(
-        (op) => op.type === 'customer_create' || op.type === 'stock_adjust' || op.type === 'store_update'
+      const pushBlockedOps = (list?: Array<{ opId?: string; type?: string; error: string; code?: string }>) => {
+        if (!Array.isArray(list)) return;
+        list.forEach((b) => {
+          if (b.opId) {
+            nextBlocked.push({
+              id: b.opId,
+              kind: 'operation',
+              label: b.type,
+              code: b.code,
+              error: b.error,
+            });
+          }
+        });
+      };
+
+      // Phase 1: Creation operations (category_create, product_create, customer_create)
+      // Returns idMappings (tempId -> serverId) which we propagate to remaining queues before Phase 2/3/4
+      const phase1Ops = opsQueue.filter(
+        (op) => op.type === 'category_create' || op.type === 'product_create' || op.type === 'customer_create'
       );
-      if (preSaleOps.length > 0) {
-        const resPre = await api.syncOfflineOperations(preSaleOps);
-        if (Array.isArray(resPre?.syncedIds) && resPre.syncedIds.length > 0) {
-          removeSyncedOfflineOperations(resPre.syncedIds);
-          totalSynced += resPre.syncedIds.length;
+      if (phase1Ops.length > 0) {
+        const resPhase1 = await api.syncOfflineOperations(phase1Ops);
+        if (resPhase1?.idMappings && Object.keys(resPhase1.idMappings).length > 0) {
+          rewriteOfflineQueuesIdMapping(resPhase1.idMappings);
         }
-        if (Array.isArray(resPre?.blocked)) {
-          resPre.blocked.forEach((b) => {
-            if (b.opId) {
-              nextBlocked.push({
-                id: b.opId,
-                kind: 'operation',
-                label: b.type,
-                code: b.code,
-                error: b.error,
-              });
-            }
-          });
+        if (Array.isArray(resPhase1?.syncedIds) && resPhase1.syncedIds.length > 0) {
+          removeSyncedOfflineOperations(resPhase1.syncedIds);
+          totalSynced += resPhase1.syncedIds.length;
         }
+        pushBlockedOps(resPhase1?.blocked);
       }
 
-      // Phase 2: Offline sales
-      if (salesQueue.length > 0) {
-        const resSales = await api.syncOfflineSales(salesQueue);
+      // Phase 2: Product edits, stock adjustments, store settings, and profile updates
+      const phase2Ops = getOfflineOperationsQueue().filter(
+        (op) =>
+          op.type === 'product_update' ||
+          op.type === 'stock_adjust' ||
+          op.type === 'store_update' ||
+          op.type === 'profile_update'
+      );
+      if (phase2Ops.length > 0) {
+        const resPhase2 = await api.syncOfflineOperations(phase2Ops);
+        if (Array.isArray(resPhase2?.syncedIds) && resPhase2.syncedIds.length > 0) {
+          removeSyncedOfflineOperations(resPhase2.syncedIds);
+          totalSynced += resPhase2.syncedIds.length;
+        }
+        pushBlockedOps(resPhase2?.blocked);
+      }
+
+      // Phase 3: Offline sales (read freshly after idMappings rewrite!)
+      const currentSalesQueue = getOfflineSalesQueue();
+      if (currentSalesQueue.length > 0) {
+        const resSales = await api.syncOfflineSales(currentSalesQueue);
         if (Array.isArray(resSales?.syncedIds) && resSales.syncedIds.length > 0) {
           removeSyncedOfflineSales(resSales.syncedIds);
           totalSynced += resSales.syncedIds.length;
@@ -227,29 +277,22 @@ class SyncEngine {
         }
       }
 
-      // Phase 3: Ledger operations (customer_payment, customer_due) after sales exist
-      const postSaleOps = getOfflineOperationsQueue().filter(
-        (op) => op.type === 'customer_payment' || op.type === 'customer_due'
+      // Phase 4: Post-sale ledger & delete operations
+      const phase4Ops = getOfflineOperationsQueue().filter(
+        (op) =>
+          op.type === 'customer_payment' ||
+          op.type === 'customer_due' ||
+          op.type === 'customer_delete' ||
+          op.type === 'product_delete' ||
+          op.type === 'category_delete'
       );
-      if (postSaleOps.length > 0) {
-        const resPost = await api.syncOfflineOperations(postSaleOps);
-        if (Array.isArray(resPost?.syncedIds) && resPost.syncedIds.length > 0) {
-          removeSyncedOfflineOperations(resPost.syncedIds);
-          totalSynced += resPost.syncedIds.length;
+      if (phase4Ops.length > 0) {
+        const resPhase4 = await api.syncOfflineOperations(phase4Ops);
+        if (Array.isArray(resPhase4?.syncedIds) && resPhase4.syncedIds.length > 0) {
+          removeSyncedOfflineOperations(resPhase4.syncedIds);
+          totalSynced += resPhase4.syncedIds.length;
         }
-        if (Array.isArray(resPost?.blocked)) {
-          resPost.blocked.forEach((b) => {
-            if (b.opId) {
-              nextBlocked.push({
-                id: b.opId,
-                kind: 'operation',
-                label: b.type,
-                code: b.code,
-                error: b.error,
-              });
-            }
-          });
-        }
+        pushBlockedOps(resPhase4?.blocked);
       }
 
       this.blockedItems = nextBlocked;

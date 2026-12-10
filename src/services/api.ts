@@ -152,10 +152,13 @@ export function getClientCacheStats() {
 export function isLikelyNetworkError(err: any): boolean {
   if (!err) return typeof navigator !== 'undefined' && !navigator.onLine;
   if (err.isNetworkError === true) return true;
+  if (err.name === 'AbortError') return true;
   if (typeof navigator !== 'undefined' && !navigator.onLine) return true;
   const status = Number(err.status);
-  if (status === 0 || status === 502 || status === 503 || status === 504) return true;
-  if (err instanceof TypeError) return true;
+  if (status === 0 || status === 502 || status === 503 || status === 504 || (status >= 520 && status <= 529)) {
+    return true;
+  }
+  if (err instanceof TypeError || err instanceof SyntaxError) return true;
   const msg = String(err.message || '').toLowerCase();
   return (
     msg.includes('failed to fetch') ||
@@ -164,12 +167,45 @@ export function isLikelyNetworkError(err: any): boolean {
     msg.includes('network') ||
     msg.includes('timeout') ||
     msg.includes('timed out') ||
+    msg.includes('aborted') ||
     msg.includes('connection') ||
-    msg.includes('offline')
+    msg.includes('offline') ||
+    msg.includes('unexpected token') ||
+    msg.includes('not valid json')
   );
 }
 
-async function request<T>(endpoint: string, options: RequestInit = {}, ttlMs = 0): Promise<T> {
+function emitNetworkSignal(online: boolean, endpoint: string) {
+  if (typeof window === 'undefined' || endpoint === '/api/health') return;
+  try {
+    window.dispatchEvent(new CustomEvent(online ? 'shoppos:network_online' : 'shoppos:network_offline'));
+  } catch {}
+}
+
+async function fetchWithTimeout(url: string, options: RequestInit, timeoutMs = 12000): Promise<Response> {
+  if (options.signal || typeof AbortController === 'undefined') {
+    return fetch(url, options);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+interface RequestBehaviorOptions {
+  skipNetworkSignal?: boolean;
+  timeoutMs?: number;
+}
+
+async function request<T>(
+  endpoint: string,
+  options: RequestInit = {},
+  ttlMs = 0,
+  behavior: RequestBehaviorOptions = {}
+): Promise<T> {
   const method = (options.method || 'GET').toUpperCase();
 
   if (method === 'GET' && ttlMs > 0) {
@@ -244,30 +280,42 @@ async function request<T>(endpoint: string, options: RequestInit = {}, ttlMs = 0
   const fetchPromise = (async () => {
     clientMisses++;
     const targetUrl = resolveApiUrl(endpoint);
+    const timeoutMs =
+      behavior.timeoutMs ?? (endpoint === '/api/health' ? 5000 : method === 'GET' ? 12000 : 15000);
     let res: Response;
     try {
-      res = await fetch(targetUrl, {
-        ...options,
-        headers,
-      });
+      res = await fetchWithTimeout(
+        targetUrl,
+        {
+          ...options,
+          headers,
+        },
+        timeoutMs
+      );
     } catch (networkErr: any) {
-      if (method === 'GET') {
-        await new Promise((r) => setTimeout(r, 300));
+      if (method === 'GET' && endpoint !== '/api/health') {
+        await new Promise((r) => setTimeout(r, 250));
         try {
-          res = await fetch(targetUrl, {
-            ...options,
-            headers,
-          });
+          res = await fetchWithTimeout(
+            targetUrl,
+            {
+              ...options,
+              headers,
+            },
+            timeoutMs
+          );
         } catch (retryErr: any) {
           if (retryErr && typeof retryErr === 'object') {
             retryErr.isNetworkError = true;
           }
+          emitNetworkSignal(false, endpoint);
           throw retryErr;
         }
       } else {
         if (networkErr && typeof networkErr === 'object') {
           networkErr.isNetworkError = true;
         }
+        emitNetworkSignal(false, endpoint);
         throw networkErr;
       }
     }
@@ -275,16 +323,20 @@ async function request<T>(endpoint: string, options: RequestInit = {}, ttlMs = 0
     if (!res.ok) {
       const errorData = await res.json().catch(() => ({ error: `Request failed with status ${res.status}` }));
 
+      const isLoginOrPublicEndpoint =
+        endpoint === '/api/auth/login' || endpoint.startsWith('/api/public/');
+
       const isAuthExpired =
-        res.status === 401 ||
-        (res.status === 403 &&
-          (errorData.code === 'UNAUTHORIZED' ||
-            errorData.code === 'ADMIN_REQUIRED' ||
-            errorData.code === 'USER_NOT_FOUND' ||
-            errorData.error?.toLowerCase().includes('token') ||
-            errorData.error?.toLowerCase().includes('expired') ||
-            errorData.error?.toLowerCase().includes('authentication') ||
-            errorData.error?.toLowerCase().includes('privileges required')));
+        !isLoginOrPublicEndpoint &&
+        (res.status === 401 ||
+          (res.status === 403 &&
+            (errorData.code === 'UNAUTHORIZED' ||
+              errorData.code === 'ADMIN_REQUIRED' ||
+              errorData.code === 'USER_NOT_FOUND' ||
+              errorData.error?.toLowerCase().includes('token') ||
+              errorData.error?.toLowerCase().includes('expired') ||
+              errorData.error?.toLowerCase().includes('authentication') ||
+              errorData.error?.toLowerCase().includes('privileges required'))));
 
       if (isAuthExpired) {
         setStoredToken(null);
@@ -319,17 +371,36 @@ async function request<T>(endpoint: string, options: RequestInit = {}, ttlMs = 0
       const err = new Error(errorData.error || `HTTP error ${res.status}`);
       (err as any).code = errorData.code;
       (err as any).status = res.status;
-      (err as any).isNetworkError = res.status === 502 || res.status === 503 || res.status === 504;
+      (err as any).isNetworkError =
+        res.status === 502 ||
+        res.status === 503 ||
+        res.status === 504 ||
+        (res.status >= 520 && res.status <= 529);
       (err as any).resource = errorData.resource;
       (err as any).limit = errorData.limit;
       (err as any).current = errorData.current;
       (err as any).upgradeRequired = errorData.upgradeRequired;
       (err as any).feature = errorData.feature;
       (err as any).planRequired = errorData.planRequired;
+      if ((err as any).isNetworkError) {
+        emitNetworkSignal(false, endpoint);
+      }
       throw err;
     }
 
-    const json = (await res.json()) as T;
+    let json: T;
+    try {
+      json = (await res.json()) as T;
+    } catch {
+      const parseErr = new Error('Server unreachable or returned an invalid response.');
+      (parseErr as any).isNetworkError = true;
+      emitNetworkSignal(false, endpoint);
+      throw parseErr;
+    }
+
+    if (!behavior.skipNetworkSignal) {
+      emitNetworkSignal(true, endpoint);
+    }
     if (method === 'GET' && ttlMs > 0) {
       clientCache.set(endpoint, {
         data: json,
@@ -380,14 +451,22 @@ export interface DbStatusResponse {
 }
 
 export const api = {
-  async login(credentials: { number?: string; phone?: string; identifier?: string; email?: string; password?: string; pin?: string }): Promise<{
+  async login(
+    credentials: { number?: string; phone?: string; identifier?: string; email?: string; password?: string; pin?: string },
+    options?: { timeoutMs?: number }
+  ): Promise<{
     token: string;
     user: ApiUser;
   }> {
-    const data = await request<{ token: string; user: ApiUser }>('/api/auth/login', {
-      method: 'POST',
-      body: JSON.stringify(credentials),
-    });
+    const data = await request<{ token: string; user: ApiUser }>(
+      '/api/auth/login',
+      {
+        method: 'POST',
+        body: JSON.stringify(credentials),
+      },
+      0,
+      { skipNetworkSignal: true, timeoutMs: options?.timeoutMs }
+    );
     setStoredToken(data.token);
     return data;
   },
@@ -598,6 +677,7 @@ export const api = {
     success: boolean;
     syncedIds: string[];
     count: number;
+    idMappings?: Record<string, string>;
     blocked?: Array<{ opId?: string; type?: string; error: string; code?: string }>;
   }> {
     return request('/api/offline/sync-operations', {

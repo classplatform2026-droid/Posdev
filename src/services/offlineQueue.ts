@@ -5,6 +5,7 @@ import {
   StaffUser,
   SubscriptionSnapshot,
   DashboardAnalyticsSummary,
+  ProfitAnalyticsReport,
 } from '../types';
 
 export interface OfflineSaleItem {
@@ -39,11 +40,47 @@ export interface QueuedOfflineSale {
 }
 
 export type OfflineOperationType =
+  | 'product_create'
+  | 'product_update'
+  | 'product_delete'
+  | 'category_create'
+  | 'category_delete'
   | 'customer_create'
   | 'customer_payment'
   | 'customer_due'
+  | 'customer_delete'
   | 'stock_adjust'
-  | 'store_update';
+  | 'store_update'
+  | 'profile_update';
+
+const BANGLA_DIGIT_MAP: Record<string, string> = {
+  '০': '0',
+  '১': '1',
+  '২': '2',
+  '৩': '3',
+  '৪': '4',
+  '৫': '5',
+  '৬': '6',
+  '৭': '7',
+  '৮': '8',
+  '৯': '9',
+};
+
+export function toAsciiDigitsClient(raw?: string | null): string {
+  if (!raw) return '';
+  return String(raw).replace(/[০-৯]/g, (ch) => BANGLA_DIGIT_MAP[ch] ?? ch);
+}
+
+export function normalizeBdPhoneClient(raw?: string | null): string {
+  if (!raw) return '';
+  const cleaned = toAsciiDigitsClient(raw).trim().replace(/[\s\-()]/g, '');
+  if (!cleaned) return '';
+  const digits = cleaned.replace(/\D/g, '');
+  if (digits.startsWith('8801') && digits.length === 13) return '0' + digits.slice(3);
+  if (digits.startsWith('01') && digits.length === 11) return digits;
+  if (digits.startsWith('1') && digits.length === 10) return '0' + digits;
+  return digits || cleaned.toLowerCase();
+}
 
 export interface QueuedOfflineOperation {
   opId: string;
@@ -63,6 +100,8 @@ interface OfflineAuthProfile {
 
 const ACTIVE_SCOPE_KEY = 'shoppos_active_offline_scope';
 const OFFLINE_AUTH_PROFILE_KEY = 'shoppos_offline_auth_profile';
+const OFFLINE_AUTH_PROFILES_KEY = 'shoppos_offline_auth_profiles';
+const MAX_OFFLINE_AUTH_PROFILES = 20;
 
 function getStoredUserScope(): string {
   try {
@@ -285,6 +324,57 @@ export function removeSyncedOfflineOperations(syncedOpIds: string[], explicitSco
   saveOfflineOperationsQueue(remaining, scope);
 }
 
+export function rewriteOfflineQueuesIdMapping(idMappings: Record<string, string>, explicitScope?: string) {
+  if (!idMappings || Object.keys(idMappings).length === 0) return;
+  const scope = (explicitScope || '').trim() || getActiveOfflineScope();
+
+  // Rewrite queued offline sales items
+  const sales = getOfflineSalesQueue(scope);
+  let salesChanged = false;
+  const updatedSales = sales.map((s) => {
+    let itemsChanged = false;
+    const nextItems = (s.items || []).map((it) => {
+      if (it.productId && idMappings[it.productId]) {
+        itemsChanged = true;
+        return { ...it, productId: idMappings[it.productId] };
+      }
+      return it;
+    });
+    if (itemsChanged) {
+      salesChanged = true;
+      return { ...s, items: nextItems };
+    }
+    return s;
+  });
+  if (salesChanged) {
+    saveOfflineSalesQueue(updatedSales, scope);
+  }
+
+  // Rewrite queued offline operations referencing temp IDs
+  const ops = getOfflineOperationsQueue(scope);
+  let opsChanged = false;
+  const updatedOps = ops.map((op) => {
+    const p = { ...(op.payload || {}) };
+    let changed = false;
+    if (p.productId && idMappings[p.productId]) {
+      p.productId = idMappings[p.productId];
+      changed = true;
+    }
+    if (p.customerId && idMappings[p.customerId]) {
+      p.customerId = idMappings[p.customerId];
+      changed = true;
+    }
+    if (changed) {
+      opsChanged = true;
+      return { ...op, payload: p };
+    }
+    return op;
+  });
+  if (opsChanged) {
+    saveOfflineOperationsQueue(updatedOps, scope);
+  }
+}
+
 export function getOfflineSalesQueueCount(explicitScope?: string): number {
   return getOfflineSalesQueue(explicitScope).length;
 }
@@ -404,6 +494,88 @@ export function getLocallyCachedAnalyticsSummary(explicitScope?: string): Dashbo
   }
 }
 
+export function cacheStaffUsersLocally(staff: StaffUser[], explicitScope?: string) {
+  try {
+    localStorage.setItem(scopedKey('shoppos_cached_staff_users', explicitScope), JSON.stringify(staff));
+  } catch {}
+}
+
+export function getLocallyCachedStaffUsers(explicitScope?: string): StaffUser[] | null {
+  try {
+    const raw = localStorage.getItem(scopedKey('shoppos_cached_staff_users', explicitScope));
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function cacheSupportTicketsLocally(tickets: any[], explicitScope?: string) {
+  try {
+    localStorage.setItem(scopedKey('shoppos_cached_support_tickets', explicitScope), JSON.stringify(tickets));
+  } catch {}
+}
+
+export function getLocallyCachedSupportTickets(explicitScope?: string): any[] | null {
+  try {
+    const raw = localStorage.getItem(scopedKey('shoppos_cached_support_tickets', explicitScope));
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function cacheAdminNoticesLocally(notices: any[], explicitScope?: string) {
+  try {
+    localStorage.setItem(scopedKey('shoppos_cached_admin_notices', explicitScope), JSON.stringify(notices));
+  } catch {}
+}
+
+export function getLocallyCachedAdminNotices(explicitScope?: string): any[] | null {
+  try {
+    const raw = localStorage.getItem(scopedKey('shoppos_cached_admin_notices', explicitScope));
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function cacheStorePaymentsLocally(payments: any[], explicitScope?: string) {
+  try {
+    localStorage.setItem(scopedKey('shoppos_cached_store_payments', explicitScope), JSON.stringify(payments));
+  } catch {}
+}
+
+export function getLocallyCachedStorePayments(explicitScope?: string): any[] | null {
+  try {
+    const raw = localStorage.getItem(scopedKey('shoppos_cached_store_payments', explicitScope));
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function cacheProfitAnalyticsLocally(
+  cacheKey: string,
+  report: ProfitAnalyticsReport,
+  explicitScope?: string
+) {
+  try {
+    localStorage.setItem(scopedKey(`shoppos_cached_profit_${cacheKey}`, explicitScope), JSON.stringify(report));
+  } catch {}
+}
+
+export function getLocallyCachedProfitAnalytics(
+  cacheKey: string,
+  explicitScope?: string
+): ProfitAnalyticsReport | null {
+  try {
+    const raw = localStorage.getItem(scopedKey(`shoppos_cached_profit_${cacheKey}`, explicitScope));
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Secure Offline Credential Verifier (salted SHA-256, never stores plaintext)
 // ---------------------------------------------------------------------------
@@ -430,23 +602,124 @@ async function hashSaltedSecret(salt: string, secret: string): Promise<string> {
   return `${(h2 >>> 0).toString(16)}${(h1 >>> 0).toString(16)}`;
 }
 
+function readAllOfflineAuthProfiles(): OfflineAuthProfile[] {
+  const profiles: OfflineAuthProfile[] = [];
+  const seenIds = new Set<string>();
+
+  try {
+    const rawList = localStorage.getItem(OFFLINE_AUTH_PROFILES_KEY);
+    if (rawList) {
+      const parsed = JSON.parse(rawList);
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (item?.user?.id && item.salt && item.verifier && !seenIds.has(item.user.id)) {
+            seenIds.add(item.user.id);
+            profiles.push(item);
+          }
+        }
+      }
+    }
+  } catch {}
+
+  try {
+    const rawLegacy = localStorage.getItem(OFFLINE_AUTH_PROFILE_KEY);
+    if (rawLegacy) {
+      const legacy = JSON.parse(rawLegacy) as OfflineAuthProfile;
+      if (legacy?.user?.id && legacy.salt && legacy.verifier && !seenIds.has(legacy.user.id)) {
+        seenIds.add(legacy.user.id);
+        profiles.push(legacy);
+      }
+    }
+  } catch {}
+
+  return profiles;
+}
+
+function writeAllOfflineAuthProfiles(profiles: OfflineAuthProfile[]) {
+  const capped = profiles.slice(0, MAX_OFFLINE_AUTH_PROFILES);
+  try {
+    localStorage.setItem(OFFLINE_AUTH_PROFILES_KEY, JSON.stringify(capped));
+    if (capped.length > 0) {
+      localStorage.setItem(OFFLINE_AUTH_PROFILE_KEY, JSON.stringify(capped[0]));
+    }
+  } catch {}
+}
+
+export function hasOfflineAuthProfiles(): boolean {
+  return readAllOfflineAuthProfiles().length > 0;
+}
+
 export async function saveOfflineAuthProfile(params: {
   user: StaffUser;
   token?: string | null;
   password?: string;
 }) {
   try {
-    if (!params.password) return;
+    if (!params.password || !params.user?.id) return;
     const salt = `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
     const verifier = await hashSaltedSecret(salt, params.password);
-    const profile: OfflineAuthProfile = {
+    const nextProfile: OfflineAuthProfile = {
       user: params.user,
       token: params.token || null,
       salt,
       verifier,
       savedAt: new Date().toISOString(),
     };
-    localStorage.setItem(OFFLINE_AUTH_PROFILE_KEY, JSON.stringify(profile));
+    const existing = readAllOfflineAuthProfiles().filter(
+      (p) => p.user.id !== params.user.id
+    );
+    writeAllOfflineAuthProfiles([nextProfile, ...existing]);
+  } catch {}
+}
+
+export function updateOfflineAuthProfileUser(user: StaffUser) {
+  try {
+    if (!user?.id) return;
+    const profiles = readAllOfflineAuthProfiles();
+    if (profiles.length === 0) return;
+
+    const normUserPhone = normalizeBdPhoneClient(user.phone);
+    let updatedAny = false;
+    const nextProfiles = profiles.map((profile) => {
+      const matchesId = profile.user?.id === user.id;
+      const matchesPhone =
+        Boolean(normUserPhone) && normalizeBdPhoneClient(profile.user?.phone) === normUserPhone;
+      if (matchesId || matchesPhone) {
+        updatedAny = true;
+        return {
+          ...profile,
+          user: { ...profile.user, ...user },
+        };
+      }
+      return profile;
+    });
+
+    if (updatedAny) {
+      writeAllOfflineAuthProfiles(nextProfiles);
+    }
+  } catch {}
+}
+
+export async function updateOfflineAuthProfileCredentials(params: {
+  user: StaffUser;
+  password: string;
+  token?: string | null;
+}) {
+  try {
+    if (!params.password || !params.user?.id) return;
+    const profiles = readAllOfflineAuthProfiles();
+    const existing = profiles.find((p) => p.user?.id === params.user.id);
+    const salt = `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    const verifier = await hashSaltedSecret(salt, params.password);
+    const updatedProfile: OfflineAuthProfile = {
+      user: { ...(existing?.user || {}), ...params.user },
+      token: params.token !== undefined ? params.token : existing?.token || null,
+      salt,
+      verifier,
+      savedAt: new Date().toISOString(),
+    };
+    const others = profiles.filter((p) => p.user?.id !== params.user.id);
+    writeAllOfflineAuthProfiles([updatedProfile, ...others]);
   } catch {}
 }
 
@@ -455,26 +728,44 @@ export async function verifyOfflineAuthCredentials(
   secret: string
 ): Promise<{ user: StaffUser; token?: string | null } | null> {
   try {
-    const raw = localStorage.getItem(OFFLINE_AUTH_PROFILE_KEY);
-    if (!raw) return null;
-    const profile = JSON.parse(raw) as OfflineAuthProfile;
-    if (!profile?.user || !profile.salt || !profile.verifier) return null;
+    const profiles = readAllOfflineAuthProfiles();
+    if (profiles.length === 0) return null;
 
-    const cleanId = (identifier || '').trim().toLowerCase();
-    const userPhone = (profile.user.phone || '').trim().toLowerCase();
-    const userEmail = (profile.user.email || '').trim().toLowerCase();
+    const rawTrimmed = (identifier || '').trim();
+    const cleanId = toAsciiDigitsClient(rawTrimmed).toLowerCase();
+    const cleanPhoneId = normalizeBdPhoneClient(rawTrimmed);
+    if (!cleanId && !cleanPhoneId) return null;
 
-    const identifierMatches =
-      Boolean(cleanId) &&
-      ((userPhone && userPhone === cleanId) || (userEmail && userEmail === cleanId));
+    const matchingProfiles = profiles.filter((profile) => {
+      if (!profile?.user || !profile.salt || !profile.verifier) return false;
+      const userPhone = toAsciiDigitsClient((profile.user.phone || '').trim()).toLowerCase();
+      const normUserPhone = normalizeBdPhoneClient(profile.user.phone);
+      const userEmail = (profile.user.email || '').trim().toLowerCase();
 
-    if (!identifierMatches) return null;
+      return Boolean(
+        (userPhone && userPhone === cleanId) ||
+          (normUserPhone && cleanPhoneId && normUserPhone === cleanPhoneId) ||
+          (userEmail && userEmail === cleanId)
+      );
+    });
 
-    const candidateHash = await hashSaltedSecret(profile.salt, secret || '');
-    if (candidateHash !== profile.verifier) return null;
+    for (const profile of matchingProfiles) {
+      const candidateHash = await hashSaltedSecret(profile.salt, secret || '');
+      if (candidateHash === profile.verifier) {
+        if (profile.user.status === 'suspended' || profile.user.status === 'inactive') {
+          const err = new Error('আপনার অ্যাকাউন্টটি স্থগিত রয়েছে। সাপোর্টে যোগাযোগ করুন।');
+          (err as any).code = 'USER_SUSPENDED';
+          throw err;
+        }
+        return { user: profile.user, token: profile.token };
+      }
+    }
 
-    return { user: profile.user, token: profile.token };
-  } catch {
+    return null;
+  } catch (err: any) {
+    if (err?.code === 'USER_SUSPENDED') {
+      throw err;
+    }
     return null;
   }
 }

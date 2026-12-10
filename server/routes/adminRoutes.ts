@@ -1551,15 +1551,43 @@ adminRouter.get('/retention/logs', async (req: AuthRequest, res: Response) => {
 
 // ================= ACCOUNT REQUEST MANAGEMENT ROUTES =================
 
-function mapLandingStoreType(rawType: string): string {
-  const lower = (rawType || '').toLowerCase();
-  if (lower.includes('ফার্মেসি') || lower.includes('pharmacy')) return 'pharmacy';
+const BANGLA_DIGITS_ADMIN_MAP: Record<string, string> = {
+  '০': '0',
+  '১': '1',
+  '২': '2',
+  '৩': '3',
+  '৪': '4',
+  '৫': '5',
+  '৬': '6',
+  '৭': '7',
+  '৮': '8',
+  '৯': '9',
+};
+
+function normalizeRequestPhone(raw: string): string {
+  const ascii = (raw || '').replace(/[০-৯]/g, (ch) => BANGLA_DIGITS_ADMIN_MAP[ch] ?? ch);
+  const cleaned = ascii.replace(/[\s\-()]/g, '').replace(/^\+?88/, '');
+  if (/^1[3-9]\d{8}$/.test(cleaned)) return `0${cleaned}`;
+  return cleaned;
+}
+
+const VALID_STORE_TYPES = new Set(['grocery', 'fashion', 'electronics', 'pharmacy', 'restaurant', 'general']);
+
+function mapLandingStoreType(rawType: string): 'grocery' | 'fashion' | 'electronics' | 'pharmacy' | 'restaurant' | 'general' {
+  const trimmed = (rawType || '').trim();
+  const lower = trimmed.toLowerCase();
+  if (VALID_STORE_TYPES.has(lower)) {
+    return lower as any;
+  }
+  if (lower.includes('ফার্মেসি') || lower.includes('মেডিকেল') || lower.includes('pharmacy') || lower.includes('medical')) return 'pharmacy';
   if (lower.includes('ফ্যাশন') || lower.includes('গার্মেন্টস') || lower.includes('fashion')) return 'fashion';
   if (lower.includes('ইলেকট্রনিক্স') || lower.includes('মোবাইল') || lower.includes('electronics')) return 'electronics';
-  if (lower.includes('রেস্টুরেন্ট') || lower.includes('restaurant')) return 'restaurant';
+  if (lower.includes('রেস্টুরেন্ট') || lower.includes('ক্যাফে') || lower.includes('restaurant') || lower.includes('cafe')) return 'restaurant';
   if (lower.includes('মুদি') || lower.includes('grocery')) return 'grocery';
   return 'general';
 }
+
+const inFlightRequestApprovals = new Set<string>();
 
 adminRouter.get('/account-requests', async (req: AuthRequest, res: Response) => {
   try {
@@ -1567,7 +1595,12 @@ adminRouter.get('/account-requests', async (req: AuthRequest, res: Response) => 
     const plan = typeof req.query.plan === 'string' ? req.query.plan.trim() : 'all';
     const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
 
-    const all = await AccountRequestsRepo.getAll();
+    const [all, allStores] = await Promise.all([
+      AccountRequestsRepo.getAll(),
+      StoreRepo.getAllStores(),
+    ]);
+    const existingStoreIds = new Set(allStores.map((s) => s._id));
+
     const counts = {
       total: all.length,
       pending: all.filter((r) => r.status === 'pending').length,
@@ -1584,20 +1617,30 @@ adminRouter.get('/account-requests', async (req: AuthRequest, res: Response) => 
       filtered = filtered.filter((r) => r.preferredPlan === plan);
     }
     if (search) {
+      const refSearch = search.startsWith('#') ? search.slice(1) : search;
+      const phoneSearch = normalizeRequestPhone(search);
       filtered = filtered.filter(
         (r) =>
-          r.shopName.toLowerCase().includes(search) ||
-          r.ownerName.toLowerCase().includes(search) ||
-          r.ownerPhone.includes(search) ||
-          r.storeType.toLowerCase().includes(search) ||
-          r._id.toLowerCase().includes(search)
+          (r.shopName || '').toLowerCase().includes(search) ||
+          (r.ownerName || '').toLowerCase().includes(search) ||
+          (r.ownerPhone || '').includes(search) ||
+          (phoneSearch && (r.ownerPhone || '').includes(phoneSearch)) ||
+          (r.storeType || '').toLowerCase().includes(search) ||
+          (r.adminNote || '').toLowerCase().includes(search) ||
+          (r.note || '').toLowerCase().includes(search) ||
+          (r._id || '').toLowerCase().includes(refSearch)
       );
     }
+
+    const enriched = filtered.map((r) => ({
+      ...r,
+      createdStoreExists: r.createdStoreId ? existingStoreIds.has(r.createdStoreId) : false,
+    }));
 
     return res.json({
       success: true,
       counts,
-      requests: filtered,
+      requests: enriched,
     });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || 'Failed to load account requests.' });
@@ -1652,19 +1695,28 @@ adminRouter.patch('/account-requests/:requestId', async (req: AuthRequest, res: 
 });
 
 adminRouter.post('/account-requests/:requestId/approve', async (req: AuthRequest, res: Response) => {
+  const { requestId } = req.params;
+  if (inFlightRequestApprovals.has(requestId)) {
+    return res.status(409).json({ error: 'This request is already being processed. Please wait.' });
+  }
+
+  inFlightRequestApprovals.add(requestId);
   try {
-    const { requestId } = req.params;
     const existing = await AccountRequestsRepo.getById(requestId);
     if (!existing) {
       return res.status(404).json({ error: 'Account request not found.' });
     }
-    if (existing.status === 'approved' && existing.createdStoreId) {
+    if (existing.status === 'approved') {
       return res.status(400).json({ error: 'This request has already been approved and provisioned.' });
     }
 
     const shopName = typeof req.body?.shopName === 'string' && req.body.shopName.trim()
       ? req.body.shopName.trim().slice(0, 100)
       : existing.shopName;
+    if (!shopName || shopName.length < 2) {
+      return res.status(400).json({ error: 'Valid shop name is required.' });
+    }
+
     const branch = typeof req.body?.branch === 'string' && req.body.branch.trim()
       ? req.body.branch.trim().slice(0, 80)
       : 'Main Branch';
@@ -1674,7 +1726,7 @@ adminRouter.post('/account-requests/:requestId/approve', async (req: AuthRequest
     const rawPhone = typeof req.body?.ownerPhone === 'string' && req.body.ownerPhone.trim()
       ? req.body.ownerPhone.trim()
       : existing.ownerPhone;
-    const cleanPhone = rawPhone.replace(/[\s\-()]/g, '').replace(/^\+?88/, '');
+    const cleanPhone = normalizeRequestPhone(rawPhone);
 
     if (!/^01[3-9]\d{8}$/.test(cleanPhone)) {
       return res.status(400).json({ error: 'Valid 11-digit mobile number (01XXXXXXXXX) is required.' });
@@ -1688,29 +1740,45 @@ adminRouter.post('/account-requests/:requestId/approve', async (req: AuthRequest
     }
 
     const ownerEmail = typeof req.body?.ownerEmail === 'string' && req.body.ownerEmail.trim()
-      ? req.body.ownerEmail.trim()
+      ? req.body.ownerEmail.trim().toLowerCase()
       : undefined;
     if (ownerEmail) {
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(ownerEmail)) {
+        return res.status(400).json({ error: 'Invalid owner email format.' });
+      }
       const existingByEmail = await UsersRepo.findByEmail(ownerEmail);
       if (existingByEmail) {
         return res.status(400).json({ error: `A user with email "${ownerEmail}" already exists.` });
       }
     }
 
-    const ownerPassword = typeof req.body?.ownerPassword === 'string' && req.body.ownerPassword.trim().length >= 4
-      ? req.body.ownerPassword.trim()
-      : '123456';
-    const pin = typeof req.body?.pin === 'string' && req.body.pin.trim().length >= 4
-      ? req.body.pin.trim()
-      : '1234';
+    let ownerPassword = '123456';
+    if (req.body?.ownerPassword !== undefined && String(req.body.ownerPassword).trim() !== '') {
+      const candidatePass = String(req.body.ownerPassword).trim();
+      if (candidatePass.length < 4) {
+        return res.status(400).json({ error: 'Initial password must be at least 4 characters.' });
+      }
+      ownerPassword = candidatePass;
+    }
+
+    let pin = '1234';
+    if (req.body?.pin !== undefined && String(req.body.pin).trim() !== '') {
+      const candidatePin = String(req.body.pin).trim();
+      if (candidatePin.length < 4) {
+        return res.status(400).json({ error: 'Staff PIN must be at least 4 characters.' });
+      }
+      pin = candidatePin.slice(0, 12);
+    }
+
     const storeType = typeof req.body?.storeType === 'string' && req.body.storeType.trim()
-      ? req.body.storeType.trim()
+      ? mapLandingStoreType(req.body.storeType.trim())
       : mapLandingStoreType(existing.storeType);
     const plan = req.body?.plan === 'Standard' || req.body?.plan === 'standard'
       ? 'Standard'
       : 'Free';
     const seedProducts = req.body?.seedProducts !== false;
     const adminNote = typeof req.body?.adminNote === 'string' ? req.body.adminNote.trim().slice(0, 500) : existing.adminNote;
+    const defaultTaxRate = storeType === 'fashion' || storeType === 'electronics' || storeType === 'general' ? 5 : 0;
 
     const result = await StoreRepo.createStoreWithAdmin({
       name: shopName,
@@ -1720,7 +1788,7 @@ adminRouter.post('/account-requests/:requestId/approve', async (req: AuthRequest
       address: typeof req.body?.address === 'string' && req.body.address.trim() ? req.body.address.trim() : 'Dhaka, Bangladesh',
       tagline: 'Retail POS Store',
       currency: '৳',
-      taxRate: storeType === 'grocery' ? 0 : 5,
+      taxRate: defaultTaxRate,
       printerSize: '80mm',
       ownerName,
       ownerEmail,
@@ -1752,9 +1820,11 @@ adminRouter.post('/account-requests/:requestId/approve', async (req: AuthRequest
       details: `Approved account request #${requestId.slice(-6).toUpperCase()} and provisioned ${plan} store "${result.store.name}" (${cleanPhone})`,
     });
 
-    cache.invalidateStores();
+    cache.invalidateStores(result.store._id);
+    cache.invalidateUsers(result.store._id);
     cache.invalidateAccountRequests();
     emitToAdmin('ACCOUNT_REQUEST_UPDATED', { requestId, request: updatedRequest });
+    emitToAdmin('STORE_STATUS_CHANGED', { storeId: result.store._id, status: 'active' });
 
     const waDigits = cleanPhone.startsWith('88') ? cleanPhone : `88${cleanPhone}`;
     const waMessage = encodeURIComponent(
@@ -1766,7 +1836,7 @@ adminRouter.post('/account-requests/:requestId/approve', async (req: AuthRequest
     return res.json({
       success: true,
       message: `Account created for "${result.store.name}" (${plan} Plan).`,
-      request: updatedRequest,
+      request: updatedRequest ? { ...updatedRequest, createdStoreExists: true } : updatedRequest,
       store: result.store,
       owner: safeOwner,
       credentials: {
@@ -1783,6 +1853,8 @@ adminRouter.post('/account-requests/:requestId/approve', async (req: AuthRequest
     });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || 'Failed to approve account request.' });
+  } finally {
+    inFlightRequestApprovals.delete(requestId);
   }
 });
 

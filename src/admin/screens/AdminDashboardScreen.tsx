@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   Store,
   CheckCircle2,
@@ -13,6 +13,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { api } from '../../services/api';
+import { subscribeToRealtimeEvent } from '../../services/socket';
 
 interface AdminDashboardScreenProps {
   searchQuery?: string;
@@ -50,7 +51,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
   const [recentShops, setRecentShops] = useState<any[]>([]);
   const [pendingPayments, setPendingPayments] = useState<any[]>([]);
 
-  const loadMetrics = async () => {
+  const loadMetrics = useCallback(async () => {
     try {
       setLoading(true);
       const res = await api.getAdminMetrics();
@@ -63,11 +64,22 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     loadMetrics();
-  }, []);
+    const unsubs = [
+      subscribeToRealtimeEvent('ACCOUNT_REQUEST_CREATED', loadMetrics),
+      subscribeToRealtimeEvent('ACCOUNT_REQUEST_UPDATED', loadMetrics),
+      subscribeToRealtimeEvent('PAYMENT_SUBMITTED', loadMetrics),
+      subscribeToRealtimeEvent('PAYMENT_STATUS_CHANGED', loadMetrics),
+      subscribeToRealtimeEvent('TICKET_UPDATED', loadMetrics),
+      subscribeToRealtimeEvent('STORE_STATUS_CHANGED', loadMetrics),
+    ];
+    return () => {
+      unsubs.forEach((unsub) => unsub());
+    };
+  }, [loadMetrics]);
 
   const filteredShops = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
