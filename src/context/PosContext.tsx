@@ -394,13 +394,14 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const fetchAllData = useCallback(async () => {
     setIsLoading(true);
     try {
-      api.getDbStatus().then(setDbStatus).catch(() => {});
       const token = getStoredToken();
       let activeScope = getActiveOfflineScope();
+      let hasSavedUser = false;
       try {
         const rawCur = localStorage.getItem('shoppos_current_user');
         if (rawCur) {
           const parsedCur = JSON.parse(rawCur);
+          hasSavedUser = Boolean(parsedCur && (parsedCur.id || parsedCur._id));
           if (parsedCur?.storeId || parsedCur?.id) {
             activeScope = String(parsedCur.storeId || parsedCur.id);
             setActiveOfflineScope(activeScope);
@@ -408,7 +409,10 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       } catch {}
 
-      if (!token) {
+      if (!token || (!currentUserRef.current && !hasSavedUser)) {
+        if (token && !hasSavedUser && !currentUserRef.current) {
+          setStoredToken(null);
+        }
         setIsLoading(false);
         setIsInitialLoading(false);
         return;
@@ -436,6 +440,8 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (cachedSum) setAnalyticsSummary(cachedSum);
         return;
       }
+
+      api.getDbStatus().then(setDbStatus).catch(() => {});
 
       await Promise.allSettled([
         api.getStore().then((res) => {
@@ -747,6 +753,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
 
     const handleUnauthorized = (e: any) => {
+      if (!currentUserRef.current) return;
       const msg = e?.detail?.message || 'User account no longer exists or session expired. Please sign in again.';
       setSessionNoticeMessage(msg);
       logoutUser({ skipNavigate: true });
@@ -1819,6 +1826,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const loginUser = (user: StaffUser) => {
     setActiveOfflineScope(user.storeId || user.id);
+    currentUserRef.current = user;
     setCurrentUser(user);
     try {
       localStorage.setItem('shoppos_current_user', JSON.stringify(user));
@@ -2073,6 +2081,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     disconnectSocket();
     setSocketConnected(false);
+    currentUserRef.current = null;
     setCurrentUser(null);
     setStoredToken(null);
     invalidateClientCache();
@@ -2090,6 +2099,8 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       localStorage.removeItem('shoppos_jwt_token');
     } catch {}
     if (!skipNavigate) {
+      setSessionNoticeMessage(null);
+      setSuspendedAlertMessage(null);
       navigateToUrl('/');
     }
   };

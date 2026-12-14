@@ -338,6 +338,7 @@ async function request<T>(
         (errorData.code === 'ACCOUNT_SUSPENDED' || errorData.code === 'USER_SUSPENDED');
 
       const isAuthExpired =
+        Boolean(token) &&
         !isLoginOrPublicEndpoint &&
         !isSuspendedResponse &&
         errorData.code !== 'SUBSCRIPTION_EXPIRED' &&

@@ -48,7 +48,9 @@ const MainLayout: React.FC = () => {
     clearSyncBlockedNotice,
     syncOfflineNow,
     suspendedAlertMessage,
+    setSuspendedAlertMessage,
     sessionNoticeMessage,
+    setSessionNoticeMessage,
   } = usePos();
 
   const [headerSearch, setHeaderSearch] = useState('');
@@ -89,6 +91,10 @@ const MainLayout: React.FC = () => {
   const isPlatformAdmin = currentUser?.role === 'SuperAdmin' || currentUser?.role === 'Admin';
 
   const navigateAuthView = (view: 'landing' | 'login', replace = false) => {
+    if (view === 'landing') {
+      setSessionNoticeMessage(null);
+      setSuspendedAlertMessage(null);
+    }
     setAuthViewState(view);
     navigateToUrl(view === 'login' ? '/login' : '/', { replace });
   };
@@ -109,9 +115,17 @@ const MainLayout: React.FC = () => {
         pendingDeepLinkRef.current = `${window.location.pathname}${window.location.search}`;
         navigateAuthView('login', true);
       } else {
-        navigateToUrl(authView === 'login' ? '/login' : '/', { replace: true });
+        const targetView = parsedNow.authView;
+        if (authView !== targetView) {
+          setAuthViewState(targetView);
+        }
+        navigateToUrl(targetView === 'login' ? '/login' : '/', { replace: true });
       }
       return;
+    }
+
+    if (authView !== 'landing') {
+      setAuthViewState('landing');
     }
 
     const pending = pendingDeepLinkRef.current;
@@ -172,6 +186,10 @@ const MainLayout: React.FC = () => {
 
       if (!currentUser) {
         if (parsed.zone === 'public') {
+          if (parsed.authView === 'landing') {
+            setSessionNoticeMessage(null);
+            setSuspendedAlertMessage(null);
+          }
           setAuthViewState(parsed.authView);
         } else {
           pendingDeepLinkRef.current = `${window.location.pathname}${window.location.search}`;
