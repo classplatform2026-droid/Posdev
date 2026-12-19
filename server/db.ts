@@ -332,6 +332,7 @@ export interface CustomerDoc {
   createdAt: string;
   updatedAt?: string;
   lastTransactionDate?: string;
+  offlineOpId?: string;
   transactions?: CustomerTransactionDoc[];
 }
 
@@ -4265,11 +4266,12 @@ export const CustomersRepo = {
 
   async createOrUpdate(
     storeId: string,
-    data: { name: string; phone: string; address?: string; initialDue?: number }
+    data: { name: string; phone: string; address?: string; initialDue?: number; offlineOpId?: string }
   ): Promise<CustomerDoc> {
     const cleanPhone = normalizeBdPhone(data.phone);
     const cleanName = (data.name || '').trim() || 'Customer';
     const initialDue = Math.max(0, Math.round((Number(data.initialDue) || 0) * 100) / 100);
+    const offlineOpId = data.offlineOpId ? String(data.offlineOpId).trim() : undefined;
 
     let customer: CustomerDoc | null = null;
     if (cleanPhone) {
@@ -4283,6 +4285,10 @@ export const CustomersRepo = {
 
     if (customer) {
       const transactions = [...(customer.transactions || [])];
+      const hasSameOfflineOp =
+        Boolean(offlineOpId) &&
+        (customer.offlineOpId === offlineOpId ||
+          transactions.some((tx) => tx.offlineOpId === offlineOpId));
       const hasRecentDuplicateInitialDue =
         initialDue > 0 &&
         transactions.some((tx) => {
@@ -4293,7 +4299,7 @@ export const CustomersRepo = {
           return ageMs >= -5000 && ageMs <= 60000;
         });
 
-      const appliedInitialDue = initialDue > 0 && !hasRecentDuplicateInitialDue ? initialDue : 0;
+      const appliedInitialDue = initialDue > 0 && !hasSameOfflineOp && !hasRecentDuplicateInitialDue ? initialDue : 0;
       const newDue = appliedInitialDue > 0 ? Math.round(((customer.totalDue || 0) + appliedInitialDue) * 100) / 100 : customer.totalDue;
       if (appliedInitialDue > 0) {
         transactions.unshift({
@@ -4305,6 +4311,7 @@ export const CustomersRepo = {
           balanceAfter: newDue,
           date: now,
           note: 'পূর্বের বকেয়া (Initial Balance)',
+          offlineOpId,
         });
       }
 
@@ -4352,6 +4359,7 @@ export const CustomersRepo = {
         balanceAfter: initialDue,
         date: now,
         note: 'প্রারম্ভিক বকেয়া (Initial Due)',
+        offlineOpId,
       });
     }
 
@@ -4366,6 +4374,7 @@ export const CustomersRepo = {
       createdAt: now,
       updatedAt: now,
       lastTransactionDate: initialDue > 0 ? now : undefined,
+      offlineOpId,
       transactions,
     };
 
@@ -4385,17 +4394,28 @@ export const CustomersRepo = {
     if (!storeId || !offlineOpId) return false;
     const cachedList = cache.get<CustomerDoc[]>(`customers:${storeId}`);
     if (cachedList) {
-      return cachedList.some((c) => (c.transactions || []).some((t) => t.offlineOpId === offlineOpId));
+      return cachedList.some(
+        (c) =>
+          c.offlineOpId === offlineOpId ||
+          (c.transactions || []).some((t) => t.offlineOpId === offlineOpId)
+      );
     }
     if (isUsingRemoteMongo && nativeDb) {
       const hit = await nativeDb.collection<any>('customers').findOne(
-        { ...buildStoreQuery(storeId), 'transactions.offlineOpId': offlineOpId },
+        {
+          ...buildStoreQuery(storeId),
+          $or: [{ offlineOpId }, { 'transactions.offlineOpId': offlineOpId }],
+        },
         { projection: { _id: 1 } }
       );
       return Boolean(hit);
     }
     const all = await CustomersRepo.getAll(storeId);
-    return all.some((c) => (c.transactions || []).some((t) => t.offlineOpId === offlineOpId));
+    return all.some(
+      (c) =>
+        c.offlineOpId === offlineOpId ||
+        (c.transactions || []).some((t) => t.offlineOpId === offlineOpId)
+    );
   },
 
   async addDueTransaction(

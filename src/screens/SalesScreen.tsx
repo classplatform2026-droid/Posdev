@@ -124,6 +124,7 @@ export const SalesScreen: React.FC = () => {
     isSyncing,
     blockedSyncItems,
     clearSyncBlockedNotice,
+    discardBlockedSyncItem,
     syncOfflineNow,
     setActiveScreen,
     playBeep,
@@ -849,11 +850,20 @@ export const SalesScreen: React.FC = () => {
                   <p className="font-bold">
                     {blockedSyncItems.length}টি অফলাইন তথ্য সিঙ্ক হতে পারেনি
                   </p>
-                  <ul className="mt-1 space-y-0.5 text-[11px] text-rose-800">
-                    {blockedSyncItems.slice(0, 3).map((item) => (
-                      <li key={`${item.kind}-${item.id}`} className="truncate">
-                        {item.label ? `#${item.label}: ` : ''}
-                        {item.error}
+                  <ul className="mt-1 space-y-1 text-[11px] text-rose-800">
+                    {blockedSyncItems.slice(0, 5).map((item) => (
+                      <li key={`${item.kind}-${item.id}`} className="flex items-center justify-between gap-2">
+                        <span className="truncate">
+                          {item.label ? `#${item.label}: ` : ''}
+                          {item.error}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => discardBlockedSyncItem(item.id, item.kind)}
+                          className="shrink-0 text-[10px] font-semibold text-rose-700 hover:underline cursor-pointer"
+                        >
+                          বাদ দিন
+                        </button>
                       </li>
                     ))}
                   </ul>

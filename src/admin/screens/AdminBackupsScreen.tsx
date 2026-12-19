@@ -17,6 +17,16 @@ import {
 } from 'lucide-react';
 import { api, invalidateClientCache } from '../../services/api';
 import { subscribeToRealtimeEvent } from '../../services/socket';
+import {
+  AdminLocalFolderState,
+  getAdminLocalFolderState,
+  pickAdminBackupFolder,
+  grantAdminBackupFolderPermission,
+  clearAdminBackupFolder,
+  syncDateFolderToAdminLocal,
+  syncAllFoldersToAdminLocal,
+  syncSingleShopBackupToAdminLocal,
+} from '../../services/adminLocalBackupFolder';
 
 interface AdminBackupsScreenProps {
   searchQuery?: string;
@@ -167,7 +177,22 @@ export const AdminBackupsScreen: React.FC<AdminBackupsScreenProps> = ({
   const [logs, setLogs] = useState<BackupLogRow[]>([]);
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
   const [uploadTargetStoreId, setUploadTargetStoreId] = useState<string>('');
+  const [localFolder, setLocalFolder] = useState<AdminLocalFolderState>({
+    supported: true,
+    permissionState: 'not_configured',
+    folderName: null,
+    lastSyncedAt: null,
+    lastError: null,
+  });
+  const localFolderRef = useRef(localFolder);
+  localFolderRef.current = localFolder;
+  const retentionDaysRef = useRef(settings.retentionDays || 7);
+  retentionDaysRef.current = settings.retentionDays || 7;
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    getAdminLocalFolderState().then(setLocalFolder).catch(() => {});
+  }, []);
 
   const loadData = useCallback(async () => {
     try {
@@ -201,13 +226,25 @@ export const AdminBackupsScreen: React.FC<AdminBackupsScreenProps> = ({
   }, [loadData]);
 
   useEffect(() => {
-    const refresh = () => {
+    const refresh = async (payload?: any) => {
       invalidateClientCache('/api/admin/backups');
-      loadData();
+      await loadData();
       onAlertsChanged?.();
+      if (
+        payload?.dateKey &&
+        localFolderRef.current.permissionState === 'connected'
+      ) {
+        const synced = await syncDateFolderToAdminLocal(payload.dateKey, {
+          retentionDays: retentionDaysRef.current,
+          promptPermission: false,
+        });
+        if (synced.ok) {
+          getAdminLocalFolderState().then(setLocalFolder).catch(() => {});
+        }
+      }
     };
     const u1 = subscribeToRealtimeEvent('BACKUP_UPDATED', refresh);
-    const u2 = subscribeToRealtimeEvent('BACKUP_FAILED', refresh);
+    const u2 = subscribeToRealtimeEvent('BACKUP_FAILED', () => refresh());
     return () => {
       u1();
       u2();
@@ -258,14 +295,91 @@ export const AdminBackupsScreen: React.FC<AdminBackupsScreenProps> = ({
     }
   };
 
+  const handleSelectFolder = async () => {
+    if (busy) return;
+    setBusy('pick-folder');
+    try {
+      const { state, cancelled } = await pickAdminBackupFolder();
+      setLocalFolder(state);
+      if (cancelled) return;
+      if (state.lastError) {
+        onShowToast?.(state.lastError, 'danger');
+        return;
+      }
+      if (state.permissionState === 'connected') {
+        const dateKeys = folders.filter((f) => f.successCount > 0).map((f) => f.dateKey);
+        if (dateKeys.length > 0) {
+          const synced = await syncAllFoldersToAdminLocal(dateKeys, settings.retentionDays || 7, false);
+          if (synced.ok) {
+            onShowToast?.(
+              `Folder "${state.folderName}" ready · ${synced.foldersSynced} folder(s) saved`,
+              'success'
+            );
+            setLocalFolder(await getAdminLocalFolderState());
+            return;
+          }
+        }
+        onShowToast?.(`Backup folder set: ${state.folderName}`, 'success');
+      }
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleSyncLocalFolder = async () => {
+    if (busy) return;
+    setBusy('sync-folder');
+    try {
+      if (localFolder.permissionState === 'needs_permission') {
+        const granted = await grantAdminBackupFolderPermission();
+        setLocalFolder(granted);
+        if (granted.permissionState !== 'connected') {
+          onShowToast?.(granted.lastError || 'Permission denied.', 'danger');
+          return;
+        }
+      }
+      const dateKeys = folders.filter((f) => f.successCount > 0).map((f) => f.dateKey);
+      const res = await syncAllFoldersToAdminLocal(dateKeys, settings.retentionDays || 7, true);
+      if (res.ok) {
+        setLocalFolder(await getAdminLocalFolderState());
+        onShowToast?.(
+          `Saved ${res.foldersSynced} folder(s) (${res.filesWritten} files) to ${localFolder.folderName || 'folder'}`,
+          'success'
+        );
+      } else {
+        onShowToast?.(res.error || 'Folder sync failed.', 'danger');
+      }
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleDisconnectFolder = async () => {
+    if (busy) return;
+    const next = await clearAdminBackupFolder();
+    setLocalFolder(next);
+    onShowToast?.('Local folder disconnected.', 'success');
+  };
+
   const handleBackupAll = async () => {
     if (busy) return;
     setBusy('all');
     try {
       const res = await api.adminRunBackup({ all: true });
       const sum = res?.summary;
+      let localNote = '';
+      if (sum?.dateKey && localFolderRef.current.permissionState === 'connected') {
+        const synced = await syncDateFolderToAdminLocal(sum.dateKey, {
+          retentionDays: settings.retentionDays || 7,
+          promptPermission: false,
+        });
+        if (synced.ok) {
+          localNote = ` → ${localFolderRef.current.folderName}`;
+          getAdminLocalFolderState().then(setLocalFolder).catch(() => {});
+        }
+      }
       onShowToast?.(
-        sum ? `Saved ${sum.succeeded}/${sum.total} shops in ${sum.dateKey}` : 'Backups completed',
+        sum ? `Saved ${sum.succeeded}/${sum.total} shops in ${sum.dateKey}${localNote}` : 'Backups completed',
         sum?.failed > 0 ? 'danger' : 'success'
       );
       await loadData();
@@ -281,8 +395,17 @@ export const AdminBackupsScreen: React.FC<AdminBackupsScreenProps> = ({
     if (busy) return;
     setBusy(`run-${storeId}`);
     try {
-      await api.adminRunBackup({ storeId });
-      onShowToast?.(`Backed up ${storeName}`, 'success');
+      const res = await api.adminRunBackup({ storeId });
+      const bkp = res?.backup;
+      let localNote = '';
+      if (bkp?._id && bkp?.dateKey && localFolderRef.current.permissionState === 'connected') {
+        const saved = await syncSingleShopBackupToAdminLocal(bkp._id, bkp.dateKey, storeName, storeId);
+        if (saved.ok) {
+          localNote = ` → ${localFolderRef.current.folderName}`;
+          getAdminLocalFolderState().then(setLocalFolder).catch(() => {});
+        }
+      }
+      onShowToast?.(`Backed up ${storeName}${localNote}`, 'success');
       await loadData();
       onAlertsChanged?.();
     } catch (err: any) {
@@ -484,6 +607,71 @@ export const AdminBackupsScreen: React.FC<AdminBackupsScreenProps> = ({
               <option value={48}>48h</option>
             </select>
           </div>
+
+          {localFolder.permissionState === 'connected' && localFolder.folderName ? (
+            <div className="inline-flex items-center bg-emerald-50/80 border border-emerald-200/80 rounded-lg text-xs overflow-hidden">
+              <button
+                type="button"
+                onClick={handleSelectFolder}
+                disabled={Boolean(busy)}
+                title="Change backup folder"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-emerald-800 hover:bg-emerald-100/70 font-semibold cursor-pointer disabled:opacity-50 max-w-[160px]"
+              >
+                <FolderOpen className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{localFolder.folderName}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleSyncLocalFolder}
+                disabled={Boolean(busy)}
+                title="Sync all folders to disk"
+                className="px-2 py-1.5 border-l border-emerald-200/80 text-emerald-700 hover:bg-emerald-100/70 cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${busy === 'sync-folder' ? 'animate-spin' : ''}`} />
+              </button>
+              <button
+                type="button"
+                onClick={handleDisconnectFolder}
+                disabled={Boolean(busy)}
+                title="Disconnect folder"
+                className="px-1.5 py-1.5 border-l border-emerald-200/80 text-emerald-700 hover:bg-rose-50 hover:text-rose-600 cursor-pointer disabled:opacity-50"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ) : localFolder.permissionState === 'needs_permission' && localFolder.folderName ? (
+            <div className="inline-flex items-center bg-amber-50 border border-amber-200 rounded-lg text-xs overflow-hidden">
+              <button
+                type="button"
+                onClick={handleSyncLocalFolder}
+                disabled={Boolean(busy)}
+                title="Grant folder access & sync"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-amber-800 hover:bg-amber-100/70 font-semibold cursor-pointer disabled:opacity-50 max-w-[170px]"
+              >
+                <Folder className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{localFolder.folderName}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleSelectFolder}
+                disabled={Boolean(busy)}
+                title="Change folder"
+                className="px-2 py-1.5 border-l border-amber-200 text-amber-700 hover:bg-amber-100/70 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+              >
+                Change
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={handleSelectFolder}
+              disabled={Boolean(busy)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 border border-slate-200/80 text-slate-700 rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+            >
+              <FolderOpen className="w-3.5 h-3.5" />
+              <span>{busy === 'pick-folder' ? 'Selecting...' : 'Select Folder'}</span>
+            </button>
+          )}
 
           <input
             ref={fileInputRef}

@@ -36,6 +36,7 @@ import {
   getActiveOfflineScope,
   queueOfflineSale,
   queueOfflineOperation,
+  generateOfflineInvoiceNo,
   cacheProductsLocally,
   getLocallyCachedProducts,
   cacheCategoriesLocally,
@@ -51,6 +52,7 @@ import {
   cacheAnalyticsSummaryLocally,
   getLocallyCachedAnalyticsSummary,
   getOfflineSalesQueue,
+  getOfflineQueueCount,
   saveOfflineAuthProfile,
   markOfflineAuthSuspended,
   verifyOfflineAuthCredentials,
@@ -78,7 +80,11 @@ interface PosContextType {
   isSyncing: boolean;
   blockedSyncItems: BlockedSyncItem[];
   syncLastError: string | null;
+  storageFullError: string | null;
   clearSyncBlockedNotice: () => void;
+  clearStorageFullError: () => void;
+  discardBlockedSyncItem: (id: string, kind: 'sale' | 'operation') => void;
+  discardAllBlockedSyncItems: () => void;
   syncOfflineNow: () => Promise<void>;
   products: Product[];
   cart: CartItem[];
@@ -685,6 +691,18 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     syncEngine.clearBlockedNotice();
   };
 
+  const clearStorageFullError = () => {
+    syncEngine.clearStorageFullError();
+  };
+
+  const discardBlockedSyncItem = (id: string, kind: 'sale' | 'operation') => {
+    syncEngine.discardBlockedItem(id, kind);
+  };
+
+  const discardAllBlockedSyncItems = () => {
+    syncEngine.discardAllBlockedItems();
+  };
+
   useEffect(() => {
     if (currentUser) {
       setActiveOfflineScope(impersonatedStore?.storeId || currentUser.storeId || currentUser.id);
@@ -704,13 +722,19 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const token = getStoredToken();
     if (token && !isSocketConnected()) {
       connectSocket(token);
-      if (transitionedOnline) {
+    }
+    if (transitionedOnline) {
+      const pending = getOfflineQueueCount(impersonatedStoreRef.current?.storeId || currentUser.storeId || currentUser.id);
+      if (pending > 0) {
+        // Sync queued offline mutations FIRST before refreshing from server to avoid reverting stock/due briefly
+        syncEngine.syncOfflineSales(false).finally(() => {
+          invalidateClientCache();
+          fetchAllData();
+        });
+      } else {
         invalidateClientCache();
         fetchAllData();
       }
-    } else if (transitionedOnline) {
-      invalidateClientCache();
-      fetchAllData();
     }
   }, [syncState.isOnline, currentUser?.id, fetchAllData]);
 
@@ -947,7 +971,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       !syncState.isOnline || (typeof navigator !== 'undefined' && !navigator.onLine);
     const activeScope = currentUser?.storeId || storeInfo?.id || getActiveOfflineScope();
     const nextInvoiceNo = isOffline
-      ? `OFF-${Date.now().toString().slice(-6)}${Math.floor(10 + Math.random() * 90)}`
+      ? generateOfflineInvoiceNo()
       : (1000 + sales.length + 1).toString();
 
     const salePayload = {
@@ -984,7 +1008,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const finalizeOfflineCheckout = (overrideInvoiceNo?: string): Sale => {
       const offlineInvoice = overrideInvoiceNo?.startsWith('OFF-')
         ? overrideInvoiceNo
-        : `OFF-${Date.now().toString().slice(-6)}${Math.floor(10 + Math.random() * 90)}`;
+        : generateOfflineInvoiceNo();
       const offlineSale = queueOfflineSale({ ...salePayload, invoiceNo: offlineInvoice });
 
       setSales((prev) => {
@@ -993,10 +1017,14 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return nextSales;
       });
       setProducts((prev) => {
+        const qtyMap = new Map<string, number>();
+        for (const item of cart) {
+          qtyMap.set(item.product.id, (qtyMap.get(item.product.id) || 0) + item.quantity);
+        }
         const nextProducts = prev.map((p) => {
-          const cartItem = cart.find((item) => item.product.id === p.id);
-          if (cartItem) {
-            return { ...p, stock: Math.max(0, p.stock - cartItem.quantity) };
+          const soldQty = qtyMap.get(p.id);
+          if (soldQty && soldQty > 0) {
+            return { ...p, stock: Math.max(0, p.stock - soldQty) };
           }
           return p;
         });
@@ -1089,10 +1117,14 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return nextSales;
       });
       setProducts((prev) => {
+        const qtyMap = new Map<string, number>();
+        for (const item of cart) {
+          qtyMap.set(item.product.id, (qtyMap.get(item.product.id) || 0) + item.quantity);
+        }
         const nextProducts = prev.map((p) => {
-          const cartItem = cart.find((item) => item.product.id === p.id);
-          if (cartItem) {
-            return { ...p, stock: Math.max(0, p.stock - cartItem.quantity) };
+          const soldQty = qtyMap.get(p.id);
+          if (soldQty && soldQty > 0) {
+            return { ...p, stock: Math.max(0, p.stock - soldQty) };
           }
           return p;
         });
@@ -2344,7 +2376,11 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         isSyncing: syncState.isSyncing,
         blockedSyncItems: syncState.blockedItems,
         syncLastError: syncState.lastError,
+        storageFullError: syncState.storageFullError,
         clearSyncBlockedNotice,
+        clearStorageFullError,
+        discardBlockedSyncItem,
+        discardAllBlockedSyncItems,
         syncOfflineNow,
         products,
         cart,

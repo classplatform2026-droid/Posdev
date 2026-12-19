@@ -119,11 +119,81 @@ function getStoredUserScope(): string {
   return 'default';
 }
 
+const EVICTABLE_CACHE_PREFIXES = [
+  'shoppos_cached_profit_',
+  'shoppos_cached_analytics_summary_',
+  'shoppos_cached_admin_notices_',
+  'shoppos_cached_support_tickets_',
+  'shoppos_cached_store_payments_',
+];
+
+function evictNonCriticalCaches(): number {
+  let removed = 0;
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && EVICTABLE_CACHE_PREFIXES.some((prefix) => k.startsWith(prefix))) {
+        keysToRemove.push(k);
+      }
+    }
+    for (const k of keysToRemove) {
+      localStorage.removeItem(k);
+      removed++;
+    }
+  } catch {}
+  return removed;
+}
+
+function safeSetQueueItem(key: string, serialized: string, kind: 'sales' | 'ops'): boolean {
+  try {
+    localStorage.setItem(key, serialized);
+    return true;
+  } catch (err) {
+    // Retry once after freeing regenerable non-critical caches (never delete queued sales/ops)
+    const evicted = evictNonCriticalCaches();
+    if (evicted > 0) {
+      try {
+        localStorage.setItem(key, serialized);
+        return true;
+      } catch {}
+    }
+    console.error(`[OfflineQueue] Failed to persist ${kind} queue (storage full?):`, err);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('shoppos:offline_storage_full', {
+          detail: {
+            kind,
+            message: 'ব্রাউজারের লোকাল স্টোরেজ পূর্ণ! দ্রুত অনলাইনে সিঙ্ক করুন অথবা অপ্রয়োজনীয় ক্যাশ পরিষ্কার করুন।',
+          },
+        })
+      );
+    }
+    return false;
+  }
+}
+
+function safeSetCacheItem(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    if (evictNonCriticalCaches() > 0) {
+      try {
+        localStorage.setItem(key, value);
+      } catch {}
+    }
+  }
+}
+
 export function setActiveOfflineScope(storeId?: string | null) {
   try {
     const clean = (storeId || '').trim() || 'default';
+    const prev = localStorage.getItem(ACTIVE_SCOPE_KEY);
     localStorage.setItem(ACTIVE_SCOPE_KEY, clean);
-    window.dispatchEvent(new CustomEvent('shoppos:offline_queue_changed'));
+    if (prev && prev !== clean) {
+      window.dispatchEvent(new CustomEvent('shoppos:offline_scope_changed', { detail: { scope: clean, prevScope: prev } }));
+    }
+    window.dispatchEvent(new CustomEvent('shoppos:offline_queue_changed', { detail: { scope: clean, count: getOfflineQueueCount(clean) } }));
   } catch {}
 }
 
@@ -147,13 +217,21 @@ export function getOfflineSalesQueue(explicitScope?: string): QueuedOfflineSale[
   }
 }
 
-export function saveOfflineSalesQueue(queue: QueuedOfflineSale[], explicitScope?: string) {
-  try {
-    localStorage.setItem(scopedKey('shoppos_offline_sales_queue', explicitScope), JSON.stringify(queue));
-    window.dispatchEvent(new CustomEvent('shoppos:offline_queue_changed', { detail: { count: getOfflineQueueCount() } }));
-  } catch (e) {
-    console.warn('[OfflineQueue] Failed to save sales queue to localStorage:', e);
+export function saveOfflineSalesQueue(queue: QueuedOfflineSale[], explicitScope?: string): boolean {
+  const scope = (explicitScope || '').trim() || getStoredUserScope();
+  const ok = safeSetQueueItem(
+    scopedKey('shoppos_offline_sales_queue', scope),
+    JSON.stringify(queue),
+    'sales'
+  );
+  if (ok && typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('shoppos:offline_queue_changed', {
+        detail: { scope, count: getOfflineQueueCount(scope) },
+      })
+    );
   }
+  return ok;
 }
 
 export function getOfflineOperationsQueue(explicitScope?: string): QueuedOfflineOperation[] {
@@ -167,19 +245,41 @@ export function getOfflineOperationsQueue(explicitScope?: string): QueuedOffline
   }
 }
 
-export function saveOfflineOperationsQueue(queue: QueuedOfflineOperation[], explicitScope?: string) {
-  try {
-    localStorage.setItem(scopedKey('shoppos_offline_ops_queue', explicitScope), JSON.stringify(queue));
-    window.dispatchEvent(new CustomEvent('shoppos:offline_queue_changed', { detail: { count: getOfflineQueueCount() } }));
-  } catch (e) {
-    console.warn('[OfflineQueue] Failed to save ops queue to localStorage:', e);
+export function saveOfflineOperationsQueue(queue: QueuedOfflineOperation[], explicitScope?: string): boolean {
+  const scope = (explicitScope || '').trim() || getStoredUserScope();
+  const ok = safeSetQueueItem(
+    scopedKey('shoppos_offline_ops_queue', scope),
+    JSON.stringify(queue),
+    'ops'
+  );
+  if (ok && typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('shoppos:offline_queue_changed', {
+        detail: { scope, count: getOfflineQueueCount(scope) },
+      })
+    );
   }
+  return ok;
 }
 
+let offlineInvoiceSeq = 0;
+
 export function generateOfflineInvoiceNo(): string {
-  const dateStr = new Date().toISOString().slice(2, 10).replace(/-/g, '');
-  const randomSuffix = Math.floor(1000 + Math.random() * 9000);
-  return `OFF-${dateStr}-${randomSuffix}`;
+  const now = new Date();
+  const dateStr = now.toISOString().slice(2, 10).replace(/-/g, '');
+  const timePart = now.getTime().toString(36).slice(-4).toUpperCase();
+  offlineInvoiceSeq = (offlineInvoiceSeq + 1) % 1296;
+  const seqPart = offlineInvoiceSeq.toString(36).toUpperCase().padStart(2, '0');
+  let randNum = Math.floor(Math.random() * 1296);
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+      const buf = new Uint16Array(1);
+      crypto.getRandomValues(buf);
+      randNum = buf[0] % 1296;
+    }
+  } catch {}
+  const randPart = randNum.toString(36).toUpperCase().padStart(2, '0');
+  return `OFF-${dateStr}-${timePart}${seqPart}${randPart}`;
 }
 
 /**
@@ -236,24 +336,37 @@ export function queueOfflineSale(payload: {
     status: 'completed',
   };
 
-  // 1. Add to store-scoped offline sales queue
+  // 1. Add to store-scoped offline sales queue (throw if storage is critically full so sale isn't silently lost)
   const queue = getOfflineSalesQueue(scope);
   queue.push(queuedSale);
-  saveOfflineSalesQueue(queue, scope);
+  const persisted = saveOfflineSalesQueue(queue, scope);
+  if (!persisted) {
+    throw new Error('ব্রাউজারের লোকাল স্টোরেজ পূর্ণ থাকায় অফলাইন বিক্রয়টি সংরক্ষণ করা যায়নি। অনুগ্রহ করে অনলাইনে এসে সিঙ্ক করুন বা অপ্রয়োজনীয় ক্যাশ মুছুন।');
+  }
 
-  // 2. Decrement local cached product stock
+  // 2. Decrement local cached product stock (sum duplicate product line items!)
   try {
     const cachedProducts = getLocallyCachedProducts(scope);
     if (cachedProducts) {
+      const qtyByProductId = new Map<string, number>();
+      for (const item of payload.items) {
+        if (!item.productId) continue;
+        qtyByProductId.set(
+          item.productId,
+          (qtyByProductId.get(item.productId) || 0) + (Number(item.quantity) || 0)
+        );
+      }
       const updatedProducts = cachedProducts.map((p) => {
-        const itemSold = payload.items.find((i) => i.productId === p.id);
-        if (itemSold) {
-          return { ...p, stock: Math.max(0, p.stock - itemSold.quantity) };
+        const soldQty = qtyByProductId.get(p.id);
+        if (soldQty && soldQty > 0) {
+          return { ...p, stock: Math.max(0, p.stock - soldQty) };
         }
         return p;
       });
       cacheProductsLocally(updatedProducts, scope);
-      window.dispatchEvent(new CustomEvent('shoppos:cached_products_updated', { detail: updatedProducts }));
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('shoppos:cached_products_updated', { detail: updatedProducts }));
+      }
     }
   } catch {}
 
@@ -304,7 +417,10 @@ export function queueOfflineOperation(
   };
   const current = getOfflineOperationsQueue(scope);
   current.push(op);
-  saveOfflineOperationsQueue(current, scope);
+  const persisted = saveOfflineOperationsQueue(current, scope);
+  if (!persisted) {
+    throw new Error('ব্রাউজারের লোকাল স্টোরেজ পূর্ণ থাকায় অফলাইন পরিবর্তনটি সংরক্ষণ করা যায়নি। অনুগ্রহ করে অনলাইনে এসে সিঙ্ক করুন।');
+  }
   return op;
 }
 
@@ -324,6 +440,16 @@ export function removeSyncedOfflineOperations(syncedOpIds: string[], explicitSco
   const idSet = new Set(syncedOpIds);
   const remaining = current.filter((o) => !idSet.has(o.opId));
   saveOfflineOperationsQueue(remaining, scope);
+}
+
+export function removeOfflineSaleById(offlineId: string, explicitScope?: string) {
+  if (!offlineId) return;
+  removeSyncedOfflineSales([offlineId], explicitScope);
+}
+
+export function removeOfflineOperationById(opId: string, explicitScope?: string) {
+  if (!opId) return;
+  removeSyncedOfflineOperations([opId], explicitScope);
 }
 
 export function rewriteOfflineQueuesIdMapping(idMappings: Record<string, string>, explicitScope?: string) {
@@ -366,6 +492,14 @@ export function rewriteOfflineQueuesIdMapping(idMappings: Record<string, string>
       p.customerId = idMappings[p.customerId];
       changed = true;
     }
+    if (p.tempProductId && idMappings[p.tempProductId]) {
+      p.tempProductId = idMappings[p.tempProductId];
+      changed = true;
+    }
+    if (p.tempCustomerId && idMappings[p.tempCustomerId]) {
+      p.tempCustomerId = idMappings[p.tempCustomerId];
+      changed = true;
+    }
     if (changed) {
       opsChanged = true;
       return { ...op, payload: p };
@@ -375,6 +509,37 @@ export function rewriteOfflineQueuesIdMapping(idMappings: Record<string, string>
   if (opsChanged) {
     saveOfflineOperationsQueue(updatedOps, scope);
   }
+
+  // Also rewrite cached products/customers/sales so stale temp IDs don't linger offline
+  try {
+    const cachedProducts = getLocallyCachedProducts(scope);
+    if (cachedProducts && cachedProducts.some((prod) => Boolean(idMappings[prod.id]))) {
+      const seen = new Set<string>();
+      const remapped: Product[] = [];
+      for (const prod of cachedProducts) {
+        const nextId = idMappings[prod.id] || prod.id;
+        if (!seen.has(nextId)) {
+          seen.add(nextId);
+          remapped.push(nextId === prod.id ? prod : { ...prod, id: nextId });
+        }
+      }
+      cacheProductsLocally(remapped, scope);
+    }
+
+    const cachedCustomers = getLocallyCachedCustomers(scope);
+    if (cachedCustomers && cachedCustomers.some((cust) => Boolean(idMappings[cust.id]))) {
+      const seen = new Set<string>();
+      const remapped: Customer[] = [];
+      for (const cust of cachedCustomers) {
+        const nextId = idMappings[cust.id] || cust.id;
+        if (!seen.has(nextId)) {
+          seen.add(nextId);
+          remapped.push(nextId === cust.id ? cust : { ...cust, id: nextId });
+        }
+      }
+      cacheCustomersLocally(remapped, scope);
+    }
+  } catch {}
 }
 
 export function getOfflineSalesQueueCount(explicitScope?: string): number {
@@ -390,9 +555,7 @@ export function getOfflineQueueCount(explicitScope?: string): number {
 }
 
 export function cacheProductsLocally(products: Product[], explicitScope?: string) {
-  try {
-    localStorage.setItem(scopedKey('shoppos_cached_products', explicitScope), JSON.stringify(products));
-  } catch {}
+  safeSetCacheItem(scopedKey('shoppos_cached_products', explicitScope), JSON.stringify(products));
 }
 
 export function getLocallyCachedProducts(explicitScope?: string): Product[] | null {
@@ -406,9 +569,7 @@ export function getLocallyCachedProducts(explicitScope?: string): Product[] | nu
 }
 
 export function cacheCategoriesLocally(categories: string[], explicitScope?: string) {
-  try {
-    localStorage.setItem(scopedKey('shoppos_cached_categories', explicitScope), JSON.stringify(categories));
-  } catch {}
+  safeSetCacheItem(scopedKey('shoppos_cached_categories', explicitScope), JSON.stringify(categories));
 }
 
 export function getLocallyCachedCategories(explicitScope?: string): string[] | null {
@@ -421,9 +582,7 @@ export function getLocallyCachedCategories(explicitScope?: string): string[] | n
 }
 
 export function cacheStoreInfoLocally(store: any, explicitScope?: string) {
-  try {
-    localStorage.setItem(scopedKey('shoppos_cached_store_info', explicitScope), JSON.stringify(store));
-  } catch {}
+  safeSetCacheItem(scopedKey('shoppos_cached_store_info', explicitScope), JSON.stringify(store));
 }
 
 export function getLocallyCachedStoreInfo(explicitScope?: string): any | null {
@@ -436,10 +595,8 @@ export function getLocallyCachedStoreInfo(explicitScope?: string): any | null {
 }
 
 export function cacheSalesLocally(sales: Sale[], explicitScope?: string) {
-  try {
-    const sliced = sales.slice(0, 200);
-    localStorage.setItem(scopedKey('shoppos_cached_sales', explicitScope), JSON.stringify(sliced));
-  } catch {}
+  const sliced = sales.slice(0, 200);
+  safeSetCacheItem(scopedKey('shoppos_cached_sales', explicitScope), JSON.stringify(sliced));
 }
 
 export function getLocallyCachedSales(explicitScope?: string): Sale[] | null {
@@ -452,9 +609,7 @@ export function getLocallyCachedSales(explicitScope?: string): Sale[] | null {
 }
 
 export function cacheCustomersLocally(customers: Customer[], explicitScope?: string) {
-  try {
-    localStorage.setItem(scopedKey('shoppos_cached_customers', explicitScope), JSON.stringify(customers));
-  } catch {}
+  safeSetCacheItem(scopedKey('shoppos_cached_customers', explicitScope), JSON.stringify(customers));
 }
 
 export function getLocallyCachedCustomers(explicitScope?: string): Customer[] | null {
@@ -467,9 +622,7 @@ export function getLocallyCachedCustomers(explicitScope?: string): Customer[] | 
 }
 
 export function cacheSubscriptionLocally(sub: SubscriptionSnapshot, explicitScope?: string) {
-  try {
-    localStorage.setItem(scopedKey('shoppos_cached_subscription', explicitScope), JSON.stringify(sub));
-  } catch {}
+  safeSetCacheItem(scopedKey('shoppos_cached_subscription', explicitScope), JSON.stringify(sub));
 }
 
 export function getLocallyCachedSubscription(explicitScope?: string): SubscriptionSnapshot | null {
@@ -482,9 +635,7 @@ export function getLocallyCachedSubscription(explicitScope?: string): Subscripti
 }
 
 export function cacheAnalyticsSummaryLocally(summary: DashboardAnalyticsSummary, explicitScope?: string) {
-  try {
-    localStorage.setItem(scopedKey('shoppos_cached_analytics_summary', explicitScope), JSON.stringify(summary));
-  } catch {}
+  safeSetCacheItem(scopedKey('shoppos_cached_analytics_summary', explicitScope), JSON.stringify(summary));
 }
 
 export function getLocallyCachedAnalyticsSummary(explicitScope?: string): DashboardAnalyticsSummary | null {
@@ -497,9 +648,7 @@ export function getLocallyCachedAnalyticsSummary(explicitScope?: string): Dashbo
 }
 
 export function cacheStaffUsersLocally(staff: StaffUser[], explicitScope?: string) {
-  try {
-    localStorage.setItem(scopedKey('shoppos_cached_staff_users', explicitScope), JSON.stringify(staff));
-  } catch {}
+  safeSetCacheItem(scopedKey('shoppos_cached_staff_users', explicitScope), JSON.stringify(staff));
 }
 
 export function getLocallyCachedStaffUsers(explicitScope?: string): StaffUser[] | null {
@@ -512,9 +661,7 @@ export function getLocallyCachedStaffUsers(explicitScope?: string): StaffUser[] 
 }
 
 export function cacheSupportTicketsLocally(tickets: any[], explicitScope?: string) {
-  try {
-    localStorage.setItem(scopedKey('shoppos_cached_support_tickets', explicitScope), JSON.stringify(tickets));
-  } catch {}
+  safeSetCacheItem(scopedKey('shoppos_cached_support_tickets', explicitScope), JSON.stringify(tickets));
 }
 
 export function getLocallyCachedSupportTickets(explicitScope?: string): any[] | null {
@@ -527,9 +674,7 @@ export function getLocallyCachedSupportTickets(explicitScope?: string): any[] | 
 }
 
 export function cacheAdminNoticesLocally(notices: any[], explicitScope?: string) {
-  try {
-    localStorage.setItem(scopedKey('shoppos_cached_admin_notices', explicitScope), JSON.stringify(notices));
-  } catch {}
+  safeSetCacheItem(scopedKey('shoppos_cached_admin_notices', explicitScope), JSON.stringify(notices));
 }
 
 export function getLocallyCachedAdminNotices(explicitScope?: string): any[] | null {
@@ -542,9 +687,7 @@ export function getLocallyCachedAdminNotices(explicitScope?: string): any[] | nu
 }
 
 export function cacheStorePaymentsLocally(payments: any[], explicitScope?: string) {
-  try {
-    localStorage.setItem(scopedKey('shoppos_cached_store_payments', explicitScope), JSON.stringify(payments));
-  } catch {}
+  safeSetCacheItem(scopedKey('shoppos_cached_store_payments', explicitScope), JSON.stringify(payments));
 }
 
 export function getLocallyCachedStorePayments(explicitScope?: string): any[] | null {
@@ -561,9 +704,7 @@ export function cacheProfitAnalyticsLocally(
   report: ProfitAnalyticsReport,
   explicitScope?: string
 ) {
-  try {
-    localStorage.setItem(scopedKey(`shoppos_cached_profit_${cacheKey}`, explicitScope), JSON.stringify(report));
-  } catch {}
+  safeSetCacheItem(scopedKey(`shoppos_cached_profit_${cacheKey}`, explicitScope), JSON.stringify(report));
 }
 
 export function getLocallyCachedProfitAnalytics(

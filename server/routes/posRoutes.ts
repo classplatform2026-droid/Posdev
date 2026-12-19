@@ -859,6 +859,16 @@ posRouter.post(
             continue;
           }
 
+          if (!Array.isArray(item.items) || item.items.length === 0) {
+            blockedErrors.push({
+              offlineId: item.offlineId,
+              invoiceNo: item.invoiceNo,
+              code: 'INVALID_PAYLOAD',
+              error: 'অফলাইন বিক্রয়ে কোনো পণ্যের তালিকা নেই।',
+            });
+            continue;
+          }
+
           const saleDate = item.createdAt || new Date().toISOString();
           const salesLimitCheck = await assertLimitAvailable(storeId, 'monthlySales', saleDate);
           if (!salesLimitCheck.allowed) {
@@ -1205,11 +1215,17 @@ posRouter.post(
             const cleanPhone = String(payload.phone || '').trim();
             const cleanName = String(payload.name || '').trim();
             if (!cleanName) {
-              if (opId) syncedIds.push(opId);
+              blocked.push({
+                opId,
+                type,
+                code: 'INVALID_PAYLOAD',
+                error: 'কাস্টমারের নাম খালি থাকায় সিঙ্ক করা যায়নি।',
+              });
               continue;
             }
+            const alreadyApplied = opId ? await CustomersRepo.hasOfflineOp(storeId, opId) : false;
             const existing = cleanPhone ? await CustomersRepo.findByPhone(storeId, cleanPhone) : null;
-            if (!existing) {
+            if (!existing && !alreadyApplied) {
               const limitCheck = await assertLimitAvailable(storeId, 'customers');
               if (!limitCheck.allowed) {
                 blocked.push({
@@ -1221,14 +1237,20 @@ posRouter.post(
                 continue;
               }
             }
-            const alreadyApplied = opId ? await CustomersRepo.hasOfflineOp(storeId, opId) : false;
             let savedCust = existing;
+            if (alreadyApplied && !savedCust) {
+              const allCusts = await CustomersRepo.getAll(storeId);
+              savedCust =
+                allCusts.find((c) => c.offlineOpId === opId || (c.transactions || []).some((t) => t.offlineOpId === opId)) ||
+                null;
+            }
             if (!alreadyApplied) {
               savedCust = await CustomersRepo.createOrUpdate(storeId, {
                 name: cleanName,
                 phone: cleanPhone,
                 address: payload.address ? String(payload.address).trim() : undefined,
                 initialDue: existing ? 0 : Math.max(0, Number(payload.initialDue) || 0),
+                offlineOpId: opId,
               });
             }
             if (savedCust && payload.tempCustomerId) {
@@ -1239,6 +1261,16 @@ posRouter.post(
             const alreadyApplied = opId ? await CustomersRepo.hasOfflineOp(storeId, opId) : false;
             if (alreadyApplied) {
               if (opId) syncedIds.push(opId);
+              continue;
+            }
+            const payAmount = Number(payload.amount);
+            if (!Number.isFinite(payAmount) || payAmount <= 0) {
+              blocked.push({
+                opId,
+                type,
+                code: 'INVALID_PAYLOAD',
+                error: 'পেমেন্টের পরিমাণ সঠিক নয়।',
+              });
               continue;
             }
             const rawCustId = payload.customerId ? String(payload.customerId) : '';
@@ -1265,7 +1297,7 @@ posRouter.post(
               continue;
             }
             await CustomersRepo.addPaymentTransaction(storeId, targetCustomer._id, {
-              amount: Number(payload.amount),
+              amount: payAmount,
               paymentMethod: payload.paymentMethod || 'Cash',
               note: payload.note,
               receivedBy: payload.receivedBy || req.user?.name || 'Staff',
@@ -1276,6 +1308,16 @@ posRouter.post(
             const alreadyApplied = opId ? await CustomersRepo.hasOfflineOp(storeId, opId) : false;
             if (alreadyApplied) {
               if (opId) syncedIds.push(opId);
+              continue;
+            }
+            const dueAmount = Number(payload.amount);
+            if (!Number.isFinite(dueAmount) || dueAmount <= 0) {
+              blocked.push({
+                opId,
+                type,
+                code: 'INVALID_PAYLOAD',
+                error: 'বকেয়ার পরিমাণ সঠিক নয়।',
+              });
               continue;
             }
             const rawCustId = payload.customerId ? String(payload.customerId) : '';
@@ -1296,10 +1338,19 @@ posRouter.post(
               });
               continue;
             }
+            if (!targetCustomer && rawCustId.startsWith('cust_off_') && !idMappings[rawCustId] && !payload.customerPhone) {
+              blocked.push({
+                opId,
+                type,
+                code: 'CUSTOMER_NOT_FOUND',
+                error: 'নতুন অফলাইন কাস্টমারটি আগে সিঙ্ক হয়নি।',
+              });
+              continue;
+            }
             await CustomersRepo.addDueTransaction(storeId, {
               customerName: targetCustomer?.name || String(payload.customerName || 'Customer'),
               customerPhone: targetCustomer?.phone || String(payload.customerPhone || ''),
-              amount: Number(payload.amount),
+              amount: dueAmount,
               note: payload.note || 'ম্যানুয়াল বকেয়া যোগ (অফলাইন)',
               date: op?.createdAt,
               offlineOpId: opId,
@@ -1329,9 +1380,19 @@ posRouter.post(
               });
               continue;
             }
+            const nextStock = Number(payload.stock);
+            if (!Number.isFinite(nextStock) || nextStock < 0) {
+              blocked.push({
+                opId,
+                type,
+                code: 'INVALID_PAYLOAD',
+                error: 'স্টকের পরিমাণ সঠিক নয়।',
+              });
+              continue;
+            }
             const rawProdId = String(payload.productId || '');
             const targetProdId = idMappings[rawProdId] || rawProdId;
-            const updated = await ProductsRepo.adjustStock(storeId, targetProdId, Number(payload.stock));
+            const updated = await ProductsRepo.adjustStock(storeId, targetProdId, nextStock);
             if (!updated) {
               blocked.push({
                 opId,
@@ -1393,7 +1454,12 @@ posRouter.post(
             }
             if (opId) syncedIds.push(opId);
           } else {
-            if (opId) syncedIds.push(opId);
+            blocked.push({
+              opId,
+              type,
+              code: 'UNKNOWN_OPERATION',
+              error: `অজানা অফলাইন অপারেশন (${String(type || 'unknown')})।`,
+            });
           }
         } catch (opErr: any) {
           console.error('[OfflineOpsSync] Error processing op:', opErr);
