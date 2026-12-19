@@ -1,5 +1,6 @@
 export type AdminTab =
   | 'dashboard'
+  | 'analytics'
   | 'requests'
   | 'shops'
   | 'billing'
@@ -218,6 +219,123 @@ export interface LandingVisitorsSummary {
   planInterest: {
     free: number;
     standard: number;
+  };
+}
+
+export interface AdminAnalyticsResponse {
+  success: boolean;
+  generatedAt: string;
+  filters: {
+    months: number;
+    salesRange: '30d' | 'month' | 'all';
+    inactiveDays: number;
+  };
+  revenue: {
+    mrr: number;
+    arr: number;
+    arpu: number;
+    thisMonthCollected: number;
+    prevMonthCollected: number;
+    rangeCollected: number;
+    totalCollected: number;
+    momGrowthPercent: number;
+    monthlySeries: Array<{
+      monthKey: string;
+      label: string;
+      collectedRevenue: number;
+      paymentsCount: number;
+      newShops: number;
+      churnedShops: number;
+    }>;
+    byMethod: Array<{
+      method: string;
+      amount: number;
+      count: number;
+      sharePercent: number;
+    }>;
+  };
+  churn: {
+    paidActiveShops: number;
+    freeShops: number;
+    totalShops: number;
+    overallActiveCount: number;
+    suspendedShops: number;
+    expiredPaidShops: number;
+    downgradedShops: number;
+    expiringSoonShops: number;
+    churnedPaidLast30d: number;
+    totalPaidChurned: number;
+    paidChurnRate: number;
+    retentionRate: number;
+    overallShopChurnRate: number;
+    atRiskShops: Array<{
+      storeId: string;
+      name: string;
+      ownerName: string;
+      phone: string;
+      plan: string;
+      status: string;
+      reason: 'expired' | 'downgraded' | 'suspended' | 'expiring_soon';
+      eventDate: string | null;
+      daysRemaining: number | null;
+      whatsappUrl: string;
+    }>;
+  };
+  activity: {
+    thresholdDays: number;
+    active7dCount: number;
+    inactive7dCount: number;
+    inactive14dCount: number;
+    inactive30dCount: number;
+    neverLoggedInCount: number;
+    inactiveShops: Array<{
+      storeId: string;
+      name: string;
+      branch: string;
+      storeType: string;
+      ownerName: string;
+      phone: string;
+      plan: string;
+      status: string;
+      lastLoginAt: string | null;
+      lastSaleAt: string | null;
+      daysInactive: number | null;
+      daysSinceCreated: number;
+      neverLoggedIn: boolean;
+      whatsappUrl: string;
+      createdAt: string;
+    }>;
+  };
+  sales: {
+    range: '30d' | 'month' | 'all';
+    platformTotalSales: number;
+    platformTotalOrders: number;
+    avgOrderValue: number;
+    sellingShopsCount: number;
+    topShops: Array<{
+      rank: number;
+      storeId: string;
+      name: string;
+      branch: string;
+      storeType: string;
+      ownerName: string;
+      phone: string;
+      plan: string;
+      status: string;
+      ordersCount: number;
+      totalSales: number;
+      avgOrderValue: number;
+      activeDays: number;
+      lastSaleAt: string | null;
+      sharePercent: number;
+    }>;
+    byStoreType: Array<{
+      storeType: string;
+      shopsCount: number;
+      totalSales: number;
+      ordersCount: number;
+      sharePercent: number;
+    }>;
   };
 }
 

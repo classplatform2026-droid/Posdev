@@ -7,25 +7,31 @@ export interface AuthRequest extends Request {
   user?: UserDoc;
   storeId?: string;
   store?: StoreDoc;
+  impersonatedStoreId?: string;
 }
 
-export function generateToken(user: UserDoc): string {
+export function generateToken(user: UserDoc, options?: { impersonatedStoreId?: string }): string {
   const uid = user._id ? user._id.toString() : (user.id || '');
   const sId = user.storeId ? user.storeId.toString() : '';
-  return jwt.sign(
-    {
-      id: uid,
-      userId: uid,
-      sub: uid,
-      storeId: sId,
-      email: user.email,
-      name: user.name,
-      role: user.role,
-      permissions: user.permissions || [],
-    },
-    getJwtSecret(),
-    { expiresIn: '7d' }
-  );
+  const payload: Record<string, any> = {
+    id: uid,
+    userId: uid,
+    sub: uid,
+    storeId: sId,
+    email: user.email,
+    name: user.name,
+    role: user.role,
+    permissions: user.permissions || [],
+  };
+
+  if (
+    options?.impersonatedStoreId &&
+    (user.role === 'SuperAdmin' || user.role === 'Admin')
+  ) {
+    payload.impersonatedStoreId = options.impersonatedStoreId.toString();
+  }
+
+  return jwt.sign(payload, getJwtSecret(), { expiresIn: '7d' });
 }
 
 export async function authenticateToken(
@@ -67,7 +73,22 @@ export async function authenticateToken(
     }
 
     const isPlatformAdmin = user.role === 'SuperAdmin' || user.role === 'Admin';
-    let store = user.storeId ? await StoreRepo.getStore(user.storeId) : null;
+    const rawImpersonatedStoreId =
+      isPlatformAdmin && typeof decoded.impersonatedStoreId === 'string'
+        ? decoded.impersonatedStoreId.trim()
+        : '';
+
+    let store: StoreDoc | null = null;
+    if (rawImpersonatedStoreId) {
+      store = await StoreRepo.getStore(rawImpersonatedStoreId);
+      if (store) {
+        req.impersonatedStoreId = store._id;
+      }
+    }
+
+    if (!store) {
+      store = user.storeId ? await StoreRepo.getStore(user.storeId) : null;
+    }
     if (!store && isPlatformAdmin) {
       const all = await StoreRepo.getAllStores();
       if (all.length > 0) store = all[0];
@@ -87,7 +108,7 @@ export async function authenticateToken(
     }
 
     req.user = user;
-    req.storeId = user.storeId || (store ? store._id : '');
+    req.storeId = req.impersonatedStoreId || user.storeId || (store ? store._id : '');
     if (store) req.store = store;
     next();
   } catch {

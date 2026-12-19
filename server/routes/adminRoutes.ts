@@ -17,6 +17,7 @@ import {
 import { authenticateToken, requireAdmin, type AuthRequest, generateToken } from '../auth.ts';
 import { emitTicketUpdated, emitStoreUpdated, emitFeaturesUpdated, emitAdminNotice, emitUserUpdated, emitToAdmin } from '../socket.ts';
 import { cache } from '../cache.ts';
+import { getAdminAnalytics, type AnalyticsSalesRange } from '../services/adminAnalyticsService.ts';
 
 export const adminRouter = Router();
 
@@ -330,6 +331,35 @@ adminRouter.get('/metrics', async (_req: AuthRequest, res: Response) => {
   }
 });
 
+adminRouter.get('/analytics', async (req: AuthRequest, res: Response) => {
+  try {
+    const rawMonths = Number(req.query.months);
+    const months = rawMonths === 12 ? 12 : 6;
+
+    const rawRange = String(req.query.salesRange || '30d').trim().toLowerCase();
+    const salesRange: AnalyticsSalesRange =
+      rawRange === 'month' || rawRange === 'all' ? rawRange : '30d';
+
+    const rawInactiveDays = Number(req.query.inactiveDays);
+    const inactiveDays =
+      Number.isFinite(rawInactiveDays) && rawInactiveDays >= 1
+        ? Math.min(365, Math.round(rawInactiveDays))
+        : 7;
+
+    const cacheKey = `admin:analytics:${months}:${salesRange}:${inactiveDays}`;
+    const data = await cache.getOrSet(
+      cacheKey,
+      () => getAdminAnalytics({ months, salesRange, inactiveDays }),
+      45000
+    );
+
+    return res.json(data);
+  } catch (err) {
+    console.error('Failed to load admin analytics:', err);
+    return res.status(500).json({ error: 'Failed to retrieve admin analytics.' });
+  }
+});
+
 adminRouter.get('/system/cache-status', async (_req: AuthRequest, res: Response) => {
   return res.json({
     success: true,
@@ -595,54 +625,81 @@ adminRouter.post('/stores', async (req: AuthRequest, res: Response) => {
 
 adminRouter.post('/stores/:storeId/impersonate', async (req: AuthRequest, res: Response) => {
   try {
-    const { storeId } = req.params;
+    const storeId = String(req.params.storeId || '').trim();
+    if (!storeId) {
+      return res.status(400).json({ error: 'Store ID is required.' });
+    }
     const store = await StoreRepo.getStore(storeId);
     if (!store) {
       return res.status(404).json({ error: 'Store not found.' });
     }
-    if (store.status === 'suspended') {
-      return res.status(403).json({
-        error: 'This shop is suspended. Activate the shop before opening its Store POS.',
-        code: 'ACCOUNT_SUSPENDED',
-      });
+
+    const adminUser = req.user;
+    if (!adminUser) {
+      return res.status(401).json({ error: 'Authentication required.' });
     }
 
-    const allUsers = await UsersRepo.getAll(storeId);
-    const primaryOwner = store.ownerId ? await UsersRepo.findById(store.ownerId) : null;
-    const matchedPrimary =
-      primaryOwner && (primaryOwner.storeId === storeId || primaryOwner.role === 'Owner')
-        ? primaryOwner
-        : null;
+    // Issue a server-signed token keeping the Admin's real identity & role
+    // while scoping store API/Socket requests to the target store.
+    const token = generateToken(adminUser as any, { impersonatedStoreId: store._id });
+    const { passwordHash: _, pinHash: __, password: ___, pin: ____, ...safeAdmin } = adminUser as any;
 
-    const owner =
-      matchedPrimary ||
-      allUsers.find((u) => u.role === 'Owner' && u.status !== 'suspended' && u.status !== 'inactive') ||
-      allUsers.find((u) => u.role === 'Owner') ||
-      allUsers.find((u) => u.status === 'active') ||
-      allUsers[0];
-
-    if (!owner) {
-      return res.status(404).json({ error: 'Owner account not found for this store.' });
-    }
-
-    if (owner.status === 'suspended' || owner.status === 'inactive') {
-      return res.status(403).json({
-        error: 'The owner account for this store is suspended or inactive. Activate it first.',
-        code: 'USER_SUSPENDED',
-      });
-    }
-
-    const token = generateToken(owner as any);
-    const { passwordHash: _, pinHash: __, ...safeUser } = owner as any;
+    await AuditRepo.log({
+      storeId: store._id,
+      userId: adminUser._id,
+      userName: adminUser.name,
+      action: 'ADMIN_IMPERSONATE_STORE',
+      targetStoreId: store._id,
+      details: `Admin "${adminUser.name}" opened Store POS for "${store.name}" (${store.status || 'active'})`,
+    }).catch(() => {});
 
     return res.json({
       success: true,
       token,
-      user: safeUser,
+      user: safeAdmin,
       store,
+      impersonation: {
+        active: true,
+        storeId: store._id,
+        storeName: store.name,
+        storeStatus: store.status || 'active',
+      },
     });
   } catch (err) {
     return res.status(500).json({ error: (err as Error).message || 'Failed to switch into store session.' });
+  }
+});
+
+adminRouter.post('/impersonation/exit', async (req: AuthRequest, res: Response) => {
+  try {
+    const adminUser = req.user;
+    if (!adminUser) {
+      return res.status(401).json({ error: 'Authentication required.' });
+    }
+
+    const previousStoreId = req.impersonatedStoreId || '';
+    const token = generateToken(adminUser as any);
+    const { passwordHash: _, pinHash: __, password: ___, pin: ____, ...safeAdmin } = adminUser as any;
+
+    if (previousStoreId) {
+      await AuditRepo.log({
+        storeId: previousStoreId,
+        userId: adminUser._id,
+        userName: adminUser.name,
+        action: 'ADMIN_EXIT_IMPERSONATION',
+        targetStoreId: previousStoreId,
+        details: `Admin "${adminUser.name}" returned to Admin Console from store ${previousStoreId}`,
+      }).catch(() => {});
+    }
+
+    return res.json({
+      success: true,
+      token,
+      user: safeAdmin,
+      impersonation: null,
+    });
+  } catch (err) {
+    return res.status(500).json({ error: (err as Error).message || 'Failed to exit store view.' });
   }
 });
 

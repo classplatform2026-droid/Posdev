@@ -33,6 +33,7 @@ export const STORE_SCREEN_PATHS: Record<ScreenType, string> = {
 
 export const ADMIN_TAB_PATHS: Record<AdminTab, string> = {
   dashboard: '/admin/dashboard',
+  analytics: '/admin/analytics',
   requests: '/admin/requests',
   shops: '/admin/shops',
   billing: '/admin/billing',
@@ -60,6 +61,7 @@ const SETTINGS_TAB_TITLES: Record<SettingsSubTab, string> = {
 
 const ADMIN_TAB_TITLES: Record<AdminTab, string> = {
   dashboard: 'Admin Dashboard | ShopPOS Console',
+  analytics: 'Revenue & Activity Analytics | ShopPOS Console',
   requests: 'Account Requests | ShopPOS Console',
   shops: 'Shops Management | ShopPOS Console',
   billing: 'Billing & Payments | ShopPOS Console',
@@ -130,7 +132,9 @@ export function parseRoute(
     const subPart = parts[2] || '';
     const rawSubPart = rawParts[2] || '';
 
-    if (tabPart === 'requests') {
+    if (tabPart === 'analytics') {
+      result.adminTab = 'analytics';
+    } else if (tabPart === 'requests') {
       result.adminTab = 'requests';
       result.adminRequestsTab =
         subPart === 'visitors' || params.get('tab') === 'visitors' ? 'visitors' : 'requests';

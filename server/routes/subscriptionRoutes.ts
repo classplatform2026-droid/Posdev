@@ -22,6 +22,9 @@ import { getSafeAppBaseUrl } from '../corsConfig.ts';
 export const subscriptionRouter = Router();
 
 async function resolveStoreId(req: AuthRequest): Promise<string> {
+  if (req.impersonatedStoreId && req.impersonatedStoreId.trim()) {
+    return req.impersonatedStoreId.trim();
+  }
   if (req.user?.storeId && req.user.storeId.trim()) return req.user.storeId.trim();
   const isPlatformAdmin = req.user?.role === 'SuperAdmin' || req.user?.role === 'Admin';
   if (isPlatformAdmin) {

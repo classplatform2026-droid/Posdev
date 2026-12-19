@@ -155,7 +155,9 @@ interface PosContextType {
     password?: string;
   }) => Promise<void>;
   loginWithCredentials: (creds: { number?: string; phone?: string; identifier?: string; password?: string; pin?: string }) => Promise<boolean>;
+  impersonatedStore: { storeId: string; storeName: string; storeStatus?: string } | null;
   impersonateStore: (storeId: string) => Promise<boolean>;
+  exitImpersonation: () => Promise<boolean>;
   refundSale: (saleId: string, note?: string) => Promise<Sale>;
   partialRefundSale: (
     saleId: string,
@@ -295,6 +297,14 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [suspendedAlertMessage, setSuspendedAlertMessage] = useState<string | null>(null);
   const [sessionNoticeMessage, setSessionNoticeMessage] = useState<string | null>(null);
   const [subscriptionExpired, setSubscriptionExpired] = useState(false);
+  const [impersonatedStore, setImpersonatedStore] = useState<{
+    storeId: string;
+    storeName: string;
+    storeStatus?: string;
+  } | null>(null);
+
+  const impersonatedStoreRef = useRef(impersonatedStore);
+  impersonatedStoreRef.current = impersonatedStore;
 
   const currentUserRef = useRef<StaffUser | null>(currentUser);
   currentUserRef.current = currentUser;
@@ -348,7 +358,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const scheduleAutoBackup = useCallback(() => {
-    if (!currentUser) return;
+    if (!currentUser || impersonatedStoreRef.current) return;
     if (autoBackupTimerRef.current) {
       clearTimeout(autoBackupTimerRef.current);
     }
@@ -395,14 +405,17 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setIsLoading(true);
     try {
       const token = getStoredToken();
-      let activeScope = getActiveOfflineScope();
+      let activeScope = impersonatedStoreRef.current?.storeId || getActiveOfflineScope();
       let hasSavedUser = false;
       try {
         const rawCur = localStorage.getItem('shoppos_current_user');
         if (rawCur) {
           const parsedCur = JSON.parse(rawCur);
           hasSavedUser = Boolean(parsedCur && (parsedCur.id || parsedCur._id));
-          if (parsedCur?.storeId || parsedCur?.id) {
+          if (impersonatedStoreRef.current?.storeId) {
+            activeScope = impersonatedStoreRef.current.storeId;
+            setActiveOfflineScope(activeScope);
+          } else if (parsedCur?.storeId || parsedCur?.id) {
             activeScope = String(parsedCur.storeId || parsedCur.id);
             setActiveOfflineScope(activeScope);
           }
@@ -523,9 +536,21 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               extraInfo: res.user.extraInfo,
               lastLogin: res.user.lastLogin,
             };
-            setActiveOfflineScope(normalizedUser.storeId || normalizedUser.id);
+            const activeImp = res.impersonation?.active && res.impersonation.storeId
+              ? {
+                  storeId: res.impersonation.storeId,
+                  storeName: res.impersonation.storeName || '',
+                  storeStatus: res.impersonation.storeStatus || 'active',
+                }
+              : null;
+            impersonatedStoreRef.current = activeImp;
+            setImpersonatedStore(activeImp);
+            setActiveOfflineScope(activeImp?.storeId || normalizedUser.storeId || normalizedUser.id);
+            currentUserRef.current = normalizedUser;
             setCurrentUser(normalizedUser);
-            updateOfflineAuthProfileUser(normalizedUser);
+            if (!activeImp) {
+              updateOfflineAuthProfileUser(normalizedUser);
+            }
             try {
               localStorage.setItem('shoppos_current_user', JSON.stringify(normalizedUser));
             } catch {}
@@ -647,9 +672,9 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   useEffect(() => {
     if (currentUser) {
-      setActiveOfflineScope(currentUser.storeId || currentUser.id);
+      setActiveOfflineScope(impersonatedStore?.storeId || currentUser.storeId || currentUser.id);
     }
-  }, [currentUser?.storeId, currentUser?.id]);
+  }, [currentUser?.storeId, currentUser?.id, impersonatedStore?.storeId]);
 
   useEffect(() => {
     fetchAllData();
@@ -1941,12 +1966,26 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const impersonateStore = async (storeId: string): Promise<boolean> => {
     const data = await api.adminImpersonateStore(storeId);
     if (!data?.token || !data?.user) {
-      throw new Error('Owner account not found or unable to open store POS.');
+      throw new Error('Unable to open store POS.');
     }
 
     const resolvedUserId = String(data.user._id || data.user.id || '');
-    const resolvedName = String(data.user.name || data.store?.ownerName || 'Owner');
-    const resolvedStoreId = String(data.user.storeId || data.store?.id || data.store?._id || storeId);
+    const resolvedName = String(data.user.name || 'Admin');
+    const targetStoreId = String(
+      data.impersonation?.storeId || data.store?.id || data.store?._id || storeId
+    );
+    const targetStoreName = String(
+      data.impersonation?.storeName || data.store?.name || 'Store'
+    );
+    const targetStoreStatus = String(
+      data.impersonation?.storeStatus || data.store?.status || 'active'
+    );
+
+    const impMeta = {
+      storeId: targetStoreId,
+      storeName: targetStoreName,
+      storeStatus: targetStoreStatus,
+    };
 
     invalidateClientCache();
     setStoredToken(data.token);
@@ -1959,12 +1998,12 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setSubscriptionSnapshot(null);
     setAnalyticsSummary(null);
 
-    const loggedUser: StaffUser = {
+    const adminUser: StaffUser = {
       id: resolvedUserId,
-      storeId: resolvedStoreId,
+      storeId: data.user.storeId || '',
       name: resolvedName,
       email: data.user.email || '',
-      role: data.user.role || 'Owner',
+      role: data.user.role || currentUserRef.current?.role || 'SuperAdmin',
       avatarInitials: resolvedName.charAt(0).toUpperCase(),
       pin: data.user.pin,
       permissions: data.user.permissions,
@@ -1972,8 +2011,11 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       phone: data.user.phone,
       lastLogin: data.user.lastLogin,
     };
-    setActiveOfflineScope(loggedUser.storeId || loggedUser.id);
-    loginUser(loggedUser);
+
+    impersonatedStoreRef.current = impMeta;
+    setImpersonatedStore(impMeta);
+    loginUser(adminUser);
+    setActiveOfflineScope(targetStoreId);
     connectSocket(data.token);
     if (data.store) {
       const normalizedStore: StoreInfo = {
@@ -1985,6 +2027,52 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     await fetchAllData();
     return true;
+  };
+
+  const exitImpersonation = async (): Promise<boolean> => {
+    try {
+      const data = await api.adminExitImpersonation();
+      invalidateClientCache();
+      impersonatedStoreRef.current = null;
+      setImpersonatedStore(null);
+      if (data?.token) {
+        setStoredToken(data.token);
+        connectSocket(data.token);
+      }
+      if (data?.user) {
+        const resolvedUserId = String(data.user._id || data.user.id || '');
+        const resolvedName = String(data.user.name || 'Admin');
+        const adminUser: StaffUser = {
+          id: resolvedUserId,
+          storeId: data.user.storeId || '',
+          name: resolvedName,
+          email: data.user.email || '',
+          role: data.user.role || currentUserRef.current?.role || 'SuperAdmin',
+          avatarInitials: resolvedName.charAt(0).toUpperCase(),
+          pin: data.user.pin,
+          permissions: data.user.permissions,
+          status: data.user.status || 'active',
+          phone: data.user.phone,
+          lastLogin: data.user.lastLogin,
+        };
+        loginUser(adminUser);
+        setActiveOfflineScope(adminUser.storeId || adminUser.id);
+      }
+      setCart([]);
+      setProducts([]);
+      setSales([]);
+      setCustomers([]);
+      setStaffUsers([]);
+      setCategories([]);
+      setSubscriptionSnapshot(null);
+      setAnalyticsSummary(null);
+      setStoreInfo(INITIAL_STORE_INFO);
+      setSubscriptionExpired(false);
+      return true;
+    } catch (err) {
+      console.error('Failed to exit impersonation cleanly:', err);
+      return false;
+    }
   };
 
   const updateProfile = async (payload: {
@@ -2081,6 +2169,8 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     disconnectSocket();
     setSocketConnected(false);
+    impersonatedStoreRef.current = null;
+    setImpersonatedStore(null);
     currentUserRef.current = null;
     setCurrentUser(null);
     setStoredToken(null);
@@ -2309,7 +2399,9 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         loginUser,
         updateProfile,
         loginWithCredentials,
+        impersonatedStore,
         impersonateStore,
+        exitImpersonation,
         refundSale,
         partialRefundSale,
         exchangeSale,

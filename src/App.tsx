@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Lock, ArrowRight, WifiOff, RefreshCw, X, AlertTriangle } from 'lucide-react';
+import { Lock, ArrowRight, WifiOff, RefreshCw, X, AlertTriangle, ArrowLeft, Store } from 'lucide-react';
 import { PosProvider, usePos, ScreenType } from './context/PosContext';
+import { api } from './services/api';
 import { ScannerBridgeProvider } from './context/ScannerBridgeContext';
 import { Sidebar } from './components/Sidebar';
 import { TopHeader } from './components/TopHeader';
@@ -51,11 +52,17 @@ const MainLayout: React.FC = () => {
     setSuspendedAlertMessage,
     sessionNoticeMessage,
     setSessionNoticeMessage,
+    impersonatedStore,
+    impersonateStore,
+    exitImpersonation,
   } = usePos();
 
   const [headerSearch, setHeaderSearch] = useState('');
   const [barcodeModalOpen, setBarcodeModalOpen] = useState(false);
   const [offlineBannerDismissed, setOfflineBannerDismissed] = useState(false);
+  const [adminSwitchStores, setAdminSwitchStores] = useState<Array<{ _id: string; name: string; phone?: string; status?: string }>>([]);
+  const [isSwitchingStore, setIsSwitchingStore] = useState(false);
+  const [isExitingAdminPos, setIsExitingAdminPos] = useState(false);
 
   useEffect(() => {
     if (isOnline) {
@@ -89,6 +96,54 @@ const MainLayout: React.FC = () => {
   );
 
   const isPlatformAdmin = currentUser?.role === 'SuperAdmin' || currentUser?.role === 'Admin';
+
+  useEffect(() => {
+    if (!isPlatformAdmin || adminViewMode !== 'pos') return;
+    let active = true;
+    api.getAdminStores()
+      .then((res) => {
+        if (!active) return;
+        const list = Array.isArray(res?.stores) ? res.stores : [];
+        setAdminSwitchStores(
+          list.map((s: any) => ({
+            _id: String(s._id || s.id || ''),
+            name: String(s.name || 'Unnamed Store'),
+            phone: s.phone ? String(s.phone) : undefined,
+            status: s.status ? String(s.status) : 'active',
+          })).filter((s: { _id: string }) => Boolean(s._id))
+        );
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isPlatformAdmin, adminViewMode, impersonatedStore?.storeId]);
+
+  const activeAdminStoreId = impersonatedStore?.storeId || storeInfo?.id || '';
+  const activeAdminStoreName = impersonatedStore?.storeName || storeInfo?.name || 'Store';
+  const activeAdminStoreStatus = impersonatedStore?.storeStatus || storeInfo?.status || 'active';
+
+  const handleReturnToAdminPanel = async () => {
+    if (isExitingAdminPos) return;
+    setIsExitingAdminPos(true);
+    try {
+      await exitImpersonation();
+      setAdminViewModeState('admin');
+      navigateToUrl(getAdminPath('shops'));
+    } finally {
+      setIsExitingAdminPos(false);
+    }
+  };
+
+  const handleQuickSwitchStore = async (targetStoreId: string) => {
+    if (!targetStoreId || targetStoreId === activeAdminStoreId || isSwitchingStore) return;
+    setIsSwitchingStore(true);
+    try {
+      await impersonateStore(targetStoreId);
+    } finally {
+      setIsSwitchingStore(false);
+    }
+  };
 
   const navigateAuthView = (view: 'landing' | 'login', replace = false) => {
     if (view === 'landing') {
@@ -205,8 +260,14 @@ const MainLayout: React.FC = () => {
           setAdminViewModeState('pos');
           setActiveScreen(parsed.storeScreen);
         } else if (parsed.zone === 'admin') {
+          if (impersonatedStore) {
+            exitImpersonation().catch(() => {});
+          }
           setAdminViewModeState('admin');
         } else {
+          if (impersonatedStore) {
+            exitImpersonation().catch(() => {});
+          }
           setAdminViewModeState('admin');
           navigateToUrl('/admin/dashboard', { replace: true });
         }
@@ -222,7 +283,7 @@ const MainLayout: React.FC = () => {
 
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [currentUser, isPlatformAdmin, activeScreen, setActiveScreen]);
+  }, [currentUser, isPlatformAdmin, activeScreen, setActiveScreen, impersonatedStore, exitImpersonation]);
 
   const getSearchPlaceholder = () => {
     switch (activeScreen) {
@@ -263,7 +324,7 @@ const MainLayout: React.FC = () => {
         <AdminLayout
           onSwitchToOwnerPos={() => {
             setAdminViewModeState('pos');
-            navigateToUrl(getStorePath(activeScreen));
+            setActiveScreen('pos');
           }}
         />
       );
@@ -282,21 +343,54 @@ const MainLayout: React.FC = () => {
           />
 
           {isPlatformAdmin && adminViewMode === 'pos' && (
-            <div className="bg-slate-900 text-white px-4 py-2 text-xs font-semibold flex items-center justify-between shadow-xs shrink-0 z-10 border-b border-slate-800">
-              <div className="flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-blue-400 animate-pulse" />
-                <span>Viewing Store POS as Administrator ({currentUser.name})</span>
+            <div className="bg-slate-900 text-white px-4 py-2 text-xs font-semibold flex flex-wrap items-center justify-between gap-2 shadow-xs shrink-0 z-20 border-b border-slate-800">
+              <div className="flex items-center gap-2 min-w-0">
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 ${
+                    activeAdminStoreStatus === 'suspended' ? 'bg-rose-400' : 'bg-blue-400 animate-pulse'
+                  }`}
+                />
+                <span className="truncate">
+                  Admin View: <strong className="text-white">{activeAdminStoreName}</strong>
+                </span>
+                {activeAdminStoreStatus === 'suspended' && (
+                  <span className="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-200 border border-rose-400/30 text-[10px] font-bold uppercase tracking-wide shrink-0">
+                    Suspended
+                  </span>
+                )}
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setAdminViewModeState('admin');
-                  navigateToUrl(getAdminPath('dashboard'));
-                }}
-                className="bg-blue-600 hover:bg-blue-500 text-white px-3 py-1 rounded-lg text-xs font-bold transition-colors shadow-xs"
-              >
-                Return to Admin Panel
-              </button>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {adminSwitchStores.length > 0 && (
+                  <label className="inline-flex items-center gap-1.5 bg-slate-800 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-slate-200">
+                    <Store className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                    <span className="sr-only">Switch shop</span>
+                    <select
+                      aria-label="Switch store POS"
+                      value={activeAdminStoreId}
+                      disabled={isSwitchingStore || isExitingAdminPos}
+                      onChange={(e) => handleQuickSwitchStore(e.target.value)}
+                      className="bg-slate-800 text-white text-[11px] font-semibold focus:outline-none max-w-[160px] sm:max-w-[220px] truncate cursor-pointer disabled:opacity-50"
+                    >
+                      {adminSwitchStores.map((s) => (
+                        <option key={s._id} value={s._id} className="bg-slate-900 text-white">
+                          {s.name}{s.status === 'suspended' ? ' (Suspended)' : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+
+                <button
+                  type="button"
+                  disabled={isExitingAdminPos || isSwitchingStore}
+                  onClick={handleReturnToAdminPanel}
+                  className="bg-blue-600 hover:bg-blue-500 text-white px-3 py-1 rounded-lg text-xs font-bold transition-colors shadow-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>{isExitingAdminPos ? 'Returning...' : 'Return to Admin Panel'}</span>
+                </button>
+              </div>
             </div>
           )}
 

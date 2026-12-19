@@ -8,6 +8,7 @@ import {
   LogOut,
   ShoppingBag,
   UserPlus,
+  BarChart3,
 } from 'lucide-react';
 import { AdminTab } from './types';
 import { ShopMasterLogo } from '../components/ShopMasterLogo';
@@ -45,6 +46,7 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
     warn?: boolean;
   }[] = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { id: 'analytics', label: 'Analytics', icon: BarChart3 },
     { id: 'requests', label: 'Requests', icon: UserPlus, count: pendingRequestsCount },
     { id: 'shops', label: 'Shops', icon: Store, count: renewalAlertsCount, warn: renewalAlertsCount > 0 },
     { id: 'billing', label: 'Billing', icon: CreditCard, count: pendingPaymentsCount },

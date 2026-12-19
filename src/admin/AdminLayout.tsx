@@ -12,6 +12,7 @@ import { AdminBillingScreen } from './screens/AdminBillingScreen';
 import { AdminSupportScreen } from './screens/AdminSupportScreen';
 import { AdminSettingsScreen } from './screens/AdminSettingsScreen';
 import { AdminRequestsScreen } from './screens/AdminRequestsScreen';
+import { AdminAnalyticsScreen } from './screens/AdminAnalyticsScreen';
 import {
   parseRoute,
   getAdminPath,
@@ -331,11 +332,21 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
               onNavigateToSupport={() => handleNavigateToSupport(false)}
               onNavigateToRequests={() => handleNavigateToRequests(undefined, 'requests')}
               onNavigateToVisitors={() => handleNavigateToRequests(undefined, 'visitors')}
+              onNavigateToAnalytics={() => handleSelectTab('analytics')}
               onReviewPayment={(payment) => handleNavigateToBilling('payments', payment)}
               onAddPayment={() => handleNavigateToBilling('payments', undefined, true)}
               onSendBroadcast={() => handleNavigateToSupport(true)}
               onShowToast={showToast}
               onAlertsChanged={refreshAdminAlerts}
+            />
+          )}
+
+          {currentTab === 'analytics' && (
+            <AdminAnalyticsScreen
+              searchQuery={headerSearch}
+              onNavigateToShop={(shopId) => handleNavigateToShops(shopId)}
+              onSwitchToOwnerPos={onSwitchToOwnerPos}
+              onShowToast={showToast}
             />
           )}
 

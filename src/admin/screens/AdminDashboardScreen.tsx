@@ -13,6 +13,7 @@ import {
   AlertTriangle,
   CalendarPlus,
   MessageCircle,
+  BarChart3,
 } from 'lucide-react';
 import { api, invalidateClientCache } from '../../services/api';
 import { subscribeToRealtimeEvent } from '../../services/socket';
@@ -25,6 +26,7 @@ interface AdminDashboardScreenProps {
   onNavigateToSupport: () => void;
   onNavigateToRequests?: () => void;
   onNavigateToVisitors?: () => void;
+  onNavigateToAnalytics?: () => void;
   onReviewPayment?: (payment: any) => void;
   onAddPayment?: () => void;
   onSendBroadcast?: () => void;
@@ -40,6 +42,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
   onNavigateToSupport,
   onNavigateToRequests,
   onNavigateToVisitors,
+  onNavigateToAnalytics,
   onReviewPayment,
   onAddPayment,
   onSendBroadcast,
@@ -200,6 +203,17 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
             >
               <Megaphone className="w-3.5 h-3.5 text-slate-500" />
               <span>Send Notice</span>
+            </button>
+          )}
+
+          {onNavigateToAnalytics && (
+            <button
+              type="button"
+              onClick={onNavigateToAnalytics}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200/80 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <BarChart3 className="w-3.5 h-3.5 text-blue-600" />
+              <span>Analytics</span>
             </button>
           )}
 

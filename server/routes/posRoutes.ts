@@ -39,7 +39,7 @@ import { getSafeAppBaseUrl } from '../corsConfig.ts';
 export const posRouter = Router();
 
 posRouter.get('/system/status', authenticateToken as any, async (req: AuthRequest, res: Response) => {
-  const storeId = req.user?.storeId;
+  const storeId = req.impersonatedStoreId || req.storeId || req.user?.storeId;
   const status = getDbStatus(storeId);
   return res.json({
     ...status,
@@ -75,6 +75,9 @@ posRouter.post(
 );
 
 async function resolveStoreId(req: AuthRequest): Promise<string> {
+  if (req.impersonatedStoreId && req.impersonatedStoreId.trim()) {
+    return req.impersonatedStoreId.trim();
+  }
   if (req.user?.storeId && req.user.storeId.trim()) return req.user.storeId.trim();
   const isPlatformAdmin = req.user?.role === 'SuperAdmin' || req.user?.role === 'Admin';
   if (isPlatformAdmin) {

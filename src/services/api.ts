@@ -493,8 +493,24 @@ export const api = {
     return data;
   },
 
-  async getMe(): Promise<{ user: ApiUser }> {
-    return request<{ user: ApiUser }>('/api/auth/me', {}, 15000);
+  async getMe(): Promise<{
+    user: ApiUser;
+    impersonation?: {
+      active: boolean;
+      storeId: string;
+      storeName: string;
+      storeStatus?: string;
+    } | null;
+  }> {
+    return request<{
+      user: ApiUser;
+      impersonation?: {
+        active: boolean;
+        storeId: string;
+        storeName: string;
+        storeStatus?: string;
+      } | null;
+    }>('/api/auth/me', {}, 15000);
   },
 
   async updateProfile(payload: {
@@ -1083,6 +1099,15 @@ export const api = {
     return request<any>('/api/admin/metrics', {}, 15000);
   },
 
+  async getAdminAnalytics(params?: { months?: 6 | 12; salesRange?: '30d' | 'month' | 'all'; inactiveDays?: number }) {
+    const query = new URLSearchParams();
+    if (params?.months) query.set('months', String(params.months));
+    if (params?.salesRange) query.set('salesRange', params.salesRange);
+    if (params?.inactiveDays) query.set('inactiveDays', String(params.inactiveDays));
+    const qs = query.toString();
+    return request<any>(`/api/admin/analytics${qs ? `?${qs}` : ''}`, {}, 25000);
+  },
+
   async getAdminStores(params?: { status?: string; type?: string; plan?: string; health?: string; search?: string }) {
     const query = new URLSearchParams();
     if (params?.status) query.set('status', params.status);
@@ -1117,10 +1142,27 @@ export const api = {
   },
 
   async adminImpersonateStore(storeId: string) {
-    return request<{ success: boolean; token: string; user: any; store: any }>(
-      `/api/admin/stores/${storeId}/impersonate`,
-      { method: 'POST' }
-    );
+    return request<{
+      success: boolean;
+      token: string;
+      user: any;
+      store: any;
+      impersonation?: {
+        active: boolean;
+        storeId: string;
+        storeName: string;
+        storeStatus?: string;
+      } | null;
+    }>(`/api/admin/stores/${storeId}/impersonate`, { method: 'POST' });
+  },
+
+  async adminExitImpersonation() {
+    return request<{
+      success: boolean;
+      token: string;
+      user: any;
+      impersonation?: null;
+    }>('/api/admin/impersonation/exit', { method: 'POST' });
   },
 
   async adminSuspendStore(storeId: string, reason?: string) {

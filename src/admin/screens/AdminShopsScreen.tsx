@@ -483,24 +483,22 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
     }
   };
 
-  const handleOpenStorePos = async (storeOrId: string | { _id: string; status?: string }) => {
+  const handleOpenStorePos = async (storeOrId: string | { _id: string; status?: string; name?: string }) => {
     const storeId = typeof storeOrId === 'string' ? storeOrId : storeOrId._id;
     const knownStore =
       typeof storeOrId === 'string'
         ? stores.find((s) => s._id === storeId) || (shopDetails?.store?._id === storeId ? shopDetails.store : null)
         : storeOrId;
 
-    if (knownStore?.status === 'suspended') {
-      onShowToast?.('This shop is suspended. Activate the shop before opening its Store POS.', 'danger');
-      return;
-    }
     if (impersonatingId) return;
 
     setImpersonatingId(storeId);
     try {
       const ok = await impersonateStore(storeId);
       if (ok) {
-        onShowToast?.('Switched to Store POS session.', 'success');
+        const label = knownStore?.name ? `"${knownStore.name}"` : 'Store';
+        const suffix = knownStore?.status === 'suspended' ? ' (Suspended)' : '';
+        onShowToast?.(`Entered ${label} POS${suffix} as Admin.`, 'success');
         onSwitchToOwnerPos?.();
       } else {
         onShowToast?.('Could not open store POS.', 'danger');
@@ -1053,16 +1051,8 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
               type="button"
               disabled={Boolean(impersonatingId)}
               onClick={() => handleOpenStorePos(store)}
-              title={
-                store.status === 'suspended'
-                  ? 'Activate this shop before opening Store POS'
-                  : 'Open Store POS session as shop owner'
-              }
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer disabled:opacity-50 ${
-                store.status === 'suspended'
-                  ? 'bg-slate-200 text-slate-600 hover:bg-slate-300'
-                  : 'bg-blue-600 hover:bg-blue-700 text-white'
-              }`}
+              title="Enter this Store POS directly as Admin without logout/login"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer disabled:opacity-50 bg-blue-600 hover:bg-blue-700 text-white"
             >
               <ShoppingBag className="w-3.5 h-3.5" />
               <span>{impersonatingId === store._id ? 'Opening...' : 'Open Store POS'}</span>
@@ -2736,10 +2726,8 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
                       type="button"
                       disabled={Boolean(impersonatingId)}
                       onClick={() => handleOpenStorePos(s)}
-                      title={s.status === 'suspended' ? 'Activate shop before opening POS' : 'Open Store POS'}
-                      className={`px-2.5 py-1.5 text-xs font-semibold border border-slate-200 rounded-lg cursor-pointer disabled:opacity-50 ${
-                        s.status === 'suspended' ? 'text-slate-400 bg-slate-50' : 'text-slate-700'
-                      }`}
+                      title="Open Store POS directly as Admin"
+                      className="px-2.5 py-1.5 text-xs font-semibold border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 rounded-lg cursor-pointer disabled:opacity-50"
                     >
                       {impersonatingId === s._id ? '...' : 'POS'}
                     </button>
@@ -2880,12 +2868,8 @@ export const AdminShopsScreen: React.FC<AdminShopsScreenProps> = ({
                             type="button"
                             disabled={Boolean(impersonatingId)}
                             onClick={() => handleOpenStorePos(s)}
-                            title={s.status === 'suspended' ? 'Activate shop before opening POS' : 'Open Store POS'}
-                            className={`px-2 py-1 text-xs font-medium border border-slate-200 rounded-lg cursor-pointer disabled:opacity-50 ${
-                              s.status === 'suspended'
-                                ? 'text-slate-400 bg-slate-50'
-                                : 'text-slate-700 hover:bg-slate-50'
-                            }`}
+                            title="Open Store POS directly as Admin"
+                            className="px-2 py-1 text-xs font-semibold border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 rounded-lg cursor-pointer disabled:opacity-50"
                           >
                             {impersonatingId === s._id ? '...' : 'POS'}
                           </button>

@@ -113,7 +113,15 @@ authRouter.post('/login', async (req: AuthRequest, res: Response) => {
 authRouter.get('/me', authenticateToken as any, async (req: AuthRequest, res: Response) => {
   if (!req.user) return res.status(401).json({ error: 'Unauthorized' });
   const { passwordHash: _, pinHash: __, password: ___, pin: ____, ...safeUser } = req.user as any;
-  return res.json({ user: safeUser });
+  const impersonation = req.impersonatedStoreId
+    ? {
+        active: true,
+        storeId: req.impersonatedStoreId,
+        storeName: req.store?.name || '',
+        storeStatus: req.store?.status || 'active',
+      }
+    : null;
+  return res.json({ user: safeUser, impersonation });
 });
 
 authRouter.put('/me', authenticateToken as any, async (req: AuthRequest, res: Response) => {
@@ -222,7 +230,7 @@ authRouter.get(
   async (req: AuthRequest, res: Response) => {
     try {
       const isPlatformAdmin = req.user?.role === 'SuperAdmin' || req.user?.role === 'Admin';
-      let storeId = req.user?.storeId;
+      let storeId = req.impersonatedStoreId || req.storeId || req.user?.storeId;
       if (!storeId && isPlatformAdmin) {
         const allStores = await StoreRepo.getAllStores();
         if (allStores.length > 0) storeId = allStores[0]._id;
@@ -246,7 +254,7 @@ authRouter.post(
   requireRole(['SuperAdmin', 'Admin', 'Owner']) as any,
   async (req: AuthRequest, res: Response) => {
     try {
-      const storeId = req.user!.storeId;
+      const storeId = req.impersonatedStoreId || req.storeId || req.user!.storeId;
       const { name, email, password, pin, role, permissions, phone, number } = req.body;
 
       const staffName = (name || '').trim();
@@ -349,7 +357,7 @@ authRouter.put(
   requireRole(['SuperAdmin', 'Admin', 'Owner']) as any,
   async (req: AuthRequest, res: Response) => {
     try {
-      const storeId = req.user!.storeId;
+      const storeId = req.impersonatedStoreId || req.storeId || req.user!.storeId;
       const targetId = req.params.id;
       const { name, role, permissions, status, pin, password, phone, number } = req.body;
 
@@ -438,7 +446,7 @@ authRouter.delete(
   requireRole(['SuperAdmin', 'Admin', 'Owner']) as any,
   async (req: AuthRequest, res: Response) => {
     try {
-      const storeId = req.user!.storeId;
+      const storeId = req.impersonatedStoreId || req.storeId || req.user!.storeId;
       const targetId = req.params.id;
 
       if (targetId === req.user!._id) {

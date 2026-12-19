@@ -94,7 +94,14 @@ export function initSocketIO(httpServer: HttpServer): SocketIOServer {
       }
 
       const isPlatformAdmin = user.role === 'SuperAdmin' || user.role === 'Admin';
-      if (!isPlatformAdmin) {
+      let scopedStoreId = user.storeId || 'platform';
+      if (isPlatformAdmin && typeof decoded.impersonatedStoreId === 'string' && decoded.impersonatedStoreId.trim()) {
+        const targetStore = await StoreRepo.getStore(decoded.impersonatedStoreId.trim());
+        if (targetStore) {
+          scopedStoreId = targetStore._id;
+          socket.data.impersonating = true;
+        }
+      } else if (!isPlatformAdmin) {
         const store = await StoreRepo.getStore(user.storeId);
         if (!store) {
           return next(new Error('STORE_NOT_FOUND: Store not found'));
@@ -110,7 +117,7 @@ export function initSocketIO(httpServer: HttpServer): SocketIOServer {
 
       socket.data.isScanner = false;
       socket.data.user = user;
-      socket.data.storeId = user.storeId || 'platform';
+      socket.data.storeId = scopedStoreId;
       socket.data.isAdmin = isPlatformAdmin;
       next();
     } catch {
