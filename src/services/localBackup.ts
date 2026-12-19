@@ -47,6 +47,7 @@ export interface BackupLogEntry {
 
 export interface LocalBackupConfig {
   autoBackupEnabled: boolean;
+  autoBackupIntervalMinutes: number;
   backupFormats: BackupFormatSelection;
   folderName: string | null;
   lastBackupAt: string | null;
@@ -110,6 +111,12 @@ function normalizeFormats(formats?: Partial<BackupFormatSelection>): BackupForma
   return { json, excel };
 }
 
+export const SINGLE_AUTO_BACKUP_FILE = 'shoppos-auto-backup.json';
+
+export function getSingleAutoBackupFileName(): string {
+  return SINGLE_AUTO_BACKUP_FILE;
+}
+
 export function getDailyBackupFileNames(
   date = new Date(),
   formats?: Partial<BackupFormatSelection>
@@ -142,6 +149,7 @@ function isLikelyIframeRestrictionError(err: any): boolean {
 
 const DEFAULT_CONFIG: LocalBackupConfig = {
   autoBackupEnabled: true,
+  autoBackupIntervalMinutes: 15,
   backupFormats: { json: true, excel: false },
   folderName: null,
   lastBackupAt: null,
@@ -657,28 +665,34 @@ export async function runLocalBackup(options: {
 
   try {
     const { jsonContent, stats, now, bundle } = buildFullBackupBundle(options.snapshot);
-    const { jsonFile, excelFile } = getDailyBackupFileNames(now, activeFormats);
 
     const filesToOutput: Array<{ name: string; blob: Blob }> = [];
     let totalBytes = 0;
 
-    if (jsonFile) {
+    if (options.trigger === 'auto') {
+      // Owner auto backup ALWAYS updates strictly one single file in place
       const jsonBlob = new Blob([jsonContent], { type: 'application/json;charset=utf-8;' });
-      filesToOutput.push({ name: jsonFile, blob: jsonBlob });
-      totalBytes += jsonBlob.size;
-    }
-
-    if (excelFile) {
-      const xlsxBytes = buildExcelBackupBytes(bundle);
-      const xlsxBuffer = xlsxBytes.buffer.slice(
-        xlsxBytes.byteOffset,
-        xlsxBytes.byteOffset + xlsxBytes.byteLength
-      ) as ArrayBuffer;
-      const xlsxBlob = new Blob([xlsxBuffer], {
-        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      });
-      filesToOutput.push({ name: excelFile, blob: xlsxBlob });
-      totalBytes += xlsxBlob.size;
+      filesToOutput.push({ name: SINGLE_AUTO_BACKUP_FILE, blob: jsonBlob });
+      totalBytes = jsonBlob.size;
+    } else {
+      const { jsonFile, excelFile } = getDailyBackupFileNames(now, activeFormats);
+      if (jsonFile) {
+        const jsonBlob = new Blob([jsonContent], { type: 'application/json;charset=utf-8;' });
+        filesToOutput.push({ name: jsonFile, blob: jsonBlob });
+        totalBytes += jsonBlob.size;
+      }
+      if (excelFile) {
+        const xlsxBytes = buildExcelBackupBytes(bundle);
+        const xlsxBuffer = xlsxBytes.buffer.slice(
+          xlsxBytes.byteOffset,
+          xlsxBytes.byteOffset + xlsxBytes.byteLength
+        ) as ArrayBuffer;
+        const xlsxBlob = new Blob([xlsxBuffer], {
+          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        });
+        filesToOutput.push({ name: excelFile, blob: xlsxBlob });
+        totalBytes += xlsxBlob.size;
+      }
     }
 
     const updatedStats: BackupStats = {
@@ -973,6 +987,21 @@ export function setAutoBackupEnabled(enabled: boolean, scope?: string): void {
     cleanScope
   );
   emitBackupChanged(cleanScope);
+}
+
+export function setAutoBackupIntervalMinutes(minutes: number, scope?: string): number {
+  const cleanScope = (scope || '').trim() || getActiveOfflineScope();
+  const clamped = Math.min(1440, Math.max(1, Math.round(Number(minutes) || 15)));
+  const prev = getLocalBackupConfig(cleanScope);
+  saveLocalBackupConfig(
+    {
+      ...prev,
+      autoBackupIntervalMinutes: clamped,
+    },
+    cleanScope
+  );
+  emitBackupChanged(cleanScope);
+  return clamped;
 }
 
 export function setBackupFormats(formats: BackupFormatSelection, scope?: string): BackupFormatSelection {

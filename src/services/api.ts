@@ -1935,5 +1935,67 @@ export const api = {
       method: 'DELETE',
     });
   },
+
+  async adminDownloadBackupFolderBlob(dateKey: string): Promise<{ blob: Blob; fileName: string }> {
+    const token = getStoredToken();
+    const res = await fetch(resolveApiUrl(`/api/admin/backups/folders/${encodeURIComponent(dateKey)}/download`), {
+      method: 'GET',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || 'Folder download failed.');
+    }
+    const cd = res.headers.get('Content-Disposition') || '';
+    const match = cd.match(/filename="([^"]+)"/i);
+    const fileName = match?.[1] || `shoppos-system-${dateKey}.json`;
+    const blob = await res.blob();
+    return { blob, fileName };
+  },
+
+  async adminRestoreFolderAll(dateKey: string) {
+    invalidateClientCache();
+    return request<{
+      ok: boolean;
+      dateKey: string;
+      total: number;
+      restored: number;
+      failed: number;
+      results: Array<{ storeId: string; storeName: string; ok: boolean; error?: string }>;
+    }>(`/api/admin/backups/folders/${encodeURIComponent(dateKey)}/restore-all`, {
+      method: 'POST',
+    });
+  },
+
+  async adminRestoreFolderShop(dateKey: string, storeId: string) {
+    invalidateClientCache();
+    return request<{ ok: boolean; storeId: string; storeName: string; counts: any }>(
+      `/api/admin/backups/folders/${encodeURIComponent(dateKey)}/shops/${encodeURIComponent(storeId)}/restore`,
+      { method: 'POST' }
+    );
+  },
+
+  async adminDeleteBackupFolder(dateKey: string) {
+    invalidateClientCache('/api/admin/backups');
+    return request<{ success: boolean; deletedRecords: number; deletedDisk: boolean }>(
+      `/api/admin/backups/folders/${encodeURIComponent(dateKey)}`,
+      { method: 'DELETE' }
+    );
+  },
+
+  async adminRestoreUpload(payload: any, targetStoreId?: string) {
+    invalidateClientCache();
+    return request<{
+      success: boolean;
+      mode: 'single' | 'system';
+      restored: number;
+      failed: number;
+      results: Array<{ storeId: string; storeName: string; ok: boolean; error?: string }>;
+    }>('/api/admin/backups/restore-upload', {
+      method: 'POST',
+      body: JSON.stringify({ payload, targetStoreId }),
+    });
+  },
 };
+
 

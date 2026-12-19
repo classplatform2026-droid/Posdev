@@ -1,0 +1,160 @@
+{
+  "dateKey": "2026-12-19",
+  "updatedAt": "2026-12-19T12:18:01.541Z",
+  "shopsCount": 9,
+  "files": [
+    {
+      "backupId": "bkp_1797682681292_012fe32b",
+      "storeId": "store_1796558393044",
+      "storeName": "Demo Super Shop",
+      "fileName": "shop-demo-super-shop-796558393044.json",
+      "sizeBytes": 42634,
+      "counts": {
+        "categories": 4,
+        "products": 9,
+        "sales": 25,
+        "customers": 2
+      },
+      "status": "success",
+      "trigger": "manual",
+      "errorMessage": null,
+      "createdAt": "2026-12-19T12:18:01.046Z"
+    },
+    {
+      "backupId": "bkp_1797681920753_5461b482",
+      "storeId": "store_1797213243699_563",
+      "storeName": "Kasab Gallery",
+      "fileName": "shoppos-kasab-gallery-2026-12-19.json",
+      "sizeBytes": 53228,
+      "counts": {
+        "categories": 4,
+        "products": 39,
+        "sales": 45,
+        "customers": 2
+      },
+      "status": "success",
+      "trigger": "manual",
+      "errorMessage": null,
+      "createdAt": "2026-12-19T12:05:19.080Z"
+    },
+    {
+      "backupId": "bkp_1797681243545_ed28682b",
+      "storeId": "store_1797556910537_114",
+      "storeName": "Dhaka Hardware",
+      "fileName": "shoppos-dhaka-hardware-2026-12-19.json",
+      "sizeBytes": 770,
+      "counts": {
+        "categories": 1,
+        "products": 0,
+        "sales": 0,
+        "customers": 0
+      },
+      "status": "success",
+      "trigger": "manual",
+      "errorMessage": null,
+      "createdAt": "2026-12-19T11:54:03.065Z"
+    },
+    {
+      "backupId": "bkp_1797681242123_e4a7038a",
+      "storeId": "store_1797465877321_951",
+      "storeName": "সাইদুল স্টোর",
+      "fileName": "shoppos-shop-2026-12-19.json",
+      "sizeBytes": 4621,
+      "counts": {
+        "categories": 4,
+        "products": 7,
+        "sales": 0,
+        "customers": 1
+      },
+      "status": "success",
+      "trigger": "manual",
+      "errorMessage": null,
+      "createdAt": "2026-12-19T11:54:01.654Z"
+    },
+    {
+      "backupId": "bkp_1797681240713_7822b5dd",
+      "storeId": "store_1797436157576_485",
+      "storeName": "Green Dubai General Trading llc",
+      "fileName": "shoppos-green-dubai-general-trading-llc-2026-12-19.json",
+      "sizeBytes": 1796,
+      "counts": {
+        "categories": 1,
+        "products": 1,
+        "sales": 1,
+        "customers": 0
+      },
+      "status": "success",
+      "trigger": "manual",
+      "errorMessage": null,
+      "createdAt": "2026-12-19T11:54:00.244Z"
+    },
+    {
+      "backupId": "bkp_1797681237187_9c708b6e",
+      "storeId": "store_1796915705166_722",
+      "storeName": "sop360",
+      "fileName": "shoppos-sop360-2026-12-19.json",
+      "sizeBytes": 3976,
+      "counts": {
+        "categories": 4,
+        "products": 7,
+        "sales": 0,
+        "customers": 0
+      },
+      "status": "success",
+      "trigger": "manual",
+      "errorMessage": null,
+      "createdAt": "2026-12-19T11:53:56.719Z"
+    },
+    {
+      "backupId": "bkp_1797681235776_4c71274e",
+      "storeId": "store_1796690222421",
+      "storeName": "Bismillah shop",
+      "fileName": "shoppos-bismillah-shop-2026-12-19.json",
+      "sizeBytes": 6715,
+      "counts": {
+        "categories": 4,
+        "products": 8,
+        "sales": 1,
+        "customers": 1
+      },
+      "status": "success",
+      "trigger": "manual",
+      "errorMessage": null,
+      "createdAt": "2026-12-19T11:53:55.308Z"
+    },
+    {
+      "backupId": "bkp_1797681234365_35b29ceb",
+      "storeId": "store_1796573698339",
+      "storeName": "Y",
+      "fileName": "shoppos-y-2026-12-19.json",
+      "sizeBytes": 2188,
+      "counts": {
+        "categories": 3,
+        "products": 3,
+        "sales": 0,
+        "customers": 0
+      },
+      "status": "success",
+      "trigger": "manual",
+      "errorMessage": null,
+      "createdAt": "2026-12-19T11:53:53.897Z"
+    },
+    {
+      "backupId": "bkp_1797681232957_2b9736f6",
+      "storeId": "store_1796573432317",
+      "storeName": "Shop 1",
+      "fileName": "shoppos-shop-1-2026-12-19.json",
+      "sizeBytes": 1522,
+      "counts": {
+        "categories": 1,
+        "products": 2,
+        "sales": 0,
+        "customers": 0
+      },
+      "status": "success",
+      "trigger": "manual",
+      "errorMessage": null,
+      "createdAt": "2026-12-19T11:53:51.379Z"
+    }
+  ]
+}

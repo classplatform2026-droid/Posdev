@@ -27,7 +27,9 @@ import {
   disconnectBackupFolder,
   runLocalBackup,
   setAutoBackupEnabled,
+  setAutoBackupIntervalMinutes,
   setBackupFormats,
+  getSingleAutoBackupFileName,
   subscribeToLocalBackupChanges,
 } from '../services/localBackup';
 
@@ -298,7 +300,15 @@ export const LocalBackupPanel: React.FC = () => {
     loadLocal();
   };
 
+  const handleChangeAutoInterval = (minutes: number) => {
+    const snap = getBackupSnapshot();
+    setAutoBackupIntervalMinutes(minutes, snap.scope);
+    loadLocal();
+  };
+
   const activeFormats = localState?.config.backupFormats || { json: true, excel: false };
+  const autoIntervalMinutes = localState?.config.autoBackupIntervalMinutes || 15;
+  const singleAutoFile = getSingleAutoBackupFileName();
   const perm = localState?.permissionState ?? 'not_configured';
   const localLogs = localState?.config.recentLogs || [];
 
@@ -457,7 +467,7 @@ export const LocalBackupPanel: React.FC = () => {
               </div>
             ) : null}
 
-            <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+            <div className="inline-flex items-center gap-2">
               <span className="text-slate-500">Auto</span>
               <button
                 type="button"
@@ -474,7 +484,24 @@ export const LocalBackupPanel: React.FC = () => {
                   }`}
                 />
               </button>
-            </label>
+              <select
+                value={autoIntervalMinutes}
+                onChange={(e) => handleChangeAutoInterval(Number(e.target.value))}
+                disabled={!(localState?.config.autoBackupEnabled ?? true)}
+                className="bg-transparent border border-slate-200 rounded-md px-1.5 py-0.5 text-[11px] font-mono text-slate-700 focus:outline-none cursor-pointer disabled:opacity-40"
+                title="Auto backup interval"
+              >
+                <option value={5}>5m</option>
+                <option value={15}>15m</option>
+                <option value={30}>30m</option>
+                <option value={60}>1h</option>
+                <option value={360}>6h</option>
+                <option value={1440}>24h</option>
+              </select>
+            </div>
+            <span className="text-[11px] font-mono text-slate-400">
+              {singleAutoFile}
+            </span>
           </div>
         ) : (
           <div className="text-xs text-slate-500 font-mono tabular-nums">

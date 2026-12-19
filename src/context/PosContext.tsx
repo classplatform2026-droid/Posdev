@@ -64,7 +64,9 @@ import {
 import { syncEngine, SyncState, BlockedSyncItem } from '../services/syncEngine';
 import {
   LocalBackupSnapshotInput,
+  getLocalBackupConfig,
   runLocalBackup,
+  subscribeToLocalBackupChanges,
 } from '../services/localBackup';
 import { parseRoute, getStorePath, navigateToUrl } from '../utils/router';
 
@@ -350,27 +352,40 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [currentUser?.storeId, storeInfo, categories, products, sales, customers]);
 
   useEffect(() => {
-    return () => {
-      if (autoBackupTimerRef.current) {
-        clearTimeout(autoBackupTimerRef.current);
-      }
-    };
-  }, []);
-
-  const scheduleAutoBackup = useCallback(() => {
     if (!currentUser || impersonatedStoreRef.current) return;
-    if (autoBackupTimerRef.current) {
-      clearTimeout(autoBackupTimerRef.current);
-    }
-    autoBackupTimerRef.current = setTimeout(() => {
-      autoBackupTimerRef.current = null;
-      runLocalBackup({
-        trigger: 'auto',
-        snapshot: latestBackupSnapshotRef.current,
-        allowDownloadFallback: false,
-      }).catch(() => {});
-    }, 2500);
-  }, [currentUser]);
+    const scope = currentUser.storeId || storeInfo?.id || getActiveOfflineScope();
+    let timer: ReturnType<typeof setInterval> | null = null;
+
+    const startTimer = () => {
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+      const cfg = getLocalBackupConfig(scope);
+      if (!cfg.autoBackupEnabled) return;
+      const mins = Math.min(1440, Math.max(1, Number(cfg.autoBackupIntervalMinutes) || 15));
+      timer = setInterval(() => {
+        if (impersonatedStoreRef.current) return;
+        runLocalBackup({
+          trigger: 'auto',
+          snapshot: latestBackupSnapshotRef.current,
+          allowDownloadFallback: false,
+        }).catch(() => {});
+      }, mins * 60 * 1000);
+    };
+
+    startTimer();
+    const unsub = subscribeToLocalBackupChanges(startTimer);
+
+    return () => {
+      if (timer) clearInterval(timer);
+      if (autoBackupTimerRef.current) clearTimeout(autoBackupTimerRef.current);
+      unsub();
+    };
+  }, [currentUser, storeInfo?.id]);
+
+  // Periodic interval handles auto-backup updates into a single file
+  const scheduleAutoBackup = useCallback(() => {}, []);
 
   const getBackupSnapshot = useCallback((): LocalBackupSnapshotInput => {
     return latestBackupSnapshotRef.current;

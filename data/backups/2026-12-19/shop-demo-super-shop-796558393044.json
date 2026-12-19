@@ -1,0 +1,1402 @@
+{
+  "backupFormat": "shoppos-backup-v1",
+  "createdAt": "2026-12-19T12:18:01.046Z",
+  "localDate": "2026-12-19",
+  "storeId": "store_1796558393044",
+  "storeName": "Demo Super Shop",
+  "summary": {
+    "categories": 4,
+    "products": 9,
+    "sales": 25,
+    "customers": 2
+  },
+  "data": {
+    "storeInfo": {
+      "name": "Demo Super Shop",
+      "branch": "Main Branch, Dhaka",
+      "tagline": "Fresh Groceries & Everyday Needs",
+      "phone": "01812345678",
+      "address": "House #12, Road #4, Dhanmondi, Dhaka",
+      "currency": "৳",
+      "taxRate": 0,
+      "receiptFooter": "Thank you for shopping with Demo Super Shop! Please visit again.",
+      "printerSize": "80mm",
+      "storeType": "grocery"
+    },
+    "categories": [
+      {
+        "_id": "cat_store_1796558393044_grocery",
+        "storeId": "store_1796558393044",
+        "name": "Grocery",
+        "createdAt": "2026-12-06T11:59:53.350Z",
+        "id": "cat_store_1796558393044_grocery"
+      },
+      {
+        "_id": "cat_store_1796558393044_beverages",
+        "storeId": "store_1796558393044",
+        "name": "Beverages",
+        "createdAt": "2026-12-06T11:59:53.350Z",
+        "id": "cat_store_1796558393044_beverages"
+      },
+      {
+        "_id": "cat_store_1796558393044_snacks",
+        "storeId": "store_1796558393044",
+        "name": "Snacks",
+        "createdAt": "2026-12-06T11:59:53.350Z",
+        "id": "cat_store_1796558393044_snacks"
+      },
+      {
+        "_id": "cat_store_1796558393044_household",
+        "storeId": "store_1796558393044",
+        "name": "Household",
+        "createdAt": "2026-12-06T11:59:53.350Z",
+        "id": "cat_store_1796558393044_household"
+      }
+    ],
+    "products": [
+      {
+        "_id": "prod_1796799666743_637",
+        "storeId": "store_1796558393044",
+        "name": "H",
+        "sku": "PRD-6299",
+        "barcode": "445149027264",
+        "category": "Household",
+        "storeType": "grocery",
+        "costPrice": 70,
+        "price": 100,
+        "stock": 15,
+        "lowStockThreshold": 5,
+        "unit": "Pcs",
+        "iconType": "box",
+        "color": "#64748B",
+        "isArchived": false,
+        "createdAt": "2026-12-09T07:01:06.743Z",
+        "updatedAt": "2026-12-10T04:05:50.730Z",
+        "id": "prod_1796799666743_637"
+      },
+      {
+        "_id": "prod_1796799616302_859",
+        "storeId": "store_1796558393044",
+        "name": "Wifi",
+        "sku": "PRD-1294",
+        "barcode": "6932849428360",
+        "category": "Household",
+        "storeType": "grocery",
+        "costPrice": 70,
+        "price": 100,
+        "stock": 15,
+        "lowStockThreshold": 5,
+        "unit": "Pcs",
+        "iconType": "box",
+        "color": "#64748B",
+        "isArchived": false,
+        "createdAt": "2026-12-09T07:00:16.302Z",
+        "updatedAt": "2026-12-10T04:01:01.561Z",
+        "id": "prod_1796799616302_859"
+      },
+      {
+        "_id": "prod_store_1796558393044_1",
+        "storeId": "store_1796558393044",
+        "name": "Miniket Rice (5KG)",
+        "sku": "GRO-RC-01",
+        "barcode": "89010101",
+        "category": "Grocery",
+        "storeType": "grocery",
+        "costPrice": 380,
+        "price": 420,
+        "stock": 15,
+        "lowStockThreshold": 10,
+        "unit": "5KG",
+        "iconType": "rice",
+        "color": "#F59E0B",
+        "createdAt": "2026-12-06T11:59:53.350Z",
+        "updatedAt": "2026-12-10T04:05:50.730Z",
+        "id": "prod_store_1796558393044_1"
+      },
+      {
+        "_id": "prod_store_1796558393044_2",
+        "storeId": "store_1796558393044",
+        "name": "Pure Mustard Oil (1L)",
+        "sku": "GRO-OIL-02",
+        "barcode": "89010102",
+        "category": "Grocery",
+        "storeType": "grocery",
+        "costPrice": 225,
+        "price": 260,
+        "stock": 18,
+        "lowStockThreshold": 10,
+        "unit": "1L",
+        "iconType": "oil",
+        "color": "#EAB308",
+        "createdAt": "2026-12-06T11:59:53.350Z",
+        "updatedAt": "2026-12-09T10:21:30.140Z",
+        "id": "prod_store_1796558393044_2"
+      },
+      {
+        "_id": "prod_store_1796558393044_3",
+        "storeId": "store_1796558393044",
+        "name": "Refined White Sugar (1KG)",
+        "sku": "GRO-SGR-03",
+        "barcode": "89010103",
+        "category": "Grocery",
+        "storeType": "grocery",
+        "costPrice": 115,
+        "price": 135,
+        "stock": 38,
+        "lowStockThreshold": 10,
+        "unit": "1KG",
+        "iconType": "sugar",
+        "color": "#06B6D4",
+        "createdAt": "2026-12-06T11:59:53.350Z",
+        "updatedAt": "2026-12-10T04:07:25.635Z",
+        "id": "prod_store_1796558393044_3"
+      },
+      {
+        "_id": "prod_store_1796558393044_4",
+        "storeId": "store_1796558393044",
+        "name": "Red Lentils / Masoor Dal (1KG)",
+        "sku": "GRO-LNT-04",
+        "barcode": "89010104",
+        "category": "Grocery",
+        "storeType": "grocery",
+        "costPrice": 120,
+        "price": 140,
+        "stock": 21,
+        "lowStockThreshold": 10,
+        "unit": "1KG",
+        "iconType": "lentil",
+        "color": "#EA580C",
+        "createdAt": "2026-12-06T11:59:53.350Z",
+        "updatedAt": "2026-12-09T10:21:31.552Z",
+        "id": "prod_store_1796558393044_4"
+      },
+      {
+        "_id": "prod_store_1796558393044_5",
+        "storeId": "store_1796558393044",
+        "name": "Premium Black Tea (400G)",
+        "sku": "BEV-TEA-05",
+        "barcode": "89010105",
+        "category": "Beverages",
+        "storeType": "grocery",
+        "costPrice": 185,
+        "price": 220,
+        "stock": 25,
+        "lowStockThreshold": 10,
+        "unit": "400G",
+        "iconType": "tea",
+        "color": "#15803D",
+        "createdAt": "2026-12-06T11:59:53.350Z",
+        "id": "prod_store_1796558393044_5"
+      },
+      {
+        "_id": "prod_store_1796558393044_6",
+        "storeId": "store_1796558393044",
+        "name": "Crispy Toast Biscuits (350G)",
+        "sku": "SNK-BSC-06",
+        "barcode": "89010106",
+        "category": "Snacks",
+        "storeType": "grocery",
+        "costPrice": 50,
+        "price": 65,
+        "stock": 59,
+        "lowStockThreshold": 10,
+        "unit": "Pack",
+        "iconType": "biscuit",
+        "color": "#D97706",
+        "createdAt": "2026-12-06T11:59:53.350Z",
+        "updatedAt": "2026-12-10T04:11:46.072Z",
+        "id": "prod_store_1796558393044_6"
+      },
+      {
+        "_id": "prod_1796712899867_656",
+        "storeId": "store_1796558393044",
+        "name": "mojo",
+        "sku": "PRD-5512",
+        "barcode": "8941189600068",
+        "category": "Household",
+        "storeType": "grocery",
+        "costPrice": 70,
+        "price": 100,
+        "stock": 20,
+        "lowStockThreshold": 5,
+        "unit": "Pcs",
+        "iconType": "box",
+        "color": "#64748B",
+        "isArchived": false,
+        "createdAt": "2026-12-08T06:54:59.867Z",
+        "updatedAt": "2026-12-08T06:54:59.867Z",
+        "id": "prod_1796712899867_656"
+      }
+    ],
+    "sales": [
+      {
+        "_id": "sale_1796875906160_697",
+        "storeId": "store_1796558393044",
+        "invoiceNo": "261220",
+        "createdAt": "2026-12-10T04:11:46.071Z",
+        "items": [
+          {
+            "productId": "prod_store_1796558393044_6",
+            "productName": "Crispy Toast Biscuits (350G)",
+            "quantity": 1,
+            "unitPrice": 65,
+            "totalPrice": 65,
+            "costPrice": 50
+          }
+        ],
+        "subtotal": 65,
+        "discountType": "flat",
+        "discountValue": 0,
+        "discountAmount": 0,
+        "taxAmount": 0,
+        "total": 65,
+        "paymentMethod": "Cash",
+        "amountReceived": null,
+        "changeGiven": 0,
+        "cashierId": "usr_1796558393044",
+        "cashierName": "Demo Owner",
+        "customerName": null,
+        "customerPhone": null,
+        "status": "completed",
+        "id": "sale_1796875906160_697"
+      },
+      {
+        "_id": "sale_1796875645702_164",
+        "storeId": "store_1796558393044",
+        "invoiceNo": "261219",
+        "createdAt": "2026-12-10T04:07:25.634Z",
+        "items": [
+          {
+            "productId": "prod_store_1796558393044_3",
+            "productName": "Refined White Sugar (1KG)",
+            "quantity": 1,
+            "unitPrice": 135,
+            "totalPrice": 135,
+            "costPrice": 115
+          }
+        ],
+        "subtotal": 135,
+        "discountType": "flat",
+        "discountValue": 0,
+        "discountAmount": 0,
+        "taxAmount": 0,
+        "total": 135,
+        "paymentMethod": "bKash",
+        "amountReceived": 135,
+        "changeGiven": 0,
+        "cashierId": "usr_1796558393044",
+        "cashierName": "Demo Owner",
+        "customerName": null,
+        "customerPhone": null,
+        "status": "completed",
+        "id": "sale_1796875645702_164"
+      },
+      {
+        "_id": "sale_1796875550799_215",
+        "storeId": "store_1796558393044",
+        "invoiceNo": "261218",
+        "createdAt": "2026-12-10T04:05:50.729Z",
+        "items": [
+          {
+            "productId": "prod_store_1796558393044_1",
+            "productName": "Miniket Rice (5KG)",
+            "quantity": 1,
+            "unitPrice": 420,
+            "totalPrice": 420,
+            "costPrice": 380
+          },
+          {
+            "productId": "prod_1796799666743_637",
+            "productName": "H",
+            "quantity": 1,
+            "unitPrice": 100,
+            "totalPrice": 100,
+            "costPrice": 70
+          }
+        ],
+        "subtotal": 520,
+        "discountType": "flat",
+        "discountValue": 0,
+        "discountAmount": 0,
+        "taxAmount": 0,
+        "total": 520,
+        "paymentMethod": "Cash",
+        "amountReceived": null,
+        "changeGiven": 0,
+        "cashierId": "usr_1796558393044",
+        "cashierName": "Demo Owner",
+        "customerName": null,
+        "customerPhone": null,
+        "status": "completed",
+        "id": "sale_1796875550799_215"
+      },
+      {
+        "_id": "sale_1796875261632_90",
+        "storeId": "store_1796558393044",
+        "invoiceNo": "261217",
+        "createdAt": "2026-12-10T04:01:01.560Z",
+        "items": [
+          {
+            "productId": "prod_1796799666743_637",
+            "productName": "H",
+            "quantity": 2,
+            "unitPrice": 100,
+            "totalPrice": 200,
+            "costPrice": 70
+          },
+          {
+            "productId": "prod_1796799616302_859",
+            "productName": "Wifi",
+            "quantity": 2,
+            "unitPrice": 100,
+            "totalPrice": 200,
+            "costPrice": 70
+          },
+          {
+            "productId": "prod_store_1796558393044_1",
+            "productName": "Miniket Rice (5KG)",
+            "quantity": 1,
+            "unitPrice": 420,
+            "totalPrice": 420,
+            "costPrice": 380
+          }
+        ],
+        "subtotal": 820,
+        "discountType": "flat",
+        "discountValue": 0,
+        "discountAmount": 0,
+        "taxAmount": 0,
+        "total": 820,
+        "paymentMethod": "Cash",
+        "amountReceived": null,
+        "changeGiven": 0,
+        "cashierId": "usr_1796558393044",
+        "cashierName": "Demo Owner",
+        "customerName": null,
+        "customerPhone": null,
+        "status": "completed",
+        "id": "sale_1796875261632_90"
+      },
+      {
+        "_id": "sale_1796873259980_258",
+        "storeId": "store_1796558393044",
+        "invoiceNo": "261216",
+        "createdAt": "2026-12-10T03:27:39.290Z",
+        "items": [
+          {
+            "productId": "prod_1796799666743_637",
+            "productName": "H",
+            "quantity": 1,
+            "unitPrice": 100,
+            "totalPrice": 100,
+            "costPrice": 70
+          },
+          {
+            "productId": "prod_1796799616302_859",
+            "productName": "Wifi",
+            "quantity": 2,
+            "unitPrice": 100,
+            "totalPrice": 200,
+            "costPrice": 70
+          },
+          {
+            "productId": "prod_store_1796558393044_1",
+            "productName": "Miniket Rice (5KG)",
+            "quantity": 1,
+            "unitPrice": 420,
+            "totalPrice": 420,
+            "costPrice": 380
+          }
+        ],
+        "subtotal": 720,
+        "discountType": "flat",
+        "discountValue": 0,
+        "discountAmount": 0,
+        "taxAmount": 0,
+        "total": 720,
+        "paymentMethod": "Cash",
+        "amountReceived": null,
+        "changeGiven": 0,
+        "cashierId": "usr_1796558393044",
+        "cashierName": "Demo Owner",
+        "customerName": null,
+        "customerPhone": null,
+        "status": "completed",
+        "id": "sale_1796873259980_258"
+      },
+      {
+        "_id": "sale_1796811692020_65",
+        "storeId": "store_1796558393044",
+        "invoiceNo": "261215",
+        "createdAt": "2026-12-09T10:21:26.637Z",
+        "items": [
+          {
+            "productId": "prod_1796799666743_637",
+            "productName": "H",
+            "quantity": 1,
+            "unitPrice": 100,
+            "totalPrice": 100,
+            "costPrice": 70
+          },
+          {
+            "productId": "prod_1796799616302_859",
+            "productName": "Wifi",
+            "quantity": 1,
+            "unitPrice": 100,
+            "totalPrice": 100,
+            "costPrice": 70
+          },
+          {
+            "productId": "prod_store_1796558393044_1",
+            "productName": "Miniket Rice (5KG)",
+            "quantity": 1,
+            "unitPrice": 420,
+            "totalPrice": 420,
+            "costPrice": 380
+          },
+          {
+            "productId": "prod_store_1796558393044_2",
+            "productName": "Pure Mustard Oil (1L)",
+            "quantity": 1,
+            "unitPrice": 260,
+            "totalPrice": 260,
+            "costPrice": 225
+          },
+          {
+            "productId": "prod_store_1796558393044_3",
+            "productName": "Refined White Sugar (1KG)",
+            "quantity": 1,
+            "unitPrice": 135,
+            "totalPrice": 135,
+            "costPrice": 115
+          },
+          {
+            "productId": "prod_store_1796558393044_4",
+            "productName": "Red Lentils / Masoor Dal (1KG)",
+            "quantity": 1,
+            "unitPrice": 140,
+            "totalPrice": 140,
+            "costPrice": 120
+          }
+        ],
+        "subtotal": 1155,
+        "discountType": "flat",
+        "discountValue": 0,
+        "discountAmount": 0,
+        "taxAmount": 0,
+        "total": 1155,
+        "paymentMethod": "Cash",
+        "amountReceived": null,
+        "changeGiven": 0,
+        "cashierId": "usr_1796558393044",
+        "cashierName": "Demo Owner",
+        "customerName": null,
+        "customerPhone": null,
+        "status": "completed",
+        "id": "sale_1796811692020_65"
+      },
+      {
+        "_id": "sale_1796711571297_912",
+        "storeId": "store_1796558393044",
+        "invoiceNo": "261214",
+        "createdAt": "2026-12-08T06:32:47.783Z",
+        "items": [
+          {
+            "productId": "prod_store_1796558393044_2",
+            "productName": "Pure Mustard Oil (1L)",
+            "quantity": 1,
+            "unitPrice": 260,
+            "totalPrice": 260,
+            "costPrice": 225
+          },
+          {
+            "productId": "prod_store_1796558393044_1",
+            "productName": "Miniket Rice (5KG)",
+            "quantity": 1,
+            "unitPrice": 420,
+            "totalPrice": 420,
+            "costPrice": 380
+          },
+          {
+            "productId": "prod_store_1796558393044_3",
+            "productName": "Refined White Sugar (1KG)",
+            "quantity": 1,
+            "unitPrice": 135,
+            "totalPrice": 135,
+            "costPrice": 115
+          },
+          {
+            "productId": "prod_store_1796558393044_4",
+            "productName": "Red Lentils / Masoor Dal (1KG)",
+            "quantity": 2,
+            "unitPrice": 140,
+            "totalPrice": 280,
+            "costPrice": 120
+          }
+        ],
+        "subtotal": 1095,
+        "discountType": "flat",
+        "discountValue": 0,
+        "discountAmount": 0,
+        "taxAmount": 0,
+        "total": 1095,
+        "paymentMethod": "Cash",
+        "amountReceived": null,
+        "changeGiven": 0,
+        "cashierId": "usr_1796558393044",
+        "cashierName": "Demo Owner",
+        "customerName": null,
+        "customerPhone": null,
+        "status": "completed",
+        "id": "sale_1796711571297_912"
+      },
+      {
+        "_id": "sale_1796710089271_227",
+        "storeId": "store_1796558393044",
+        "invoiceNo": "261213",
+        "createdAt": "2026-12-08T06:08:07.623Z",
+        "items": [
+          {
+            "productId": "prod_store_1796558393044_2",
+            "productName": "Pure Mustard Oil (1L)",
+            "quantity": 1,
+            "unitPrice": 260,
+            "totalPrice": 260,
+            "costPrice": 225
+          },
+          {
+            "productId": "prod_store_1796558393044_1",
+            "productName": "Miniket Rice (5KG)",
+            "quantity": 1,
+            "unitPrice": 420,
+            "totalPrice": 420,
+            "costPrice": 380
+          }
+        ],
+        "subtotal": 680,
+        "discountType": "flat",
+        "discountValue": 0,
+        "discountAmount": 0,
+        "taxAmount": 0,
+        "total": 680,
+        "paymentMethod": "Cash",
+        "amountReceived": null,
+        "changeGiven": 0,
+        "cashierId": "usr_1796558393044",
+        "cashierName": "Demo Owner",
+        "customerName": null,
+        "customerPhone": null,
+        "status": "completed",
+        "id": "sale_1796710089271_227"
+      },
+      {
+        "_id": "sale_1796707849872_122",
+        "storeId": "store_1796558393044",
+        "invoiceNo": "261212",
+        "createdAt": "2026-12-08T05:30:49.409Z",
+        "items": [
+          {
+            "productId": "prod_store_1796558393044_1",
+            "productName": "Miniket Rice (5KG)",
+            "quantity": 3,
+            "unitPrice": 420,
+            "totalPrice": 1260,
+            "costPrice": 380
+          },
+          {
+            "productId": "prod_store_1796558393044_2",
+            "productName": "Pure Mustard Oil (1L)",
+            "quantity": 1,
+            "unitPrice": 260,
+            "totalPrice": 260,
+            "costPrice": 225
+          }
+        ],
+        "subtotal": 1520,
+        "discountType": "flat",
+        "discountValue": 0,
+        "discountAmount": 0,
+        "taxAmount": 0,
+        "total": 1520,
+        "paymentMethod": "Due",
+        "amountReceived": 0,
+        "changeGiven": 0,
+        "cashierId": "usr_1796558393044",
+        "cashierName": "Demo Owner",
+        "customerName": "jjh",
+        "customerPhone": "0121",
+        "status": "completed",
+        "id": "sale_1796707849872_122"
+      },
+      {
+        "_id": "sale_1796707822708_583",
+        "storeId": "store_1796558393044",
+        "invoiceNo": "261211",
+        "createdAt": "2026-12-08T05:30:22.252Z",
+        "items": [
+          {
+            "productId": "prod_store_1796558393044_1",
+            "productName": "Miniket Rice (5KG)",
+            "quantity": 1,
+            "unitPrice": 420,
+            "totalPrice": 420,
+            "costPrice": 380
+          },
+          {
+            "productId": "prod_store_1796558393044_2",
+            "productName": "Pure Mustard Oil (1L)",
+            "quantity": 1,
+            "unitPrice": 260,
+            "totalPrice": 260,
+            "costPrice": 225
+          }
+        ],
+        "subtotal": 680,
+        "discountType": "flat",
+        "discountValue": 0,
+        "discountAmount": 0,
+        "taxAmount": 0,
+        "total": 680,
+        "paymentMethod": "bKash",
+        "amountReceived": 680,
+        "changeGiven": 0,
+        "cashierId": "usr_1796558393044",
+        "cashierName": "Demo Owner",
+        "customerName": null,
+        "customerPhone": null,
+        "status": "completed",
+        "id": "sale_1796707822708_583"
+      },
+      {
+        "_id": "sale_1796698633642_862",
+        "storeId": "store_1796558393044",
+        "invoiceNo": "261210",
+        "createdAt": "2026-12-08T02:57:12.007Z",
+        "items": [
+          {
+            "productId": "prod_store_1796558393044_3",
+            "productName": "Refined White Sugar (1KG)",
+            "quantity": 2,
+            "unitPrice": 135,
+            "totalPrice": 270,
+            "costPrice": 115
+          },
+          {
+            "productId": "prod_store_1796558393044_2",
+            "productName": "Pure Mustard Oil (1L)",
+            "quantity": 1,
+            "unitPrice": 260,
+            "totalPrice": 260,
+            "costPrice": 225
+          }
+        ],
+        "subtotal": 530,
+        "discountType": "flat",
+        "discountValue": 0,
+        "discountAmount": 0,
+        "taxAmount": 0,
+        "total": 530,
+        "paymentMethod": "Cash",
+        "amountReceived": 100,
+        "changeGiven": 0,
+        "cashierId": "usr_1796558393044",
+        "cashierName": "Demo Owner",
+        "customerName": "fahim",
+        "customerPhone": "0191564729",
+        "status": "completed",
+        "id": "sale_1796698633642_862"
+      },
+      {
+        "_id": "sale_1796698555834_503",
+        "storeId": "store_1796558393044",
+        "invoiceNo": "261209",
+        "createdAt": "2026-12-08T02:55:53.263Z",
+        "items": [
+          {
+            "productId": "prod_store_1796558393044_1",
+            "productName": "Miniket Rice (5KG)",
+            "quantity": 1,
+            "unitPrice": 420,
+            "totalPrice": 420,
+            "costPrice": 380
+          },
+          {
+            "productId": "prod_store_1796558393044_2",
+            "productName": "Pure Mustard Oil (1L)",
+            "quantity": 1,
+            "unitPrice": 260,
+            "totalPrice": 260,
+            "costPrice": 225
+          },
+          {
+            "productId": "prod_store_1796558393044_3",
+            "productName": "Refined White Sugar (1KG)",
+            "quantity": 2,
+            "unitPrice": 135,
+            "totalPrice": 270,
+            "costPrice": 115
+          }
+        ],
+        "subtotal": 950,
+        "discountType": "flat",
+        "discountValue": 0,
+        "discountAmount": 0,
+        "taxAmount": 0,
+        "total": 950,
+        "paymentMethod": "Cash",
+        "amountReceived": null,
+        "changeGiven": 0,
+        "cashierId": "usr_1796558393044",
+        "cashierName": "Demo Owner",
+        "customerName": null,
+        "customerPhone": null,
+        "status": "completed",
+        "id": "sale_1796698555834_503"
+      },
+      {
+        "_id": "sale_1796690004324_284",
+        "storeId": "store_1796558393044",
+        "invoiceNo": "261208",
+        "createdAt": "2026-12-08T00:33:20.810Z",
+        "items": [
+          {
+            "productId": "prod_store_1796558393044_1",
+            "productName": "Miniket Rice (5KG)",
+            "quantity": 1,
+            "unitPrice": 420,
+            "totalPrice": 420,
+            "costPrice": 380
+          },
+          {
+            "productId": "prod_store_1796558393044_2",
+            "productName": "Pure Mustard Oil (1L)",
+            "quantity": 1,
+            "unitPrice": 260,
+            "totalPrice": 260,
+            "costPrice": 225
+          },
+          {
+            "productId": "prod_store_1796558393044_3",
+            "productName": "Refined White Sugar (1KG)",
+            "quantity": 1,
+            "unitPrice": 135,
+            "totalPrice": 135,
+            "costPrice": 115
+          },
+          {
+            "productId": "prod_store_1796558393044_4",
+            "productName": "Red Lentils / Masoor Dal (1KG)",
+            "quantity": 1,
+            "unitPrice": 140,
+            "totalPrice": 140,
+            "costPrice": 120
+          }
+        ],
+        "subtotal": 955,
+        "discountType": "flat",
+        "discountValue": 0,
+        "discountAmount": 0,
+        "taxAmount": 0,
+        "total": 955,
+        "paymentMethod": "Cash",
+        "amountReceived": 1000,
+        "changeGiven": 45,
+        "cashierId": "usr_1796558393044",
+        "cashierName": "Demo Owner",
+        "customerName": null,
+        "customerPhone": null,
+        "status": "completed",
+        "id": "sale_1796690004324_284"
+      },
+      {
+        "_id": "sale_1796644565991_651",
+        "storeId": "store_1796558393044",
+        "invoiceNo": "OFF-261207-3428",
+        "createdAt": "2026-12-07T10:44:29.581Z",
+        "items": [
+          {
+            "productId": "prod_store_1796558393044_4",
+            "productName": "Red Lentils / Masoor Dal (1KG)",
+            "quantity": 1,
+            "unitPrice": 140,
+            "totalPrice": 140,
+            "costPrice": 120
+          },
+          {
+            "productId": "prod_store_1796558393044_3",
+            "productName": "Refined White Sugar (1KG)",
+            "quantity": 1,
+            "unitPrice": 135,
+            "totalPrice": 135,
+            "costPrice": 115
+          }
+        ],
+        "subtotal": 275,
+        "discountType": "flat",
+        "discountValue": 0,
+        "discountAmount": 0,
+        "taxAmount": 0,
+        "total": 275,
+        "paymentMethod": "Cash",
+        "amountReceived": null,
+        "changeGiven": 0,
+        "cashierId": "usr_1796558393044",
+        "cashierName": "Demo Owner",
+        "customerName": null,
+        "customerPhone": null,
+        "status": "completed",
+        "id": "sale_1796644565991_651"
+      },
+      {
+        "_id": "sale_1796644563175_50",
+        "storeId": "store_1796558393044",
+        "invoiceNo": "OFF-261207-2341",
+        "createdAt": "2026-12-07T10:44:14.326Z",
+        "items": [
+          {
+            "productId": "prod_store_1796558393044_2",
+            "productName": "Pure Mustard Oil (1L)",
+            "quantity": 1,
+            "unitPrice": 260,
+            "totalPrice": 260,
+            "costPrice": 225
+          },
+          {
+            "productId": "prod_store_1796558393044_1",
+            "productName": "Miniket Rice (5KG)",
+            "quantity": 1,
+            "unitPrice": 420,
+            "totalPrice": 420,
+            "costPrice": 380
+          }
+        ],
+        "subtotal": 680,
+        "discountType": "flat",
+        "discountValue": 0,
+        "discountAmount": 0,
+        "taxAmount": 0,
+        "total": 680,
+        "paymentMethod": "Cash",
+        "amountReceived": null,
+        "changeGiven": 0,
+        "cashierId": "usr_1796558393044",
+        "cashierName": "Demo Owner",
+        "customerName": null,
+        "customerPhone": null,
+        "status": "completed",
+        "id": "sale_1796644563175_50"
+      },
+      {
+        "_id": "sale_1796644560343_538",
+        "storeId": "store_1796558393044",
+        "invoiceNo": "OFF-261207-6903",
+        "createdAt": "2026-12-07T10:44:09.914Z",
+        "items": [
+          {
+            "productId": "prod_store_1796558393044_4",
+            "productName": "Red Lentils / Masoor Dal (1KG)",
+            "quantity": 1,
+            "unitPrice": 140,
+            "totalPrice": 140,
+            "costPrice": 120
+          }
+        ],
+        "subtotal": 140,
+        "discountType": "flat",
+        "discountValue": 0,
+        "discountAmount": 0,
+        "taxAmount": 0,
+        "total": 140,
+        "paymentMethod": "Cash",
+        "amountReceived": null,
+        "changeGiven": 0,
+        "cashierId": "usr_1796558393044",
+        "cashierName": "Demo Owner",
+        "customerName": null,
+        "customerPhone": null,
+        "status": "completed",
+        "id": "sale_1796644560343_538"
+      },
+      {
+        "_id": "sale_1796644558455_632",
+        "storeId": "store_1796558393044",
+        "invoiceNo": "OFF-261207-3615",
+        "createdAt": "2026-12-07T10:43:56.551Z",
+        "items": [
+          {
+            "productId": "prod_store_1796558393044_2",
+            "productName": "Pure Mustard Oil (1L)",
+            "quantity": 1,
+            "unitPrice": 260,
+            "totalPrice": 260,
+            "costPrice": 225
+          },
+          {
+            "productId": "prod_store_1796558393044_1",
+            "productName": "Miniket Rice (5KG)",
+            "quantity": 1,
+            "unitPrice": 420,
+            "totalPrice": 420,
+            "costPrice": 380
+          }
+        ],
+        "subtotal": 680,
+        "discountType": "flat",
+        "discountValue": 0,
+        "discountAmount": 0,
+        "taxAmount": 0,
+        "total": 680,
+        "paymentMethod": "Cash",
+        "amountReceived": null,
+        "changeGiven": 0,
+        "cashierId": "usr_1796558393044",
+        "cashierName": "Demo Owner",
+        "customerName": null,
+        "customerPhone": null,
+        "status": "completed",
+        "id": "sale_1796644558455_632"
+      },
+      {
+        "_id": "sale_1796638186410_731",
+        "storeId": "store_1796558393044",
+        "invoiceNo": "OFF-261207-3288",
+        "createdAt": "2026-12-07T10:08:17.138Z",
+        "items": [
+          {
+            "productId": "prod_store_1796558393044_4",
+            "productName": "Red Lentils / Masoor Dal (1KG)",
+            "quantity": 1,
+            "unitPrice": 140,
+            "totalPrice": 140,
+            "costPrice": 120
+          },
+          {
+            "productId": "prod_store_1796558393044_3",
+            "productName": "Refined White Sugar (1KG)",
+            "quantity": 1,
+            "unitPrice": 135,
+            "totalPrice": 135,
+            "costPrice": 115
+          },
+          {
+            "productId": "prod_store_1796558393044_1",
+            "productName": "Miniket Rice (5KG)",
+            "quantity": 2,
+            "unitPrice": 420,
+            "totalPrice": 840,
+            "costPrice": 380
+          },
+          {
+            "productId": "prod_store_1796558393044_2",
+            "productName": "Pure Mustard Oil (1L)",
+            "quantity": 1,
+            "unitPrice": 260,
+            "totalPrice": 260,
+            "costPrice": 225
+          }
+        ],
+        "subtotal": 1375,
+        "discountType": "flat",
+        "discountValue": 0,
+        "discountAmount": 0,
+        "taxAmount": 0,
+        "total": 1375,
+        "paymentMethod": "Cash",
+        "amountReceived": null,
+        "changeGiven": 0,
+        "cashierId": "usr_1796558393044",
+        "cashierName": "Demo Owner",
+        "customerName": null,
+        "customerPhone": null,
+        "status": "completed",
+        "id": "sale_1796638186410_731"
+      },
+      {
+        "_id": "sale_1796638181716_921",
+        "storeId": "store_1796558393044",
+        "invoiceNo": "OFF-261207-9119",
+        "createdAt": "2026-12-07T10:08:05.850Z",
+        "items": [
+          {
+            "productId": "prod_store_1796558393044_1",
+            "productName": "Miniket Rice (5KG)",
+            "quantity": 1,
+            "unitPrice": 420,
+            "totalPrice": 420,
+            "costPrice": 380
+          },
+          {
+            "productId": "prod_store_1796558393044_2",
+            "productName": "Pure Mustard Oil (1L)",
+            "quantity": 1,
+            "unitPrice": 260,
+            "totalPrice": 260,
+            "costPrice": 225
+          }
+        ],
+        "subtotal": 680,
+        "discountType": "flat",
+        "discountValue": 0,
+        "discountAmount": 0,
+        "taxAmount": 0,
+        "total": 680,
+        "paymentMethod": "Cash",
+        "amountReceived": null,
+        "changeGiven": 0,
+        "cashierId": "usr_1796558393044",
+        "cashierName": "Demo Owner",
+        "customerName": null,
+        "customerPhone": null,
+        "status": "completed",
+        "id": "sale_1796638181716_921"
+      },
+      {
+        "_id": "sale_1796635257342_879",
+        "storeId": "store_1796558393044",
+        "invoiceNo": "1006",
+        "createdAt": "2026-12-07T09:20:55.696Z",
+        "items": [
+          {
+            "productId": "prod_store_1796558393044_4",
+            "productName": "Red Lentils / Masoor Dal (1KG)",
+            "quantity": 1,
+            "unitPrice": 140,
+            "totalPrice": 140,
+            "costPrice": 120
+          },
+          {
+            "productId": "prod_store_1796558393044_3",
+            "productName": "Refined White Sugar (1KG)",
+            "quantity": 1,
+            "unitPrice": 135,
+            "totalPrice": 135,
+            "costPrice": 115
+          }
+        ],
+        "subtotal": 275,
+        "discountType": "flat",
+        "discountValue": 0,
+        "discountAmount": 0,
+        "taxAmount": 0,
+        "total": 275,
+        "paymentMethod": "Cash",
+        "amountReceived": null,
+        "changeGiven": 0,
+        "cashierId": "usr_1796558393044",
+        "cashierName": "Demo Owner",
+        "customerName": null,
+        "customerPhone": null,
+        "status": "completed",
+        "id": "sale_1796635257342_879"
+      },
+      {
+        "_id": "sale_1796617601067_652",
+        "storeId": "store_1796558393044",
+        "invoiceNo": "1005",
+        "createdAt": "2026-12-07T04:26:40.614Z",
+        "items": [
+          {
+            "productId": "prod_store_1796558393044_1",
+            "productName": "Miniket Rice (5KG)",
+            "quantity": 1,
+            "unitPrice": 420,
+            "totalPrice": 420,
+            "costPrice": 380
+          },
+          {
+            "productId": "prod_store_1796558393044_2",
+            "productName": "Pure Mustard Oil (1L)",
+            "quantity": 1,
+            "unitPrice": 260,
+            "totalPrice": 260,
+            "costPrice": 225
+          }
+        ],
+        "subtotal": 680,
+        "discountType": "flat",
+        "discountValue": 0,
+        "discountAmount": 0,
+        "taxAmount": 0,
+        "total": 680,
+        "paymentMethod": "Cash",
+        "amountReceived": null,
+        "changeGiven": 0,
+        "cashierId": "usr_1796558393044",
+        "cashierName": "Demo Owner",
+        "customerName": null,
+        "customerPhone": null,
+        "status": "completed",
+        "id": "sale_1796617601067_652"
+      },
+      {
+        "_id": "sale_1796617595459_495",
+        "storeId": "store_1796558393044",
+        "invoiceNo": "1004",
+        "createdAt": "2026-12-07T04:26:35.005Z",
+        "items": [
+          {
+            "productId": "prod_store_1796558393044_1",
+            "productName": "Miniket Rice (5KG)",
+            "quantity": 1,
+            "unitPrice": 420,
+            "totalPrice": 420,
+            "costPrice": 380
+          },
+          {
+            "productId": "prod_store_1796558393044_2",
+            "productName": "Pure Mustard Oil (1L)",
+            "quantity": 1,
+            "unitPrice": 260,
+            "totalPrice": 260,
+            "costPrice": 225
+          }
+        ],
+        "subtotal": 680,
+        "discountType": "flat",
+        "discountValue": 0,
+        "discountAmount": 0,
+        "taxAmount": 0,
+        "total": 680,
+        "paymentMethod": "Cash",
+        "amountReceived": null,
+        "changeGiven": 0,
+        "cashierId": "usr_1796558393044",
+        "cashierName": "Demo Owner",
+        "customerName": null,
+        "customerPhone": null,
+        "status": "completed",
+        "id": "sale_1796617595459_495"
+      },
+      {
+        "_id": "sale_1796561751209_944",
+        "storeId": "store_1796558393044",
+        "invoiceNo": "1003",
+        "createdAt": "2026-12-06T12:55:50.669Z",
+        "items": [
+          {
+            "productId": "prod_store_1796558393044_2",
+            "productName": "Pure Mustard Oil (1L)",
+            "quantity": 2,
+            "unitPrice": 260,
+            "totalPrice": 520,
+            "costPrice": 225
+          },
+          {
+            "productId": "prod_store_1796558393044_1",
+            "productName": "Miniket Rice (5KG)",
+            "quantity": 1,
+            "unitPrice": 420,
+            "totalPrice": 420,
+            "costPrice": 380
+          }
+        ],
+        "subtotal": 940,
+        "discountType": "flat",
+        "discountValue": 0,
+        "discountAmount": 0,
+        "taxAmount": 0,
+        "total": 940,
+        "paymentMethod": "Cash",
+        "amountReceived": null,
+        "changeGiven": 0,
+        "cashierId": "usr_1796558393044",
+        "cashierName": "Demo Owner",
+        "customerName": null,
+        "customerPhone": null,
+        "status": "completed",
+        "id": "sale_1796561751209_944"
+      },
+      {
+        "_id": "sale_1796559109253_543",
+        "storeId": "store_1796558393044",
+        "invoiceNo": "1002",
+        "createdAt": "2026-12-06T12:11:49.062Z",
+        "items": [
+          {
+            "productId": "prod_store_1796558393044_1",
+            "productName": "Miniket Rice (5KG)",
+            "quantity": 5,
+            "unitPrice": 400,
+            "totalPrice": 2000,
+            "costPrice": 380
+          }
+        ],
+        "subtotal": 2000,
+        "discountType": "flat",
+        "discountValue": 0,
+        "discountAmount": 0,
+        "taxAmount": 0,
+        "total": 2000,
+        "paymentMethod": "Cash",
+        "amountReceived": null,
+        "changeGiven": 0,
+        "cashierId": "usr_1796558393044",
+        "cashierName": "Demo Owner",
+        "customerName": null,
+        "customerPhone": null,
+        "status": "refunded",
+        "id": "sale_1796559109253_543"
+      },
+      {
+        "_id": "sale_1796558803701_875",
+        "storeId": "store_1796558393044",
+        "invoiceNo": "1001",
+        "createdAt": "2026-12-06T12:06:42.653Z",
+        "items": [
+          {
+            "productId": "prod_store_1796558393044_1",
+            "productName": "Miniket Rice (5KG)",
+            "quantity": 5,
+            "unitPrice": 420,
+            "totalPrice": 2100,
+            "costPrice": 380
+          },
+          {
+            "productId": "prod_store_1796558393044_3",
+            "productName": "Refined White Sugar (1KG)",
+            "quantity": 1,
+            "unitPrice": 135,
+            "totalPrice": 135,
+            "costPrice": 115
+          },
+          {
+            "productId": "prod_store_1796558393044_2",
+            "productName": "Pure Mustard Oil (1L)",
+            "quantity": 1,
+            "unitPrice": 260,
+            "totalPrice": 260,
+            "costPrice": 225
+          },
+          {
+            "productId": "prod_store_1796558393044_4",
+            "productName": "Red Lentils / Masoor Dal (1KG)",
+            "quantity": 1,
+            "unitPrice": 140,
+            "totalPrice": 140,
+            "costPrice": 120
+          }
+        ],
+        "subtotal": 2635,
+        "discountType": "flat",
+        "discountValue": 0,
+        "discountAmount": 0,
+        "taxAmount": 0,
+        "total": 2635,
+        "paymentMethod": "Cash",
+        "amountReceived": null,
+        "changeGiven": 0,
+        "cashierId": "usr_1796558393044",
+        "cashierName": "Demo Owner",
+        "customerName": null,
+        "customerPhone": null,
+        "status": "completed",
+        "id": "sale_1796558803701_875"
+      }
+    ],
+    "customers": [
+      {
+        "_id": "cust_1796707850201_478",
+        "storeId": "store_1796558393044",
+        "name": "jjh",
+        "phone": "0121",
+        "address": "",
+        "totalDue": 620,
+        "totalPaid": 1000,
+        "createdAt": "2026-12-08T05:30:50.201Z",
+        "updatedAt": "2026-12-19T11:36:54.617Z",
+        "lastTransactionDate": "2026-12-19T11:36:54.617Z",
+        "transactions": [
+          {
+            "_id": "tx_1797680214617_906",
+            "customerId": "cust_1796707850201_478",
+            "storeId": "store_1796558393044",
+            "type": "payment",
+            "amount": 1000,
+            "balanceAfter": 620,
+            "date": "2026-12-19T11:36:54.617Z",
+            "paymentMethod": "bKash",
+            "note": "বকেয়া টাকা জমা (অফলাইন)",
+            "receivedBy": "Demo Owner",
+            "offlineOpId": "op_1796862731715_v595y"
+          },
+          {
+            "_id": "tx_1797680213901_347",
+            "customerId": "cust_1796707850201_478",
+            "storeId": "store_1796558393044",
+            "type": "due",
+            "amount": 100,
+            "balanceAfter": 1620,
+            "date": "2026-12-10T00:31:52.353Z",
+            "invoiceNo": null,
+            "note": "ম্যানুয়াল বকেয়া যোগ (অফলাইন)",
+            "offlineOpId": "op_1796862712353_crh7c"
+          },
+          {
+            "_id": "tx_1796707850269_841",
+            "customerId": "cust_1796707850201_478",
+            "storeId": "store_1796558393044",
+            "type": "due",
+            "amount": 1520,
+            "balanceAfter": 1520,
+            "date": "2026-12-08T05:30:49.409Z",
+            "invoiceNo": "261212",
+            "note": "বাকি বিক্রয় (Invoice #261212)",
+            "offlineOpId": null
+          }
+        ],
+        "id": "cust_1796707850201_478"
+      },
+      {
+        "_id": "cust_1796698634814_476",
+        "storeId": "store_1796558393044",
+        "name": "fahim",
+        "phone": "0191564729",
+        "address": "",
+        "totalDue": 0,
+        "totalPaid": 430,
+        "createdAt": "2026-12-08T02:57:14.814Z",
+        "updatedAt": "2026-12-08T05:45:20.862Z",
+        "lastTransactionDate": "2026-12-08T05:45:20.862Z",
+        "transactions": [
+          {
+            "_id": "tx_1796708720862_203",
+            "customerId": "cust_1796698634814_476",
+            "storeId": "store_1796558393044",
+            "type": "payment",
+            "amount": 30,
+            "balanceAfter": 0,
+            "date": "2026-12-08T05:45:20.862Z",
+            "paymentMethod": "Cash",
+            "note": "বকেয়া টাকা জমা",
+            "receivedBy": "Demo Owner",
+            "offlineOpId": null
+          },
+          {
+            "_id": "tx_1796698672947_332",
+            "customerId": "cust_1796698634814_476",
+            "storeId": "store_1796558393044",
+            "type": "payment",
+            "amount": 400,
+            "balanceAfter": 30,
+            "date": "2026-12-08T02:57:52.947Z",
+            "paymentMethod": "Cash",
+            "note": "বকেয়া টাকা জমা",
+            "receivedBy": "Demo Owner"
+          },
+          {
+            "_id": "tx_1796698635067_685",
+            "customerId": "cust_1796698634814_476",
+            "storeId": "store_1796558393044",
+            "type": "due",
+            "amount": 430,
+            "balanceAfter": 430,
+            "date": "2026-12-08T02:57:12.007Z",
+            "invoiceNo": "261210",
+            "note": "বাকি বিক্রয় (Invoice #261210)"
+          }
+        ],
+        "id": "cust_1796698634814_476"
+      }
+    ]
+  }
+}

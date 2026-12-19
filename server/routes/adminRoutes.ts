@@ -26,6 +26,14 @@ import {
   getBackupWithSnapshot,
   restoreShopFromSnapshot,
   deleteBackup,
+  listBackupFolders,
+  isValidDateKey,
+  getFolderShopSnapshot,
+  buildFolderDownloadBundle,
+  restoreFullSystemFromDateFolder,
+  restoreFromUploadedPayload,
+  deleteBackupFolder,
+  getBackupSettings,
 } from '../services/backupService.ts';
 
 export const adminRouter = Router();
@@ -2584,6 +2592,7 @@ adminRouter.put('/backups/settings', async (req: AuthRequest, res: Response) => 
     const {
       globalAutoBackupEnabled,
       intervalHours,
+      retentionDays,
       retentionCountPerShop,
       storeId,
       storeAutoBackupEnabled,
@@ -2593,6 +2602,7 @@ adminRouter.put('/backups/settings', async (req: AuthRequest, res: Response) => 
       globalAutoBackupEnabled:
         typeof globalAutoBackupEnabled === 'boolean' ? globalAutoBackupEnabled : undefined,
       intervalHours: intervalHours !== undefined ? Number(intervalHours) : undefined,
+      retentionDays: retentionDays !== undefined ? Number(retentionDays) : undefined,
       retentionCountPerShop:
         retentionCountPerShop !== undefined ? Number(retentionCountPerShop) : undefined,
       storeId: typeof storeId === 'string' ? storeId : undefined,
@@ -2664,3 +2674,105 @@ adminRouter.delete('/backups/:backupId', async (req: AuthRequest, res: Response)
     return res.status(500).json({ error: err?.message || 'Failed to delete backup.' });
   }
 });
+
+// GET /api/admin/backups/folders - List last 7 days folders and shop files
+adminRouter.get('/backups/folders', async (_req: AuthRequest, res: Response) => {
+  try {
+    const [folders, settings] = await Promise.all([listBackupFolders(), getBackupSettings()]);
+    return res.json({ success: true, settings, folders });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Failed to list backup folders.' });
+  }
+});
+
+// GET /api/admin/backups/folders/:dateKey/download - Download full system bundle for a date folder
+adminRouter.get('/backups/folders/:dateKey/download', async (req: AuthRequest, res: Response) => {
+  try {
+    const dateKey = String(req.params.dateKey || '').trim();
+    if (!isValidDateKey(dateKey)) {
+      return res.status(400).json({ error: 'Invalid date folder format.' });
+    }
+    const data = await buildFolderDownloadBundle(dateKey);
+    if (!data) {
+      return res.status(404).json({ error: 'No backups found in this folder.' });
+    }
+    const safeName = sanitizeBackupDownloadName(data.fileName);
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+    return res.send(JSON.stringify(data.bundle, null, 2));
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Failed to download folder backup.' });
+  }
+});
+
+// POST /api/admin/backups/folders/:dateKey/restore-all - Restore entire system from a date folder
+adminRouter.post('/backups/folders/:dateKey/restore-all', async (req: AuthRequest, res: Response) => {
+  try {
+    const dateKey = String(req.params.dateKey || '').trim();
+    if (!isValidDateKey(dateKey)) {
+      return res.status(400).json({ error: 'Invalid date folder format.' });
+    }
+    const result = await restoreFullSystemFromDateFolder(dateKey, {
+      userId: req.user?._id || 'admin',
+      userName: req.user?.name || 'Admin',
+      role: req.user?.role || 'Admin',
+    });
+    return res.json(result);
+  } catch (err: any) {
+    return res.status(400).json({ error: err?.message || 'Failed to restore system backup.' });
+  }
+});
+
+// POST /api/admin/backups/folders/:dateKey/shops/:storeId/restore - Restore one shop from a date folder
+adminRouter.post('/backups/folders/:dateKey/shops/:storeId/restore', async (req: AuthRequest, res: Response) => {
+  try {
+    const dateKey = String(req.params.dateKey || '').trim();
+    const storeId = String(req.params.storeId || '').trim();
+    if (!isValidDateKey(dateKey) || !storeId || storeId.includes('$')) {
+      return res.status(400).json({ error: 'Invalid date folder or store ID.' });
+    }
+    const doc = await getFolderShopSnapshot(dateKey, storeId);
+    if (!doc || !doc.snapshot) {
+      return res.status(404).json({ error: 'Shop backup not found in this date folder.' });
+    }
+    const result = await restoreShopFromSnapshot(storeId, doc.snapshot, {
+      userId: req.user?._id || 'admin',
+      userName: req.user?.name || 'Admin',
+      role: req.user?.role || 'Admin',
+    });
+    return res.json(result);
+  } catch (err: any) {
+    return res.status(400).json({ error: err?.message || 'Failed to restore shop backup.' });
+  }
+});
+
+// DELETE /api/admin/backups/folders/:dateKey - Delete a date folder and its DB records
+adminRouter.delete('/backups/folders/:dateKey', async (req: AuthRequest, res: Response) => {
+  try {
+    const dateKey = String(req.params.dateKey || '').trim();
+    if (!isValidDateKey(dateKey)) {
+      return res.status(400).json({ error: 'Invalid date folder format.' });
+    }
+    const result = await deleteBackupFolder(dateKey);
+    return res.json({ success: true, ...result });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Failed to delete date folder.' });
+  }
+});
+
+// POST /api/admin/backups/restore-upload - Restore single shop or full system bundle from uploaded JSON
+adminRouter.post('/backups/restore-upload', async (req: AuthRequest, res: Response) => {
+  try {
+    const payload = req.body?.payload ?? req.body?.snapshot ?? req.body;
+    const targetStoreId = typeof req.body?.targetStoreId === 'string' ? req.body.targetStoreId.trim() : undefined;
+    const result = await restoreFromUploadedPayload(payload, targetStoreId, {
+      userId: req.user?._id || 'admin',
+      userName: req.user?.name || 'Admin',
+      role: req.user?.role || 'Admin',
+    });
+    return res.json({ success: true, ...result });
+  } catch (err: any) {
+    return res.status(400).json({ error: err?.message || 'Failed to restore uploaded backup.' });
+  }
+});
+
