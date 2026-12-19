@@ -1,22 +1,26 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
-  FolderOpen,
-  Download,
+  Cloud,
   HardDrive,
+  Download,
+  RotateCcw,
+  Upload,
+  Trash2,
+  FolderOpen,
+  RefreshCw,
   CheckCircle2,
   AlertCircle,
+  X,
   ShieldCheck,
-  RefreshCw,
   FolderX,
-  FileJson,
-  FileSpreadsheet,
 } from 'lucide-react';
 import { usePos } from '../context/PosContext';
+import { api } from '../services/api';
+import { subscribeToRealtimeEvent } from '../services/socket';
 import {
   BackupFormatSelection,
   LocalBackupState,
   downloadBackupFiles,
-  getDailyBackupFileNames,
   getLocalBackupState,
   pickBackupFolderAndSave,
   reauthorizeBackupFolder,
@@ -35,557 +39,635 @@ function formatBytes(bytes: number): string {
   return `${(kb / 1024).toFixed(2)} MB`;
 }
 
-function formatDateTime(iso?: string | null): string {
-  if (!iso) return 'এখনো নেওয়া হয়নি';
-  try {
-    const d = new Date(iso);
-    if (isNaN(d.getTime())) return '—';
-    return d.toLocaleString('en-GB', {
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: true,
-    });
-  } catch {
-    return String(iso);
-  }
+function formatTime(iso?: string | null): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '—';
+  return d.toLocaleString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  });
 }
+
+function triggerDownload(blob: Blob, fileName: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+interface CloudBackupItem {
+  _id: string;
+  fileName: string;
+  trigger: 'manual' | 'auto';
+  source: 'owner' | 'admin' | 'system';
+  status: 'success' | 'failed';
+  sizeBytes: number;
+  counts?: {
+    categories: number;
+    products: number;
+    sales: number;
+    customers: number;
+  };
+  errorMessage?: string | null;
+  createdAt: string;
+}
+
+type RestoreTarget =
+  | { kind: 'cloud'; backup: CloudBackupItem }
+  | { kind: 'file'; fileName: string; payload: any; counts: { products: number; sales: number; customers: number } };
 
 export const LocalBackupPanel: React.FC = () => {
   const {
     products,
     sales,
     customers,
-    categories,
-    pendingOfflineCount,
     isOnline,
+    currentUser,
     getBackupSnapshot,
+    refreshAllData,
   } = usePos();
 
-  const [backupState, setBackupState] = useState<LocalBackupState | null>(null);
-  const [busyAction, setBusyAction] = useState<
-    'pick' | 'manual' | 'download' | 'reauth' | 'disconnect' | null
-  >(null);
-  const [feedback, setFeedback] = useState<{
-    type: 'success' | 'error' | 'info';
-    message: string;
-  } | null>(null);
+  const canMutate =
+    currentUser?.role === 'Owner' ||
+    currentUser?.role === 'Admin' ||
+    currentUser?.role === 'SuperAdmin';
 
-  const loadState = useCallback(async () => {
+  const [target, setTarget] = useState<'cloud' | 'local'>('cloud');
+  const [localState, setLocalState] = useState<LocalBackupState | null>(null);
+  const [cloudBackups, setCloudBackups] = useState<CloudBackupItem[]>([]);
+  const [cloudLoading, setCloudLoading] = useState(true);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [restoreTarget, setRestoreTarget] = useState<RestoreTarget | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const loadLocal = useCallback(async () => {
     const snap = getBackupSnapshot();
-    const state = await getLocalBackupState(snap.scope);
-    setBackupState(state);
+    setLocalState(await getLocalBackupState(snap.scope));
   }, [getBackupSnapshot]);
 
+  const loadCloud = useCallback(async () => {
+    try {
+      setCloudLoading(true);
+      const res = await api.getBackups(30);
+      setCloudBackups(Array.isArray(res?.backups) ? res.backups : []);
+    } catch {
+      setCloudBackups([]);
+    } finally {
+      setCloudLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
-    loadState();
-    const unsub = subscribeToLocalBackupChanges(() => {
-      loadState();
-    });
-    return unsub;
-  }, [loadState]);
+    loadLocal();
+    loadCloud();
+    const unsubLocal = subscribeToLocalBackupChanges(loadLocal);
+    const unsubBackup = subscribeToRealtimeEvent('BACKUP_UPDATED', loadCloud);
+    const unsubFail = subscribeToRealtimeEvent('BACKUP_FAILED', loadCloud);
+    return () => {
+      unsubLocal();
+      unsubBackup();
+      unsubFail();
+    };
+  }, [loadLocal, loadCloud]);
+
+  const notify = (type: 'ok' | 'err', text: string) => {
+    setToast({ type, text });
+    setTimeout(() => setToast(null), 3500);
+  };
+
+  const handleCreateBackup = async () => {
+    if (busy) return;
+    if (target === 'cloud') {
+      setBusy('create');
+      try {
+        await api.createBackup();
+        await loadCloud();
+        notify('ok', 'Backup created');
+      } catch (err: any) {
+        notify('err', err?.message || 'Backup failed');
+      } finally {
+        setBusy(null);
+      }
+      return;
+    }
+
+    setBusy('create');
+    try {
+      const snap = getBackupSnapshot();
+      if (localState?.permissionState === 'connected') {
+        const res = await runLocalBackup({
+          trigger: 'manual',
+          snapshot: snap,
+          allowDownloadFallback: true,
+        });
+        notify(res.ok ? 'ok' : 'err', res.ok ? 'Saved to folder' : res.message || 'Failed');
+      } else {
+        const res = await downloadBackupFiles({
+          snapshot: snap,
+          formats: localState?.config.backupFormats,
+        });
+        notify(res.ok ? 'ok' : 'err', res.ok ? 'Downloaded' : res.message);
+      }
+      await loadLocal();
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleDownloadCloud = async (b: CloudBackupItem) => {
+    if (busy) return;
+    setBusy(`dl-${b._id}`);
+    try {
+      const { blob, fileName } = await api.downloadBackupBlob(b._id, false);
+      triggerDownload(blob, fileName);
+      notify('ok', 'Downloaded');
+    } catch (err: any) {
+      notify('err', err?.message || 'Download failed');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleDeleteCloud = async (b: CloudBackupItem) => {
+    if (busy) return;
+    setBusy(`del-${b._id}`);
+    try {
+      await api.deleteBackup(b._id);
+      await loadCloud();
+      notify('ok', 'Deleted');
+    } catch (err: any) {
+      notify('err', err?.message || 'Delete failed');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handlePickFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const dataNode = parsed?.data && typeof parsed.data === 'object' ? parsed.data : parsed;
+      setRestoreTarget({
+        kind: 'file',
+        fileName: file.name,
+        payload: parsed,
+        counts: {
+          products: Array.isArray(dataNode?.products) ? dataNode.products.length : 0,
+          sales: Array.isArray(dataNode?.sales) ? dataNode.sales.length : 0,
+          customers: Array.isArray(dataNode?.customers) ? dataNode.customers.length : 0,
+        },
+      });
+    } catch {
+      notify('err', 'Invalid JSON file');
+    }
+  };
+
+  const handleConfirmRestore = async () => {
+    if (!restoreTarget || busy) return;
+    setBusy('restore');
+    try {
+      if (restoreTarget.kind === 'cloud') {
+        await api.restoreBackup(restoreTarget.backup._id);
+      } else {
+        await api.restoreBackupFromFile(restoreTarget.payload);
+      }
+      setRestoreTarget(null);
+      await Promise.all([refreshAllData(), loadCloud()]);
+      notify('ok', 'Restored');
+    } catch (err: any) {
+      notify('err', err?.message || 'Restore failed');
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const handlePickFolder = async () => {
-    setFeedback(null);
-    setBusyAction('pick');
+    setBusy('folder');
     try {
       const snap = getBackupSnapshot();
       const res = await pickBackupFolderAndSave(snap);
-      setFeedback({
-        type: res.ok ? 'success' : res.iframeBlocked ? 'info' : 'error',
-        message: res.message,
-      });
+      notify(res.ok ? 'ok' : 'err', res.ok ? `Folder: ${res.folderName}` : res.message);
+      await loadLocal();
     } finally {
-      setBusyAction(null);
-      await loadState();
+      setBusy(null);
     }
   };
 
-  const handleReauthorize = async () => {
-    setFeedback(null);
-    setBusyAction('reauth');
+  const handleReauth = async () => {
+    setBusy('folder');
     try {
       const snap = getBackupSnapshot();
       const res = await reauthorizeBackupFolder(snap);
-      setFeedback({
-        type: res.ok ? 'success' : 'error',
-        message: res.message,
-      });
+      notify(res.ok ? 'ok' : 'err', res.ok ? 'Folder connected' : res.message);
+      await loadLocal();
     } finally {
-      setBusyAction(null);
-      await loadState();
+      setBusy(null);
     }
   };
 
-  const handleManualFolderBackup = async () => {
-    setFeedback(null);
-    setBusyAction('manual');
-    try {
-      const snap = getBackupSnapshot();
-      const res = await runLocalBackup({
-        trigger: 'manual',
-        snapshot: snap,
-        allowDownloadFallback: true,
-      });
-      setFeedback({
-        type: res.ok ? 'success' : 'error',
-        message: res.message || (res.ok ? 'ব্যাকআপ সম্পন্ন হয়েছে' : 'ব্যাকআপ করা যায়নি'),
-      });
-    } finally {
-      setBusyAction(null);
-      await loadState();
-    }
-  };
-
-  const handleDirectDownload = async () => {
-    setFeedback(null);
-    setBusyAction('download');
-    try {
-      const snap = getBackupSnapshot();
-      const res = await downloadBackupFiles({
-        snapshot: snap,
-        formats: backupState?.config.backupFormats,
-      });
-      setFeedback({
-        type: res.ok ? 'success' : 'error',
-        message: res.message,
-      });
-    } finally {
-      setBusyAction(null);
-      await loadState();
-    }
-  };
-
-  const handleDisconnect = async () => {
-    setFeedback(null);
-    setBusyAction('disconnect');
-    try {
-      const snap = getBackupSnapshot();
-      await disconnectBackupFolder(snap.scope);
-      setFeedback({
-        type: 'info',
-        message: 'নির্বাচিত ফোল্ডারের সংযোগ বিচ্ছিন্ন করা হয়েছে',
-      });
-    } finally {
-      setBusyAction(null);
-      await loadState();
-    }
-  };
-
-  const handleToggleAuto = (nextVal: boolean) => {
+  const handleDisconnectFolder = async () => {
     const snap = getBackupSnapshot();
-    setAutoBackupEnabled(nextVal, snap.scope);
-    setFeedback({
-      type: 'info',
-      message: nextVal
-        ? 'অটোমেটিক ব্যাকআপ চালু করা হয়েছে'
-        : 'অটোমেটিক ব্যাকআপ বন্ধ রাখা হয়েছে (ম্যানুয়াল ব্যাকআপ সচল)',
-    });
+    await disconnectBackupFolder(snap.scope);
+    await loadLocal();
   };
 
   const handleToggleFormat = (key: keyof BackupFormatSelection) => {
-    const current = backupState?.config.backupFormats || { json: true, excel: false };
-    const next: BackupFormatSelection = {
-      ...current,
-      [key]: !current[key],
-    };
-    if (!next.json && !next.excel) {
-      setFeedback({
-        type: 'info',
-        message: 'কমপক্ষে একটি ফাইল ফরম্যাট (JSON অথবা Excel) নির্বাচন করতে হবে',
-      });
-      return;
-    }
+    const cur = localState?.config.backupFormats || { json: true, excel: false };
+    const next: BackupFormatSelection = { ...cur, [key]: !cur[key] };
+    if (!next.json && !next.excel) return;
     const snap = getBackupSnapshot();
     setBackupFormats(next, snap.scope);
-    setFeedback(null);
+    loadLocal();
   };
 
-  const cfg = backupState?.config;
-  const activeFormats = cfg?.backupFormats || { json: true, excel: false };
-  const { jsonFile, excelFile } = getDailyBackupFileNames(new Date(), activeFormats);
-  const perm = backupState?.permissionState ?? 'not_configured';
-  const folderName = backupState?.folderName;
-  const isBusy = busyAction !== null || Boolean(backupState?.isBackingUp);
+  const handleToggleAutoLocal = () => {
+    const snap = getBackupSnapshot();
+    setAutoBackupEnabled(!(localState?.config.autoBackupEnabled ?? true), snap.scope);
+    loadLocal();
+  };
 
-  const statusText =
-    perm === 'connected'
-      ? 'ফোল্ডার সংযুক্ত ও সক্রিয়'
-      : perm === 'needs_permission'
-      ? 'পুনরায় অনুমোদন প্রয়োজন'
-      : perm === 'iframe_blocked'
-      ? 'ডাউনলোড মোড (প্রিভিউ সীমাবদ্ধতা)'
-      : perm === 'unsupported'
-      ? 'ডাউনলোড মোড (ব্রাউজার সরাসরি ফোল্ডার সমর্থন করে না)'
-      : 'কোনো ফোল্ডার নির্বাচিত নয়';
-
-  const statusColorClass =
-    perm === 'connected'
-      ? 'text-emerald-700'
-      : perm === 'needs_permission'
-      ? 'text-amber-700'
-      : perm === 'iframe_blocked' || perm === 'unsupported'
-      ? 'text-slate-600'
-      : 'text-slate-500';
+  const activeFormats = localState?.config.backupFormats || { json: true, excel: false };
+  const perm = localState?.permissionState ?? 'not_configured';
+  const localLogs = localState?.config.recentLogs || [];
 
   return (
-    <div className="bg-white rounded-2xl border border-slate-200/80 p-5 sm:p-6 space-y-6">
-      {/* Header Row */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <div className="bg-white rounded-xl border border-slate-200/80 divide-y divide-slate-100">
+      {/* Header */}
+      <div className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-sm sm:text-base font-bold text-slate-900">
-            লোকাল ফোল্ডার ব্যাকআপ
+          <h2 className="text-base font-bold text-slate-900 tracking-tight">
+            Backup & Restore
           </h2>
-          <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-1.5 flex-wrap">
-            <span>কম্পিউটারের নির্দিষ্ট ফোল্ডারে দৈনিক ব্যাকআপ রাখুন</span>
-            <span aria-hidden="true">·</span>
-            <span>{isOnline ? 'অনলাইন ও অফলাইনে সচল' : 'অফলাইন মোডেও সচল'}</span>
+          <p className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
+            {products.length} পণ্য · {sales.length} সেলস · {customers.length} বাকি
           </p>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap self-start sm:self-auto shrink-0">
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          {canMutate && (
+            <>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="application/json,.json"
+                onChange={handlePickFile}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={Boolean(busy)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Restore</span>
+              </button>
+            </>
+          )}
+
           <button
             type="button"
-            onClick={handleDirectDownload}
-            disabled={isBusy}
-            className="px-3.5 py-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 disabled:opacity-50 rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            onClick={handleCreateBackup}
+            disabled={Boolean(busy) || (target === 'cloud' && !isOnline)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
           >
-            {busyAction === 'download' ? (
-              <RefreshCw className="w-3.5 h-3.5 animate-spin text-blue-600" />
+            {busy === 'create' ? (
+              <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+            ) : target === 'cloud' ? (
+              <Cloud className="w-3.5 h-3.5" />
             ) : (
-              <Download className="w-3.5 h-3.5 text-slate-600" />
+              <Download className="w-3.5 h-3.5" />
             )}
-            <span>ফাইল ডাউনলোড</span>
+            <span>Create Backup</span>
           </button>
-
-          {perm === 'connected' && (
-            <button
-              type="button"
-              onClick={handleManualFolderBackup}
-              disabled={isBusy}
-              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-            >
-              {busyAction === 'manual' || backupState?.isBackingUp ? (
-                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <HardDrive className="w-3.5 h-3.5" />
-              )}
-              <span>
-                {busyAction === 'manual' ? 'সেভ হচ্ছে...' : 'ফোল্ডারে সেভ করুন'}
-              </span>
-            </button>
-          )}
         </div>
       </div>
 
-      {/* Inline Action Feedback */}
-      {(feedback || cfg?.lastBackupError) && (
+      {/* Inline Toast */}
+      {toast && (
         <div
-          className={`px-4 py-3 rounded-xl border text-xs flex items-start gap-2.5 ${
-            feedback?.type === 'error' || (!feedback && cfg?.lastBackupError)
-              ? 'bg-rose-50 border-rose-200 text-rose-800'
-              : feedback?.type === 'success'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-              : 'bg-slate-50 border-slate-200 text-slate-700'
+          className={`px-5 py-2.5 text-xs font-medium flex items-center gap-2 ${
+            toast.type === 'ok'
+              ? 'bg-emerald-50/70 text-emerald-800'
+              : 'bg-rose-50/70 text-rose-800'
           }`}
         >
-          {feedback?.type === 'success' ? (
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+          {toast.type === 'ok' ? (
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
           ) : (
-            <AlertCircle
-              className={`w-4 h-4 shrink-0 mt-0.5 ${
-                feedback?.type === 'error' || (!feedback && cfg?.lastBackupError)
-                  ? 'text-rose-600'
-                  : 'text-slate-500'
-              }`}
-            />
+            <AlertCircle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
           )}
-          <span className="leading-relaxed">
-            {feedback?.message || cfg?.lastBackupError}
-          </span>
+          <span>{toast.text}</span>
         </div>
       )}
 
-      {/* Section 1: File Format Checkboxes (JSON & Excel) */}
-      <div className="pt-5 border-t border-slate-100 space-y-3">
-        <div>
-          <h3 className="text-xs sm:text-sm font-bold text-slate-900">
-            ব্যাকআপ ফাইল টাইপ নির্বাচন করুন
-          </h3>
-          <p className="text-xs text-slate-500 mt-0.5">
-            ডাউনলোড ও ফোল্ডার ব্যাকআপে কোন ফরম্যাটের ফাইল তৈরি হবে তা টিক দিয়ে নির্ধারণ করুন
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <label
-            className={`p-3.5 rounded-xl border transition-colors flex items-start gap-3 cursor-pointer select-none ${
-              activeFormats.json
-                ? 'border-blue-600 bg-blue-50/40'
-                : 'border-slate-200/80 hover:border-slate-300 bg-white'
-            }`}
-          >
-            <input
-              type="checkbox"
-              checked={activeFormats.json}
-              onChange={() => handleToggleFormat('json')}
-              className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer shrink-0"
-            />
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <FileJson className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                <span className="text-xs sm:text-sm font-bold text-slate-900">
-                  JSON ফাইল (.json)
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                দোকানের সম্পূর্ণ কাঠামোগত ডেটা ও অফলাইন কিউ
-              </p>
-            </div>
-          </label>
-
-          <label
-            className={`p-3.5 rounded-xl border transition-colors flex items-start gap-3 cursor-pointer select-none ${
-              activeFormats.excel
-                ? 'border-emerald-600 bg-emerald-50/40'
-                : 'border-slate-200/80 hover:border-slate-300 bg-white'
-            }`}
-          >
-            <input
-              type="checkbox"
-              checked={activeFormats.excel}
-              onChange={() => handleToggleFormat('excel')}
-              className="mt-0.5 h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer shrink-0"
-            />
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                <span className="text-xs sm:text-sm font-bold text-slate-900">
-                  Excel ফাইল (.xlsx)
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                পণ্য, সেলস, বাকি খাতা ও লেজার আলাদা শিটে দেখা যাবে
-              </p>
-            </div>
-          </label>
-        </div>
-      </div>
-
-      {/* Section 2: Selected Folder & Permission Controls */}
-      <div className="pt-5 border-t border-slate-100 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="min-w-0 space-y-1">
-            <span className="text-xs font-semibold text-slate-700 block">
-              নির্বাচিত ব্যাকআপ ফোল্ডার
-            </span>
-            <div className="flex items-center gap-2 flex-wrap">
-              <FolderOpen
-                className={`w-4 h-4 shrink-0 ${
-                  perm === 'connected' ? 'text-blue-600' : 'text-slate-400'
-                }`}
-              />
-              <span className="text-sm font-bold text-slate-900 truncate">
-                {folderName || 'কোনো ফোল্ডার নির্বাচিত নেই'}
-              </span>
-              <span aria-hidden="true" className="text-slate-300">·</span>
-              <span className={`text-xs font-semibold ${statusColorClass}`}>
-                {statusText}
-              </span>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 flex-wrap shrink-0">
-            {perm === 'needs_permission' && (
-              <button
-                type="button"
-                onClick={handleReauthorize}
-                disabled={isBusy}
-                className="px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-50"
-              >
-                <ShieldCheck className="w-3.5 h-3.5" />
-                <span>ফোল্ডার অনুমোদন দিন</span>
-              </button>
-            )}
-
-            {backupState?.supported && perm !== 'iframe_blocked' && (
-              <button
-                type="button"
-                onClick={handlePickFolder}
-                disabled={isBusy}
-                className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-50 ${
-                  perm === 'not_configured'
-                    ? 'bg-slate-900 hover:bg-slate-800 text-white'
-                    : 'bg-white hover:bg-slate-50 border border-slate-200 text-slate-700'
-                }`}
-              >
-                <FolderOpen className="w-3.5 h-3.5" />
-                <span>{folderName ? 'ফোল্ডার পরিবর্তন' : 'ফোল্ডার নির্বাচন করুন'}</span>
-              </button>
-            )}
-
-            {folderName && (
-              <button
-                type="button"
-                onClick={handleDisconnect}
-                disabled={isBusy}
-                className="px-3 py-2 bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-200 text-slate-600 hover:text-rose-600 rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-50"
-                title="ফোল্ডার সংযোগ বিচ্ছিন্ন করুন"
-              >
-                <FolderX className="w-3.5 h-3.5" />
-                <span>বিচ্ছিন্ন</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        {(perm === 'unsupported' || perm === 'iframe_blocked') && (
-          <p className="text-xs text-slate-500 leading-relaxed">
-            {perm === 'iframe_blocked'
-              ? 'এমবেডেড প্রিভিউ ফ্রেমের ভেতর ব্রাউজার সরাসরি কম্পিউটারের ফোল্ডারে অটো-রাইট অনুমোদন দেয় না। মূল ব্রাউজার ট্যাব বা ইনস্টল করা Desktop অ্যাপ থেকে ফোল্ডার সেট করতে পারবেন; তবে এখানেও ওপরে "ফাইল ডাউনলোড" বাটনে ক্লিক করে অফলাইনেই JSON বা Excel ব্যাকআপ ফাইল নামিয়ে নিতে পারবেন।'
-              : 'এই ব্রাউজারে নির্দিষ্ট ফোল্ডারে অটো-রাইট সুবিধা উপলব্ধ নয়। অটো-ফোল্ডার ব্যাকআপের জন্য Chrome বা Edge ব্যবহার করুন, অথবা ওপরের "ফাইল ডাউনলোড" বাটন থেকে JSON/Excel ফাইল ডাউনলোড করুন।'}
-          </p>
-        )}
-
-        {perm === 'needs_permission' && (
-          <p className="text-xs text-amber-700 leading-relaxed">
-            ব্রাউজার নতুন করে খোলার পর নিরাপত্তার জন্য "{folderName}" ফোল্ডারে লেখার অনুমতি একবার পুনরায় নিশ্চিত করতে হয়। ওপরে "ফোল্ডার অনুমোদন দিন" বাটনে ক্লিক করলেই অটো-ব্যাকআপ আবার চালু হয়ে যাবে।
-          </p>
-        )}
-      </div>
-
-      {/* Section 3: Auto-Backup Toggle & Single Daily File Behavior */}
-      <div className="pt-5 border-t border-slate-100 space-y-5">
-        <div className="flex items-center justify-between gap-4">
-          <div className="min-w-0">
-            <h3 className="text-xs sm:text-sm font-bold text-slate-900">
-              অটোমেটিক ব্যাকআপ (দিনে ১টি ফাইল, ভিন্ন দিনে আলাদা ফাইল)
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              সারাদিনের সব বিক্রি, রিফান্ড, পণ্য ও বাকি খাতার পরিবর্তন আজকের একই ফাইলে আপডেট হবে; নতুন দিনে নতুন ফাইল হবে
-            </p>
-          </div>
-
+      {/* Destination Switch & Compact Options */}
+      <div className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="inline-flex items-center p-1 bg-slate-100 rounded-lg self-start">
           <button
             type="button"
-            role="switch"
-            aria-checked={cfg?.autoBackupEnabled ?? true}
-            onClick={() => handleToggleAuto(!(cfg?.autoBackupEnabled ?? true))}
-            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500/30 ${
-              cfg?.autoBackupEnabled ?? true ? 'bg-blue-600' : 'bg-slate-200'
+            onClick={() => setTarget('cloud')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+              target === 'cloud'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <span
-              className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform ${
-                cfg?.autoBackupEnabled ?? true ? 'translate-x-5' : 'translate-x-0'
-              }`}
-            />
+            <Cloud className="w-3.5 h-3.5" />
+            <span>Cloud</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTarget('local')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+              target === 'local'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <HardDrive className="w-3.5 h-3.5" />
+            <span>Local</span>
           </button>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-100 pt-2">
-          <div className="pb-4 md:pb-0 md:pr-6 space-y-1.5">
-            <span className="text-[11px] font-semibold text-slate-500 block">
-              আজকের ব্যাকআপ ফাইলের নাম
-            </span>
-            <div className="space-y-1 text-xs text-slate-700">
-              {jsonFile && (
-                <div className="flex items-center gap-2">
-                  <FileJson className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                  <span className="font-mono tabular-nums truncate">{jsonFile}</span>
-                </div>
-              )}
-              {excelFile && (
-                <div className="flex items-center gap-2">
-                  <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                  <span className="font-mono tabular-nums truncate">{excelFile}</span>
-                </div>
-              )}
-            </div>
-            <p className="text-[11px] text-slate-400">
-              আজকের সব আপডেট এই ফাইলেই সেভ হবে; আগামীকাল নতুন তারিখের ফাইল তৈরি হবে
-            </p>
-          </div>
+        {target === 'local' ? (
+          <div className="flex flex-wrap items-center gap-4 text-xs text-slate-700">
+            <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={activeFormats.json}
+                onChange={() => handleToggleFormat('json')}
+                className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600 cursor-pointer"
+              />
+              <span className="font-medium">JSON</span>
+            </label>
+            <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={activeFormats.excel}
+                onChange={() => handleToggleFormat('excel')}
+                className="h-3.5 w-3.5 rounded border-slate-300 text-emerald-600 cursor-pointer"
+              />
+              <span className="font-medium">Excel</span>
+            </label>
 
-          <div className="pt-4 md:pt-0 md:pl-6 space-y-1.5">
-            <span className="text-[11px] font-semibold text-slate-500 block">
-              বর্তমান ব্যাকআপের অন্তর্ভুক্ত ডেটা
-            </span>
-            <p className="text-xs text-slate-700 font-mono tabular-nums leading-relaxed">
-              পণ্য {products.length} · সেলস {sales.length} · বাকি খাতা {customers.length} · ক্যাটাগরি {categories.length}
-              {pendingOfflineCount > 0 ? ` · অফলাইন কিউ ${pendingOfflineCount}` : ''}
-            </p>
-            <p className="text-[11px] text-slate-400">
-              দোকানের তথ্য, প্রিন্টার ও ভ্যাট সেটিংসসহ পূর্ণাঙ্গ ব্যাকআপ
-            </p>
+            {perm === 'needs_permission' ? (
+              <button
+                type="button"
+                onClick={handleReauth}
+                disabled={Boolean(busy)}
+                className="inline-flex items-center gap-1 text-amber-700 font-semibold hover:underline cursor-pointer whitespace-nowrap"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>Allow Folder</span>
+              </button>
+            ) : localState?.supported && perm !== 'iframe_blocked' ? (
+              <div className="inline-flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handlePickFolder}
+                  disabled={Boolean(busy)}
+                  className="inline-flex items-center gap-1 text-slate-700 font-medium hover:text-blue-600 cursor-pointer whitespace-nowrap"
+                >
+                  <FolderOpen className="w-3.5 h-3.5" />
+                  <span>{localState?.folderName || 'Select Folder'}</span>
+                </button>
+                {localState?.folderName && (
+                  <button
+                    type="button"
+                    onClick={handleDisconnectFolder}
+                    className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                    title="Disconnect"
+                  >
+                    <FolderX className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            ) : null}
+
+            <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+              <span className="text-slate-500">Auto</span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={localState?.config.autoBackupEnabled ?? true}
+                onClick={handleToggleAutoLocal}
+                className={`relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors cursor-pointer ${
+                  localState?.config.autoBackupEnabled ?? true ? 'bg-blue-600' : 'bg-slate-200'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 mt-0.5 rounded-full bg-white shadow-xs transition-transform ${
+                    localState?.config.autoBackupEnabled ?? true ? 'translate-x-4.5' : 'translate-x-0.5'
+                  }`}
+                />
+              </button>
+            </label>
           </div>
-        </div>
+        ) : (
+          <div className="text-xs text-slate-500 font-mono tabular-nums">
+            {isOnline ? `${cloudBackups.filter((b) => b.status === 'success').length} saved` : 'Offline'}
+          </div>
+        )}
       </div>
 
-      {/* Section 4: Recent Backup Activity Log */}
-      <div className="pt-5 border-t border-slate-100 space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <h3 className="text-xs sm:text-sm font-bold text-slate-900">
-            সাম্প্রতিক ব্যাকআপ লগ
-          </h3>
-          <div className="flex items-center gap-2 text-[11px] text-slate-500 font-mono tabular-nums flex-wrap">
-            <span>সর্বশেষ: {formatDateTime(cfg?.lastBackupAt)}</span>
-            {cfg?.lastBackupStats && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span>{formatBytes(cfg.lastBackupStats.fileSizeBytes)}</span>
-              </>
-            )}
-          </div>
+      {/* History */}
+      <div>
+        <div className="px-5 py-3 flex items-center justify-between bg-slate-50/50 border-b border-slate-100">
+          <span className="text-xs font-semibold text-slate-700">History</span>
+          {target === 'cloud' && (
+            <button
+              type="button"
+              onClick={loadCloud}
+              disabled={cloudLoading}
+              className="text-slate-400 hover:text-slate-700 cursor-pointer disabled:opacity-50"
+              title="Refresh"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${cloudLoading ? 'animate-spin' : ''}`} />
+            </button>
+          )}
         </div>
 
-        {!cfg?.recentLogs || cfg.recentLogs.length === 0 ? (
-          <p className="text-xs text-slate-400 py-4">
-            এখনো কোনো লোকাল ব্যাকআপ তৈরি হয়নি। ফাইল টাইপ বেছে নিয়ে "ফাইল ডাউনলোড" করুন অথবা ফোল্ডার নির্বাচন করুন।
-          </p>
+        {target === 'cloud' ? (
+          cloudLoading && cloudBackups.length === 0 ? (
+            <div className="p-5 space-y-3">
+              {[1, 2, 3].map((k) => (
+                <div key={k} className="h-9 bg-slate-100 rounded-md animate-pulse" />
+              ))}
+            </div>
+          ) : cloudBackups.length === 0 ? (
+            <div className="py-10 text-center text-xs text-slate-400">
+              No backups yet
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {cloudBackups.map((b) => (
+                <div
+                  key={b._id}
+                  className="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs hover:bg-slate-50/60 transition-colors"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 font-mono tabular-nums text-slate-900 font-medium">
+                      <span className="truncate">{b.fileName}</span>
+                      <span aria-hidden="true" className="text-slate-300">·</span>
+                      <span className={b.status === 'success' ? 'text-emerald-700' : 'text-rose-600'}>
+                        {b.status === 'success' ? 'Success' : 'Failed'}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-0.5 font-mono tabular-nums flex items-center gap-1.5 flex-wrap">
+                      <span>{formatTime(b.createdAt)}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{b.trigger === 'auto' ? 'Auto' : 'Manual'}</span>
+                      {b.status === 'success' && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>{formatBytes(b.sizeBytes)}</span>
+                        </>
+                      )}
+                      {b.status === 'failed' && b.errorMessage && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="text-rose-600 truncate max-w-[260px]">{b.errorMessage}</span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  {b.status === 'success' && (
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadCloud(b)}
+                        disabled={Boolean(busy)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-slate-700 hover:bg-slate-100 cursor-pointer disabled:opacity-50"
+                        title="Download"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Download</span>
+                      </button>
+                      {canMutate && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setRestoreTarget({ kind: 'cloud', backup: b })}
+                            disabled={Boolean(busy)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-blue-600 hover:bg-blue-50 cursor-pointer disabled:opacity-50"
+                            title="Restore"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>Restore</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteCloud(b)}
+                            disabled={Boolean(busy)}
+                            className="p-1.5 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer disabled:opacity-50"
+                            title="Delete"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )
+        ) : localLogs.length === 0 ? (
+          <div className="py-10 text-center text-xs text-slate-400">
+            No local backups yet
+          </div>
         ) : (
           <div className="divide-y divide-slate-100">
-            {cfg.recentLogs.map((entry) => (
+            {localLogs.map((entry) => (
               <div
                 key={entry.id}
-                className="py-2.5 flex items-center justify-between gap-3 text-xs"
+                className="px-5 py-3 flex items-center justify-between gap-3 text-xs"
               >
                 <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 font-semibold text-slate-800 flex-wrap">
-                    <span>
-                      {entry.trigger === 'auto' ? 'অটোমেটিক ব্যাকআপ' : 'ম্যানুয়াল ব্যাকআপ'}
-                    </span>
-                    <span aria-hidden="true" className="text-slate-300">·</span>
-                    <span className={entry.mode === 'folder' ? 'text-emerald-700' : 'text-blue-600'}>
-                      {entry.mode === 'folder' ? 'ফোল্ডারে সেভ' : 'ডাউনলোড'}
-                    </span>
-                    {entry.offlineMode && (
-                      <>
-                        <span aria-hidden="true" className="text-slate-300">·</span>
-                        <span className="text-amber-700">অফলাইন</span>
-                      </>
-                    )}
-                  </div>
-                  <p className="text-[11px] text-slate-400 font-mono tabular-nums truncate mt-0.5">
+                  <div className="font-mono tabular-nums text-slate-900 font-medium truncate">
                     {entry.files.join(', ')}
-                  </p>
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-0.5 font-mono tabular-nums">
+                    {formatTime(entry.at)} · {entry.trigger === 'auto' ? 'Auto' : 'Manual'} · {entry.mode === 'folder' ? 'Folder' : 'Download'}
+                  </div>
                 </div>
-
-                <div className="text-right shrink-0 font-mono tabular-nums">
-                  <span className="text-slate-700 font-semibold block">
-                    {formatBytes(entry.sizeBytes)}
-                  </span>
-                  <span className="text-[11px] text-slate-400">
-                    {formatDateTime(entry.at)}
-                  </span>
-                </div>
+                <span className="font-mono tabular-nums text-slate-700 shrink-0">
+                  {formatBytes(entry.sizeBytes)}
+                </span>
               </div>
             ))}
           </div>
         )}
       </div>
+
+      {/* Restore Confirmation Modal */}
+      {restoreTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[1px] flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-sm p-5 space-y-4 shadow-lg">
+            <div className="flex items-start justify-between gap-3">
+              <h3 className="text-sm font-bold text-slate-900">Restore Backup?</h3>
+              <button
+                type="button"
+                onClick={() => setRestoreTarget(null)}
+                disabled={busy === 'restore'}
+                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="text-xs text-slate-600 space-y-1.5">
+              <p className="font-mono tabular-nums text-slate-900 truncate">
+                {restoreTarget.kind === 'cloud'
+                  ? restoreTarget.backup.fileName
+                  : restoreTarget.fileName}
+              </p>
+              <p className="font-mono tabular-nums text-[11px] text-slate-500">
+                {restoreTarget.kind === 'cloud'
+                  ? `${restoreTarget.backup.counts?.products ?? 0} পণ্য · ${restoreTarget.backup.counts?.sales ?? 0} সেলস · ${restoreTarget.backup.counts?.customers ?? 0} বাকি`
+                  : `${restoreTarget.counts.products} পণ্য · ${restoreTarget.counts.sales} সেলস · ${restoreTarget.counts.customers} বাকি`}
+              </p>
+              <p className="text-rose-600 pt-1">
+                বর্তমান ডেটা এই ব্যাকআপ দিয়ে প্রতিস্থাপন হবে।
+              </p>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setRestoreTarget(null)}
+                disabled={busy === 'restore'}
+                className="px-3.5 py-2 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmRestore}
+                disabled={busy === 'restore'}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {busy === 'restore' && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                <span>Confirm Restore</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

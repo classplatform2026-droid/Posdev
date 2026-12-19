@@ -13,6 +13,7 @@ import { AdminSupportScreen } from './screens/AdminSupportScreen';
 import { AdminSettingsScreen } from './screens/AdminSettingsScreen';
 import { AdminRequestsScreen } from './screens/AdminRequestsScreen';
 import { AdminAnalyticsScreen } from './screens/AdminAnalyticsScreen';
+import { AdminBackupsScreen } from './screens/AdminBackupsScreen';
 import {
   parseRoute,
   getAdminPath,
@@ -58,6 +59,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
   const [openTicketsCount, setOpenTicketsCount] = useState(0);
   const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
   const [renewalAlertsCount, setRenewalAlertsCount] = useState(0);
+  const [failedBackupsCount, setFailedBackupsCount] = useState(0);
   const [shopsHealthFilter, setShopsHealthFilter] = useState<string>('all');
   const [shopsStatusFilter, setShopsStatusFilter] = useState<string>('all');
   const [selectedRequestId, setSelectedRequestId] = useState<string | null>(() =>
@@ -112,13 +114,30 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
 
   const refreshAdminAlerts = useCallback(async () => {
     try {
-      const [metricsRes, supportRes] = await Promise.all([
+      const [metricsRes, supportRes, backupsRes] = await Promise.all([
         api.getAdminMetrics().catch(() => null),
         api.getAdminSupport().catch(() => null),
+        api.getAdminBackups({ status: 'failed', limit: 15 }).catch(() => null),
       ]);
-      if (!metricsRes && !supportRes) return;
+      if (!metricsRes && !supportRes && !backupsRes) return;
 
       const notifs: AdminNotification[] = [];
+      const failedBackupAlerts: any[] = backupsRes?.failedAlerts || [];
+      setFailedBackupsCount(backupsRes?.summary?.failedCount ?? failedBackupAlerts.length);
+      failedBackupAlerts.forEach((b: any) => {
+        notifs.push({
+          id: `bkp-fail-${b._id}`,
+          title: `Backup Failed: ${b.storeName || 'Shop'}`,
+          message: b.errorMessage || 'Backup failed.',
+          type: 'backup',
+          time: 'Failed',
+          actionLabel: 'Open Backups',
+          onAction: () => {
+            setCurrentTabState('backups');
+            navigateToUrl(getAdminPath('backups'));
+          },
+        });
+      });
       const pendingList = metricsRes?.pendingPayments || [];
       setPendingPaymentsCount(metricsRes?.stats?.pendingPayments ?? pendingList.length);
 
@@ -211,6 +230,11 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
     const unsubStoreUpdated = subscribeToRealtimeEvent('STORE_UPDATED', handleRealtimeRefresh);
     const unsubReqCreated = subscribeToRealtimeEvent('ACCOUNT_REQUEST_CREATED', handleRealtimeRefresh);
     const unsubReqUpdated = subscribeToRealtimeEvent('ACCOUNT_REQUEST_UPDATED', handleRealtimeRefresh);
+    const unsubBackupUpdated = subscribeToRealtimeEvent('BACKUP_UPDATED', handleRealtimeRefresh);
+    const unsubBackupFailed = subscribeToRealtimeEvent('BACKUP_FAILED', (payload: any) => {
+      handleRealtimeRefresh();
+      showToast(`Backup failed: ${payload?.storeName || 'Shop'}`, 'danger');
+    });
 
     const handleFocus = () => {
       refreshAdminAlerts();
@@ -242,6 +266,8 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
       unsubStoreUpdated();
       unsubReqCreated();
       unsubReqUpdated();
+      unsubBackupUpdated();
+      unsubBackupFailed();
     };
   }, [refreshAdminAlerts]);
 
@@ -302,6 +328,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
         pendingPaymentsCount={pendingPaymentsCount}
         pendingRequestsCount={pendingRequestsCount}
         renewalAlertsCount={renewalAlertsCount}
+        failedBackupsCount={failedBackupsCount}
         onLogout={logoutUser}
         onSwitchToOwnerPos={onSwitchToOwnerPos}
       />
@@ -333,6 +360,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
               onNavigateToRequests={() => handleNavigateToRequests(undefined, 'requests')}
               onNavigateToVisitors={() => handleNavigateToRequests(undefined, 'visitors')}
               onNavigateToAnalytics={() => handleSelectTab('analytics')}
+              onNavigateToBackups={() => handleSelectTab('backups')}
               onReviewPayment={(payment) => handleNavigateToBilling('payments', payment)}
               onAddPayment={() => handleNavigateToBilling('payments', undefined, true)}
               onSendBroadcast={() => handleNavigateToSupport(true)}
@@ -396,6 +424,14 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ onSwitchToOwnerPos }) 
               onClearAddModal={() => setOpenPaymentAddModal(false)}
               onClearReviewPayment={() => setSelectedPaymentForReview(null)}
               onNavigateToShop={(shopId) => handleNavigateToShops(shopId)}
+              onShowToast={showToast}
+              onAlertsChanged={refreshAdminAlerts}
+            />
+          )}
+
+          {currentTab === 'backups' && (
+            <AdminBackupsScreen
+              searchQuery={headerSearch}
               onShowToast={showToast}
               onAlertsChanged={refreshAdminAlerts}
             />

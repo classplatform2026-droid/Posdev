@@ -15,6 +15,7 @@ import { publicRouter } from './server/routes/publicRoutes.ts';
 import { runSubscriptionMigrations } from './server/migrations.ts';
 import { processAllExpiredSubscriptions } from './server/services/subscriptionService.ts';
 import { runRetentionSweep, purgeRetentionLogsOlderThanDays } from './server/services/retentionService.ts';
+import { runAutoBackupSweep } from './server/services/backupService.ts';
 
 import { isAllowedOrigin } from './server/corsConfig.ts';
 
@@ -172,6 +173,23 @@ async function startServer() {
         console.warn('[RetentionCron] Scheduled retention sweep error:', err);
       }
     }, RETENTION_CRON_INTERVAL_MS);
+
+    // Scheduled Auto Backup Check (evaluates every 30 minutes based on admin intervalHours)
+    const BACKUP_CHECK_MS = 30 * 60 * 1000;
+    setTimeout(async () => {
+      try {
+        await runAutoBackupSweep(false);
+      } catch (err) {
+        console.warn('[BackupCron] Initial backup sweep warning:', err);
+      }
+    }, 90000);
+    setInterval(async () => {
+      try {
+        await runAutoBackupSweep(false);
+      } catch (err) {
+        console.warn('[BackupCron] Scheduled backup sweep error:', err);
+      }
+    }, BACKUP_CHECK_MS);
   });
 
   const handleExit = () => {

@@ -4,6 +4,7 @@ export type AdminTab =
   | 'requests'
   | 'shops'
   | 'billing'
+  | 'backups'
   | 'support'
   | 'settings';
 

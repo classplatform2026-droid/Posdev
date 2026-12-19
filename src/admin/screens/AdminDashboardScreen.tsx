@@ -14,6 +14,7 @@ import {
   CalendarPlus,
   MessageCircle,
   BarChart3,
+  Database,
 } from 'lucide-react';
 import { api, invalidateClientCache } from '../../services/api';
 import { subscribeToRealtimeEvent } from '../../services/socket';
@@ -27,6 +28,7 @@ interface AdminDashboardScreenProps {
   onNavigateToRequests?: () => void;
   onNavigateToVisitors?: () => void;
   onNavigateToAnalytics?: () => void;
+  onNavigateToBackups?: () => void;
   onReviewPayment?: (payment: any) => void;
   onAddPayment?: () => void;
   onSendBroadcast?: () => void;
@@ -43,6 +45,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
   onNavigateToRequests,
   onNavigateToVisitors,
   onNavigateToAnalytics,
+  onNavigateToBackups,
   onReviewPayment,
   onAddPayment,
   onSendBroadcast,
@@ -214,6 +217,17 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
             >
               <BarChart3 className="w-3.5 h-3.5 text-blue-600" />
               <span>Analytics</span>
+            </button>
+          )}
+
+          {onNavigateToBackups && (
+            <button
+              type="button"
+              onClick={onNavigateToBackups}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200/80 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Database className="w-3.5 h-3.5 text-slate-600" />
+              <span>Backups</span>
             </button>
           )}
 

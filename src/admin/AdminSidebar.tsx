@@ -9,6 +9,7 @@ import {
   ShoppingBag,
   UserPlus,
   BarChart3,
+  Database,
 } from 'lucide-react';
 import { AdminTab } from './types';
 import { ShopMasterLogo } from '../components/ShopMasterLogo';
@@ -22,6 +23,7 @@ interface AdminSidebarProps {
   pendingPaymentsCount?: number;
   pendingRequestsCount?: number;
   renewalAlertsCount?: number;
+  failedBackupsCount?: number;
   onLogout: () => void;
   onSwitchToOwnerPos?: () => void;
 }
@@ -35,6 +37,7 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
   pendingPaymentsCount = 0,
   pendingRequestsCount = 0,
   renewalAlertsCount = 0,
+  failedBackupsCount = 0,
   onLogout,
   onSwitchToOwnerPos,
 }) => {
@@ -50,6 +53,7 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
     { id: 'requests', label: 'Requests', icon: UserPlus, count: pendingRequestsCount },
     { id: 'shops', label: 'Shops', icon: Store, count: renewalAlertsCount, warn: renewalAlertsCount > 0 },
     { id: 'billing', label: 'Billing', icon: CreditCard, count: pendingPaymentsCount },
+    { id: 'backups', label: 'Backups', icon: Database, count: failedBackupsCount, warn: failedBackupsCount > 0 },
     { id: 'support', label: 'Support', icon: Headphones, count: openTicketsCount },
     { id: 'settings', label: 'Settings', icon: Settings },
   ];

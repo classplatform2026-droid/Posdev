@@ -18,6 +18,15 @@ import { authenticateToken, requireAdmin, type AuthRequest, generateToken } from
 import { emitTicketUpdated, emitStoreUpdated, emitFeaturesUpdated, emitAdminNotice, emitUserUpdated, emitToAdmin } from '../socket.ts';
 import { cache } from '../cache.ts';
 import { getAdminAnalytics, type AnalyticsSalesRange } from '../services/adminAnalyticsService.ts';
+import {
+  getAdminBackupsOverview,
+  createShopBackup,
+  createBackupsForAllShops,
+  updateBackupSettings,
+  getBackupWithSnapshot,
+  restoreShopFromSnapshot,
+  deleteBackup,
+} from '../services/backupService.ts';
 
 export const adminRouter = Router();
 
@@ -2507,5 +2516,151 @@ adminRouter.delete('/visitors', async (req: AuthRequest, res: Response) => {
   }
 });
 
+function sanitizeBackupDownloadName(name: string): string {
+  const cleaned = String(name || 'backup.json')
+    .replace(/[^a-zA-Z0-9._-]/g, '_')
+    .slice(0, 80);
+  return cleaned.endsWith('.json') ? cleaned : `${cleaned}.json`;
+}
 
+// GET /api/admin/backups - Overview of all shops' backup status, settings, failed alerts, and logs
+adminRouter.get('/backups', async (req: AuthRequest, res: Response) => {
+  try {
+    const storeId = typeof req.query.storeId === 'string' ? req.query.storeId.trim() : undefined;
+    const rawStatus = typeof req.query.status === 'string' ? req.query.status.trim() : 'all';
+    const status = rawStatus === 'success' || rawStatus === 'failed' ? rawStatus : 'all';
+    const rawTrigger = typeof req.query.trigger === 'string' ? req.query.trigger.trim() : 'all';
+    const trigger = rawTrigger === 'manual' || rawTrigger === 'auto' ? rawTrigger : 'all';
+    const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 100));
 
+    const overview = await getAdminBackupsOverview({ storeId, status, trigger, limit });
+    return res.json(overview);
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Failed to load backup overview.' });
+  }
+});
+
+// POST /api/admin/backups/run - Run backup for one shop or all shops
+adminRouter.post('/backups/run', async (req: AuthRequest, res: Response) => {
+  try {
+    const runAll = Boolean(req.body?.all);
+    const storeId = typeof req.body?.storeId === 'string' ? req.body.storeId.trim() : '';
+
+    if (runAll) {
+      const summary = await createBackupsForAllShops({
+        trigger: 'manual',
+        source: 'admin',
+        createdById: req.user?._id || 'admin',
+        createdByName: req.user?.name || 'Admin',
+        respectAutoToggle: false,
+      });
+      return res.json({ success: true, mode: 'all', summary });
+    }
+
+    if (!storeId || storeId.includes('$')) {
+      return res.status(400).json({ error: 'Valid storeId is required.' });
+    }
+
+    const result = await createShopBackup(storeId, {
+      trigger: 'manual',
+      source: 'admin',
+      createdById: req.user?._id || 'admin',
+      createdByName: req.user?.name || 'Admin',
+    });
+
+    if (!result.ok) {
+      return res.status(500).json({ success: false, error: result.error || 'Backup failed.', backup: result.backup });
+    }
+
+    return res.status(201).json({ success: true, mode: 'single', backup: result.backup });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Failed to run backup.' });
+  }
+});
+
+// PUT /api/admin/backups/settings - Update global or per-shop auto backup settings
+adminRouter.put('/backups/settings', async (req: AuthRequest, res: Response) => {
+  try {
+    const {
+      globalAutoBackupEnabled,
+      intervalHours,
+      retentionCountPerShop,
+      storeId,
+      storeAutoBackupEnabled,
+    } = req.body || {};
+
+    const settings = await updateBackupSettings({
+      globalAutoBackupEnabled:
+        typeof globalAutoBackupEnabled === 'boolean' ? globalAutoBackupEnabled : undefined,
+      intervalHours: intervalHours !== undefined ? Number(intervalHours) : undefined,
+      retentionCountPerShop:
+        retentionCountPerShop !== undefined ? Number(retentionCountPerShop) : undefined,
+      storeId: typeof storeId === 'string' ? storeId : undefined,
+      storeAutoBackupEnabled:
+        typeof storeAutoBackupEnabled === 'boolean' ? storeAutoBackupEnabled : undefined,
+    });
+
+    return res.json({ success: true, settings });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Failed to update backup settings.' });
+  }
+});
+
+// GET /api/admin/backups/:backupId/download - Download any shop's backup JSON
+adminRouter.get('/backups/:backupId/download', async (req: AuthRequest, res: Response) => {
+  try {
+    const backupId = typeof req.params.backupId === 'string' ? req.params.backupId.trim() : '';
+    if (!backupId || backupId.includes('$')) {
+      return res.status(400).json({ error: 'Invalid backup ID.' });
+    }
+    const doc = await getBackupWithSnapshot(backupId);
+    if (!doc || !doc.snapshot) {
+      return res.status(404).json({ error: 'Backup not found.' });
+    }
+    const safeName = sanitizeBackupDownloadName(doc.fileName);
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+    return res.send(JSON.stringify(doc.snapshot, null, 2));
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Failed to download backup.' });
+  }
+});
+
+// POST /api/admin/backups/:backupId/restore - Restore any shop from a saved snapshot
+adminRouter.post('/backups/:backupId/restore', async (req: AuthRequest, res: Response) => {
+  try {
+    const backupId = typeof req.params.backupId === 'string' ? req.params.backupId.trim() : '';
+    if (!backupId || backupId.includes('$')) {
+      return res.status(400).json({ error: 'Invalid backup ID.' });
+    }
+    const doc = await getBackupWithSnapshot(backupId);
+    if (!doc || !doc.snapshot) {
+      return res.status(404).json({ error: 'Backup not found.' });
+    }
+    const result = await restoreShopFromSnapshot(doc.storeId, doc.snapshot, {
+      userId: req.user?._id || 'admin',
+      userName: req.user?.name || 'Admin',
+      role: req.user?.role || 'Admin',
+    });
+    return res.json(result);
+  } catch (err: any) {
+    return res.status(400).json({ error: err?.message || 'Failed to restore backup.' });
+  }
+});
+
+// DELETE /api/admin/backups/:backupId - Delete a backup record
+adminRouter.delete('/backups/:backupId', async (req: AuthRequest, res: Response) => {
+  try {
+    const backupId = typeof req.params.backupId === 'string' ? req.params.backupId.trim() : '';
+    if (!backupId || backupId.includes('$')) {
+      return res.status(400).json({ error: 'Invalid backup ID.' });
+    }
+    const deleted = await deleteBackup(backupId);
+    if (!deleted) {
+      return res.status(404).json({ error: 'Backup not found.' });
+    }
+    return res.json({ success: true });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Failed to delete backup.' });
+  }
+});

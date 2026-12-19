@@ -35,6 +35,14 @@ import {
   closePairingSession,
 } from '../services/scannerBridgeService.ts';
 import { getSafeAppBaseUrl } from '../corsConfig.ts';
+import {
+  createShopBackup,
+  listBackups,
+  getBackupWithSnapshot,
+  restoreShopFromSnapshot,
+  deleteBackup,
+  getBackupSettings,
+} from '../services/backupService.ts';
 
 export const posRouter = Router();
 
@@ -1994,3 +2002,164 @@ posRouter.delete('/scanner/pairing/:pairId', authenticateToken as any, async (re
     return res.status(500).json({ error: err.message || 'Failed to disconnect scanner pairing.' });
   }
 });
+
+function sanitizeDownloadFilename(name: string): string {
+  const cleaned = String(name || 'backup.json')
+    .replace(/[^a-zA-Z0-9._-]/g, '_')
+    .slice(0, 80);
+  return cleaned.endsWith('.json') ? cleaned : `${cleaned}.json`;
+}
+
+// GET /api/backups - List store owner's backup history
+posRouter.get(
+  '/backups',
+  authenticateToken as any,
+  requireRole(['SuperAdmin', 'Admin', 'Owner', 'Manager']) as any,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const storeId = await resolveStoreId(req);
+      if (!storeId) return res.status(400).json({ error: 'Valid store context is required.' });
+      const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 30));
+      const [backups, settings] = await Promise.all([
+        listBackups({ storeId, limit }),
+        getBackupSettings(),
+      ]);
+      const autoBackupEnabled =
+        settings.globalAutoBackupEnabled && !(settings.disabledStoreIds || []).includes(storeId);
+      return res.json({
+        success: true,
+        autoBackupEnabled,
+        backups,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Failed to load backups.' });
+    }
+  }
+);
+
+// POST /api/backups - Create a manual server snapshot for caller's store
+posRouter.post(
+  '/backups',
+  authenticateToken as any,
+  requireRole(['SuperAdmin', 'Admin', 'Owner', 'Manager']) as any,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const storeId = await resolveStoreId(req);
+      if (!storeId) return res.status(400).json({ error: 'Valid store context is required.' });
+      const isPlatformAdmin = req.user?.role === 'SuperAdmin' || req.user?.role === 'Admin';
+      const result = await createShopBackup(storeId, {
+        trigger: 'manual',
+        source: isPlatformAdmin ? 'admin' : 'owner',
+        createdById: req.user?._id || 'owner',
+        createdByName: req.user?.name || 'Owner',
+      });
+      if (!result.ok) {
+        return res.status(500).json({ success: false, error: result.error || 'Backup failed.', backup: result.backup });
+      }
+      return res.status(201).json({ success: true, backup: result.backup });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Failed to create backup.' });
+    }
+  }
+);
+
+// GET /api/backups/:backupId/download - Download caller's own backup JSON
+posRouter.get(
+  '/backups/:backupId/download',
+  authenticateToken as any,
+  requireRole(['SuperAdmin', 'Admin', 'Owner', 'Manager']) as any,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const storeId = await resolveStoreId(req);
+      if (!storeId) return res.status(400).json({ error: 'Valid store context is required.' });
+      const backupId = typeof req.params.backupId === 'string' ? req.params.backupId.trim() : '';
+      if (!backupId || backupId.includes('$')) {
+        return res.status(400).json({ error: 'Invalid backup ID.' });
+      }
+      const doc = await getBackupWithSnapshot(backupId, storeId);
+      if (!doc || !doc.snapshot) {
+        return res.status(404).json({ error: 'Backup not found.' });
+      }
+      const safeName = sanitizeDownloadFilename(doc.fileName);
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+      return res.send(JSON.stringify(doc.snapshot, null, 2));
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Failed to download backup.' });
+    }
+  }
+);
+
+// POST /api/backups/:backupId/restore - Restore caller's store from saved snapshot
+posRouter.post(
+  '/backups/:backupId/restore',
+  authenticateToken as any,
+  requireRole(['SuperAdmin', 'Admin', 'Owner']) as any,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const storeId = await resolveStoreId(req);
+      if (!storeId) return res.status(400).json({ error: 'Valid store context is required.' });
+      const backupId = typeof req.params.backupId === 'string' ? req.params.backupId.trim() : '';
+      if (!backupId || backupId.includes('$')) {
+        return res.status(400).json({ error: 'Invalid backup ID.' });
+      }
+      const doc = await getBackupWithSnapshot(backupId, storeId);
+      if (!doc || !doc.snapshot) {
+        return res.status(404).json({ error: 'Backup not found.' });
+      }
+      const result = await restoreShopFromSnapshot(storeId, doc.snapshot, {
+        userId: req.user?._id || 'owner',
+        userName: req.user?.name || 'Owner',
+        role: req.user?.role || 'Owner',
+      });
+      return res.json(result);
+    } catch (err: any) {
+      return res.status(400).json({ error: err?.message || 'Failed to restore backup.' });
+    }
+  }
+);
+
+// POST /api/backups/restore-file - Restore caller's store from uploaded JSON snapshot
+posRouter.post(
+  '/backups/restore-file',
+  authenticateToken as any,
+  requireRole(['SuperAdmin', 'Admin', 'Owner']) as any,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const storeId = await resolveStoreId(req);
+      if (!storeId) return res.status(400).json({ error: 'Valid store context is required.' });
+      const snapshotPayload = req.body?.snapshot ?? req.body;
+      const result = await restoreShopFromSnapshot(storeId, snapshotPayload, {
+        userId: req.user?._id || 'owner',
+        userName: req.user?.name || 'Owner',
+        role: req.user?.role || 'Owner',
+      });
+      return res.json(result);
+    } catch (err: any) {
+      return res.status(400).json({ error: err?.message || 'Failed to restore backup file.' });
+    }
+  }
+);
+
+// DELETE /api/backups/:backupId - Delete caller's own backup entry
+posRouter.delete(
+  '/backups/:backupId',
+  authenticateToken as any,
+  requireRole(['SuperAdmin', 'Admin', 'Owner']) as any,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const storeId = await resolveStoreId(req);
+      if (!storeId) return res.status(400).json({ error: 'Valid store context is required.' });
+      const backupId = typeof req.params.backupId === 'string' ? req.params.backupId.trim() : '';
+      if (!backupId || backupId.includes('$')) {
+        return res.status(400).json({ error: 'Invalid backup ID.' });
+      }
+      const deleted = await deleteBackup(backupId, storeId);
+      if (!deleted) return res.status(404).json({ error: 'Backup not found.' });
+      return res.json({ success: true });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Failed to delete backup.' });
+    }
+  }
+);
+

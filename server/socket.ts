@@ -534,4 +534,16 @@ export function emitScannerDeviceDisconnected(
   }
 }
 
+export function emitBackupUpdated(storeId: string, payload: any) {
+  if (storeId && storeId !== 'unknown') {
+    emitToStore(storeId, 'BACKUP_UPDATED', { storeId, ...payload });
+  }
+  emitToAdmin('BACKUP_UPDATED', { storeId, ...payload });
+}
 
+export function emitBackupFailed(storeId: string, payload: any) {
+  if (storeId && storeId !== 'unknown') {
+    emitToStore(storeId, 'BACKUP_FAILED', { storeId, ...payload });
+  }
+  emitToAdmin('BACKUP_FAILED', { storeId, ...payload });
+}

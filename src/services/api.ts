@@ -1825,4 +1825,115 @@ export const api = {
       },
     }).catch(() => {});
   },
+
+  // Owner Backup & Restore APIs
+  async getBackups(limit = 30) {
+    return request<{ success: boolean; autoBackupEnabled: boolean; backups: any[] }>(
+      `/api/backups?limit=${encodeURIComponent(String(limit))}`,
+      {},
+      10000
+    );
+  },
+
+  async createBackup() {
+    invalidateClientCache('/api/backups');
+    return request<{ success: boolean; backup: any; error?: string }>('/api/backups', {
+      method: 'POST',
+    });
+  },
+
+  async downloadBackupBlob(backupId: string, adminMode = false): Promise<{ blob: Blob; fileName: string }> {
+    const token = getStoredToken();
+    const path = adminMode
+      ? `/api/admin/backups/${encodeURIComponent(backupId)}/download`
+      : `/api/backups/${encodeURIComponent(backupId)}/download`;
+    const res = await fetch(resolveApiUrl(path), {
+      method: 'GET',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || 'Download failed.');
+    }
+    const cd = res.headers.get('Content-Disposition') || '';
+    const match = cd.match(/filename="([^"]+)"/i);
+    const fileName = match?.[1] || `shoppos-backup-${backupId}.json`;
+    const blob = await res.blob();
+    return { blob, fileName };
+  },
+
+  async restoreBackup(backupId: string) {
+    invalidateClientCache();
+    return request<{ ok: boolean; counts: any; safetyBackupId?: string }>(
+      `/api/backups/${encodeURIComponent(backupId)}/restore`,
+      { method: 'POST' }
+    );
+  },
+
+  async restoreBackupFromFile(snapshot: any) {
+    invalidateClientCache();
+    return request<{ ok: boolean; counts: any; safetyBackupId?: string }>(
+      '/api/backups/restore-file',
+      {
+        method: 'POST',
+        body: JSON.stringify({ snapshot }),
+      }
+    );
+  },
+
+  async deleteBackup(backupId: string) {
+    invalidateClientCache('/api/backups');
+    return request<{ success: boolean }>(`/api/backups/${encodeURIComponent(backupId)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  // Admin Backup Console APIs
+  async getAdminBackups(params?: { storeId?: string; status?: 'all' | 'success' | 'failed'; trigger?: 'all' | 'manual' | 'auto'; limit?: number }) {
+    const q = new URLSearchParams();
+    if (params?.storeId && params.storeId !== 'all') q.set('storeId', params.storeId);
+    if (params?.status && params.status !== 'all') q.set('status', params.status);
+    if (params?.trigger && params.trigger !== 'all') q.set('trigger', params.trigger);
+    if (params?.limit) q.set('limit', String(params.limit));
+    const qs = q.toString();
+    return request<any>(`/api/admin/backups${qs ? `?${qs}` : ''}`, {}, 10000);
+  },
+
+  async adminRunBackup(payload: { storeId?: string; all?: boolean }) {
+    invalidateClientCache('/api/admin/backups');
+    return request<any>('/api/admin/backups/run', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async adminUpdateBackupSettings(payload: {
+    globalAutoBackupEnabled?: boolean;
+    intervalHours?: number;
+    retentionCountPerShop?: number;
+    storeId?: string;
+    storeAutoBackupEnabled?: boolean;
+  }) {
+    invalidateClientCache('/api/admin/backups');
+    return request<any>('/api/admin/backups/settings', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async adminRestoreBackup(backupId: string) {
+    invalidateClientCache();
+    return request<{ ok: boolean; counts: any; safetyBackupId?: string }>(
+      `/api/admin/backups/${encodeURIComponent(backupId)}/restore`,
+      { method: 'POST' }
+    );
+  },
+
+  async adminDeleteBackup(backupId: string) {
+    invalidateClientCache('/api/admin/backups');
+    return request<{ success: boolean }>(`/api/admin/backups/${encodeURIComponent(backupId)}`, {
+      method: 'DELETE',
+    });
+  },
 };
+

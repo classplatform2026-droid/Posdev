@@ -594,7 +594,7 @@ export const SettingsScreen: React.FC = () => {
   const tabs = [
     { id: 'profile' as const, label: 'প্রোফাইল', icon: User },
     { id: 'store' as const, label: 'দোকান ও প্রিন্টার', icon: Store },
-    { id: 'backup' as const, label: 'ব্যাকআপ', icon: HardDrive },
+    { id: 'backup' as const, label: 'Backup & Restore', icon: HardDrive },
     {
       id: 'support' as const,
       label: 'সাপোর্ট',

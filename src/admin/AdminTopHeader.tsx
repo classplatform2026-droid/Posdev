@@ -18,7 +18,7 @@ export interface AdminNotification {
   id: string;
   title: string;
   message: string;
-  type: 'payment' | 'subscription' | 'support' | 'shop' | 'request';
+  type: 'payment' | 'subscription' | 'support' | 'shop' | 'request' | 'backup';
   time: string;
   actionLabel?: string;
   onAction?: () => void;
@@ -208,7 +208,7 @@ export const AdminTopHeader: React.FC<AdminTopHeaderProps> = ({
                         <div className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 relative ${
                           n.type === 'payment'
                             ? 'bg-amber-50 text-amber-600'
-                            : n.type === 'subscription'
+                            : n.type === 'subscription' || n.type === 'backup'
                             ? 'bg-rose-50 text-rose-600'
                             : n.type === 'request'
                             ? 'bg-emerald-50 text-emerald-600'
@@ -216,7 +216,7 @@ export const AdminTopHeader: React.FC<AdminTopHeaderProps> = ({
                         }`}>
                           {n.type === 'payment' ? (
                             <CreditCard className="w-3.5 h-3.5" />
-                          ) : n.type === 'subscription' ? (
+                          ) : n.type === 'subscription' || n.type === 'backup' ? (
                             <AlertTriangle className="w-3.5 h-3.5" />
                           ) : n.type === 'request' ? (
                             <UserPlus className="w-3.5 h-3.5" />

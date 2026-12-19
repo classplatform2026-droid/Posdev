@@ -37,6 +37,7 @@ export const ADMIN_TAB_PATHS: Record<AdminTab, string> = {
   requests: '/admin/requests',
   shops: '/admin/shops',
   billing: '/admin/billing',
+  backups: '/admin/backups',
   support: '/admin/support',
   settings: '/admin/settings',
 };
@@ -55,7 +56,7 @@ const STORE_SCREEN_TITLES: Record<ScreenType, string> = {
 const SETTINGS_TAB_TITLES: Record<SettingsSubTab, string> = {
   profile: 'প্রোফাইল সেটিংস | ShopPOS',
   store: 'দোকান সেটিংস | ShopPOS',
-  backup: 'লোকাল ব্যাকআপ | ShopPOS',
+  backup: 'Backup & Restore | ShopPOS',
   support: 'সাপোর্ট ও নোটিশ | ShopPOS',
 };
 
@@ -65,6 +66,7 @@ const ADMIN_TAB_TITLES: Record<AdminTab, string> = {
   requests: 'Account Requests | ShopPOS Console',
   shops: 'Shops Management | ShopPOS Console',
   billing: 'Billing & Payments | ShopPOS Console',
+  backups: 'Backups & Logs | ShopPOS Console',
   support: 'Support Helpdesk | ShopPOS Console',
   settings: 'Platform Settings | ShopPOS Console',
 };
@@ -147,6 +149,8 @@ export function parseRoute(
       result.adminTab = 'billing';
       result.adminBillingTab =
         subPart === 'plans' || params.get('tab') === 'plans' ? 'plans' : 'payments';
+    } else if (tabPart === 'backups') {
+      result.adminTab = 'backups';
     } else if (tabPart === 'support') {
       result.adminTab = 'support';
       result.adminItemId = params.get('ticket') || rawSubPart || null;
