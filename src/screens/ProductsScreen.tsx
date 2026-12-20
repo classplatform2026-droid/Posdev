@@ -1098,83 +1098,71 @@ export const ProductsScreen: React.FC = () => {
 
       {/* DOUBLE CHECK CATEGORY DELETION MODAL */}
       {categoryToDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-white rounded-3xl p-6 shadow-2xl border border-rose-100 w-full max-w-md space-y-4">
-            <div className="flex items-center gap-3 pb-3 border-b border-slate-100">
-              <div className="w-10 h-10 rounded-2xl bg-rose-50 border border-rose-200/80 flex items-center justify-center text-rose-600 shrink-0">
-                <ShieldAlert className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="font-bold text-slate-900 text-sm sm:text-base">
-                  Double Check: Delete Category?
-                </h3>
-                <p className="text-xs text-slate-400">
-                  ক্যাটাগরি ডিলিট করার ডাবল-চেক নিশ্চিতকরণ
-                </p>
-              </div>
-            </div>
-
-            {/* Category Details */}
-            <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200/80 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs text-slate-500">Category Name:</span>
-                <span className="text-xs font-bold text-slate-900 px-2 py-0.5 bg-white border border-slate-200 rounded-md">
-                  {categoryToDelete}
-                </span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-xs text-slate-500">Associated Products:</span>
-                <span className="text-xs font-mono font-bold text-blue-600">
-                  {linkedProductsForCategoryToDelete} items
-                </span>
-              </div>
-            </div>
-
-            {linkedProductsForCategoryToDelete > 0 && (
-              <div className="p-3 bg-amber-50 border border-amber-200 rounded-2xl text-xs text-amber-800 space-y-1">
-                <p className="font-bold flex items-center gap-1.5 text-amber-900">
-                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                  <span>সতর্কতা (Warning):</span>
-                </p>
-                <p className="text-[11px] leading-relaxed">
-                  এই ক্যাটাগরিতে বর্তমানে {linkedProductsForCategoryToDelete}টি প্রোডাক্ট রয়েছে। ক্যাটাগরি ডিলিট করলে পণ্যগুলো অক্ষত থাকবে তবে এই ক্যাটাগরি তালিকা থেকে অপসারিত হবে।
-                </p>
-              </div>
-            )}
-
-            {/* Double Check Safety Checkbox */}
-            <label className="flex items-start gap-3 p-3 bg-rose-50/70 border border-rose-200/90 rounded-2xl cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={categoryDeleteDoubleChecked}
-                onChange={(e) => setCategoryDeleteDoubleChecked(e.target.checked)}
-                className="w-4 h-4 mt-0.5 text-rose-600 rounded border-rose-300 focus:ring-rose-500 cursor-pointer"
-              />
-              <span className="text-xs font-semibold text-rose-900 leading-snug">
-                আমি ডাবল চেক করেছি এবং নিশ্চিত যে আমি "{categoryToDelete}" ক্যাটাগরিটি মুছে ফেলতে চাই।
-              </span>
-            </label>
-
-            {/* Action Buttons */}
-            <div className="flex items-center justify-end gap-2 pt-2">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-[1px] animate-in fade-in">
+          <div className="bg-white rounded-2xl p-5 shadow-lg border border-slate-200 w-full max-w-sm space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-bold text-slate-900 text-sm">
+                ক্যাটাগরি ডিলিট করবেন?
+              </h3>
               <button
                 type="button"
                 onClick={() => {
                   setCategoryToDelete(null);
                   setCategoryDeleteDoubleChecked(false);
                 }}
-                className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl border border-slate-200 transition-colors"
+                className="p-1 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer"
+                aria-label="Close"
               >
-                না, বাতিল করুন (Cancel)
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 p-2.5 bg-slate-50 rounded-xl border border-slate-100">
+              <span className="font-semibold text-slate-900 text-sm truncate">
+                {categoryToDelete}
+              </span>
+              <span className="text-[11px] text-slate-500 font-mono tabular-nums shrink-0">
+                {linkedProductsForCategoryToDelete} টি পণ্য
+              </span>
+            </div>
+
+            <p className="text-xs text-slate-500 leading-relaxed">
+              {linkedProductsForCategoryToDelete > 0
+                ? 'ক্যাটাগরি তালিকা থেকে মুছে যাবে, তবে পণ্যগুলো অক্ষত থাকবে।'
+                : 'ক্যাটাগরি তালিকা থেকে স্থায়ীভাবে মুছে যাবে।'}
+            </p>
+
+            <label className="flex items-center gap-2.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={categoryDeleteDoubleChecked}
+                onChange={(e) => setCategoryDeleteDoubleChecked(e.target.checked)}
+                className="w-4 h-4 text-rose-600 rounded border-slate-300 focus:ring-rose-500 cursor-pointer shrink-0"
+              />
+              <span className="text-xs font-medium text-slate-700">
+                আমি নিশ্চিতভাবে ডিলিট করতে চাই
+              </span>
+            </label>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setCategoryToDelete(null);
+                  setCategoryDeleteDoubleChecked(false);
+                }}
+                className="px-3.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg border border-slate-200 transition-colors cursor-pointer"
+              >
+                বাতিল
               </button>
               <button
                 type="button"
                 disabled={!categoryDeleteDoubleChecked}
                 onClick={handleConfirmDeleteCategory}
-                className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 disabled:opacity-40 disabled:cursor-not-allowed rounded-xl transition-colors shadow-xs flex items-center gap-1.5"
+                className="px-3.5 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                <span>ক্যাটাগরি ডিলিট করুন</span>
+                <span>ডিলিট</span>
               </button>
             </div>
           </div>
@@ -1183,101 +1171,76 @@ export const ProductsScreen: React.FC = () => {
 
       {/* DOUBLE CHECK PRODUCT DELETION MODAL */}
       {productToDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-white rounded-3xl p-6 shadow-2xl border border-rose-100 w-full max-w-md space-y-4">
-            <div className="flex items-center gap-3 pb-3 border-b border-slate-100">
-              <div className="w-10 h-10 rounded-2xl bg-rose-50 border border-rose-200/80 flex items-center justify-center text-rose-600 shrink-0">
-                <ShieldAlert className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="font-bold text-slate-900 text-sm sm:text-base">
-                  Double Check: Delete Product?
-                </h3>
-                <p className="text-xs text-slate-400">
-                  পণ্য ডিলিট করার ডাবল-চেক নিশ্চিতকরণ
-                </p>
-              </div>
-            </div>
-
-            {/* Product Summary Card */}
-            <div className="p-3 bg-slate-50 rounded-2xl border border-slate-200/80 flex items-center gap-3">
-              <ProductThumb
-                iconType={productToDelete.iconType}
-                name={productToDelete.name}
-                category={productToDelete.category}
-                color={productToDelete.color}
-                size="md"
-              />
-              <div className="min-w-0 flex-1">
-                <h4 className="font-bold text-slate-900 text-sm truncate">{productToDelete.name}</h4>
-                <div className="flex items-center gap-2 mt-1 text-[11px] text-slate-500">
-                  <span className="bg-white border border-slate-200 px-1.5 py-0.5 rounded-md font-semibold">
-                    {productToDelete.category}
-                  </span>
-                  <span>SKU: {productToDelete.sku}</span>
-                </div>
-                <div className="flex items-center gap-3 mt-1 text-xs">
-                  <span className="text-slate-500">
-                    Stock:{' '}
-                    <strong className="text-slate-800 font-mono">
-                      {productToDelete.stock} {productToDelete.unit || 'Pcs'}
-                    </strong>
-                  </span>
-                  <span className="text-slate-500">
-                    Price:{' '}
-                    <strong className="text-blue-600 font-mono">
-                      {storeInfo.currency} {productToDelete.price}
-                    </strong>
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <div className="p-3 bg-amber-50 border border-amber-200 rounded-2xl text-xs text-amber-900 space-y-1">
-              <p className="font-bold flex items-center gap-1.5 text-amber-900">
-                <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                <span>স্থায়ী ডিলিট সতর্কতা:</span>
-              </p>
-              <p className="text-[11px] text-amber-800 leading-relaxed">
-                পণ্যটি মুছে ফেললে তা স্টোর ক্যাটালগ ও পিওএস স্ক্রিন থেকে স্থায়ীভাবে মুছে যাবে। পূর্বের বিক্রয় রশিদ এবং হিসাব সংরক্ষিত থাকবে।
-              </p>
-            </div>
-
-            {/* Double Check Safety Checkbox */}
-            <label className="flex items-start gap-3 p-3 bg-rose-50/70 border border-rose-200/90 rounded-2xl cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={productDeleteDoubleChecked}
-                onChange={(e) => setProductDeleteDoubleChecked(e.target.checked)}
-                className="w-4 h-4 mt-0.5 text-rose-600 rounded border-rose-300 focus:ring-rose-500 cursor-pointer"
-              />
-              <span className="text-xs font-semibold text-rose-900 leading-snug">
-                আমি ডাবল-চেক করেছি এবং নিশ্চিত যে আমি{' '}
-                <span className="font-bold underline">"{productToDelete.name}"</span> পণ্যটি স্থায়ীভাবে
-                মুছে ফেলতে চাই।
-              </span>
-            </label>
-
-            {/* Actions */}
-            <div className="flex items-center justify-end gap-2 pt-2">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-[1px] animate-in fade-in">
+          <div className="bg-white rounded-2xl p-5 shadow-lg border border-slate-200 w-full max-w-sm space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-bold text-slate-900 text-sm">
+                পণ্য ডিলিট করবেন?
+              </h3>
               <button
                 type="button"
                 onClick={() => {
                   setProductToDelete(null);
                   setProductDeleteDoubleChecked(false);
                 }}
-                className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl border border-slate-200 transition-colors"
+                className="p-1 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer"
+                aria-label="Close"
               >
-                না, বাতিল করুন (Cancel)
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-3 p-2.5 bg-slate-50 rounded-xl border border-slate-100">
+              <ProductThumb
+                iconType={productToDelete.iconType}
+                name={productToDelete.name}
+                category={productToDelete.category}
+                color={productToDelete.color}
+                size="sm"
+              />
+              <div className="min-w-0 flex-1">
+                <p className="font-semibold text-slate-900 text-sm truncate">{productToDelete.name}</p>
+                <p className="text-[11px] text-slate-500 font-mono tabular-nums mt-0.5 truncate">
+                  {productToDelete.stock} {productToDelete.unit || 'Pcs'} · {storeInfo.currency}{productToDelete.price}
+                </p>
+              </div>
+            </div>
+
+            <p className="text-xs text-slate-500 leading-relaxed">
+              ক্যাটালগ ও POS থেকে স্থায়ীভাবে মুছে যাবে। পূর্বের বিক্রয় রশিদ সংরক্ষিত থাকবে।
+            </p>
+
+            <label className="flex items-center gap-2.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={productDeleteDoubleChecked}
+                onChange={(e) => setProductDeleteDoubleChecked(e.target.checked)}
+                className="w-4 h-4 text-rose-600 rounded border-slate-300 focus:ring-rose-500 cursor-pointer shrink-0"
+              />
+              <span className="text-xs font-medium text-slate-700">
+                আমি নিশ্চিতভাবে ডিলিট করতে চাই
+              </span>
+            </label>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setProductToDelete(null);
+                  setProductDeleteDoubleChecked(false);
+                }}
+                className="px-3.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg border border-slate-200 transition-colors cursor-pointer"
+              >
+                বাতিল
               </button>
               <button
                 type="button"
                 disabled={!productDeleteDoubleChecked}
                 onClick={handleConfirmDeleteProduct}
-                className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 disabled:opacity-40 disabled:cursor-not-allowed rounded-xl transition-colors shadow-xs flex items-center gap-1.5"
+                className="px-3.5 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                <span>পণ্য ডিলিট করুন (Confirm Delete)</span>
+                <span>ডিলিট</span>
               </button>
             </div>
           </div>

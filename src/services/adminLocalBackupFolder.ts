@@ -177,6 +177,8 @@ async function queryPermission(handle: any): Promise<'granted' | 'prompt' | 'den
 
 async function requestPermission(handle: any): Promise<boolean> {
   try {
+    const current = await queryPermission(handle);
+    if (current === 'granted') return true;
     if (typeof handle?.requestPermission === 'function') {
       const result = await handle.requestPermission({ mode: 'readwrite' });
       return result === 'granted';
@@ -268,7 +270,10 @@ export async function pickAdminBackupFolder(): Promise<{
       id: 'shoppos-admin-backups',
       mode: 'readwrite',
     });
-    const perm = await requestPermission(handle);
+    let perm = await queryPermission(handle);
+    if (perm !== 'granted') {
+      perm = (await requestPermission(handle)) ? 'granted' : 'prompt';
+    }
     const folderName = handle.name || 'Backup Folder';
     const meta = { folderName, lastSyncedAt: readMeta().lastSyncedAt };
     await saveHandle(handle);
@@ -276,7 +281,7 @@ export async function pickAdminBackupFolder(): Promise<{
     return {
       state: {
         supported: true,
-        permissionState: perm ? 'connected' : 'needs_permission',
+        permissionState: perm === 'granted' ? 'connected' : 'needs_permission',
         folderName,
         lastSyncedAt: meta.lastSyncedAt,
         lastError: null,

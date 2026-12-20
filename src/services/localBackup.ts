@@ -218,7 +218,10 @@ function openBackupDb(): Promise<IDBDatabase> {
   });
 }
 
+const handleCache = new Map<string, StoredHandleRecord | null>();
+
 async function saveDirectoryHandleRecord(record: StoredHandleRecord): Promise<void> {
+  handleCache.set(record.scope, record);
   const db = await openBackupDb();
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(IDB_STORE, 'readwrite');
@@ -232,6 +235,9 @@ async function saveDirectoryHandleRecord(record: StoredHandleRecord): Promise<vo
 
 async function getDirectoryHandleRecord(scope?: string): Promise<StoredHandleRecord | null> {
   const cleanScope = (scope || '').trim() || getActiveOfflineScope();
+  if (handleCache.has(cleanScope)) {
+    return handleCache.get(cleanScope) || null;
+  }
   try {
     const db = await openBackupDb();
     const record = await new Promise<StoredHandleRecord | null>((resolve, reject) => {
@@ -242,7 +248,9 @@ async function getDirectoryHandleRecord(scope?: string): Promise<StoredHandleRec
       req.onerror = () => reject(req.error || new Error('Failed to read directory handle'));
     });
     db.close();
-    return record;
+    const resolved = record || null;
+    handleCache.set(cleanScope, resolved);
+    return resolved;
   } catch {
     return null;
   }
@@ -250,6 +258,7 @@ async function getDirectoryHandleRecord(scope?: string): Promise<StoredHandleRec
 
 async function deleteDirectoryHandleRecord(scope?: string): Promise<void> {
   const cleanScope = (scope || '').trim() || getActiveOfflineScope();
+  handleCache.delete(cleanScope);
   try {
     const db = await openBackupDb();
     await new Promise<void>((resolve, reject) => {
@@ -933,10 +942,14 @@ export async function reauthorizeBackupFolder(
   }
 
   try {
-    const perm =
-      typeof record.handle.requestPermission === 'function'
-        ? await record.handle.requestPermission({ mode: 'readwrite' })
+    let perm: string =
+      typeof record.handle.queryPermission === 'function'
+        ? await record.handle.queryPermission({ mode: 'readwrite' })
         : 'granted';
+
+    if (perm !== 'granted' && typeof record.handle.requestPermission === 'function') {
+      perm = await record.handle.requestPermission({ mode: 'readwrite' });
+    }
 
     if (perm !== 'granted') {
       emitBackupChanged(scope);

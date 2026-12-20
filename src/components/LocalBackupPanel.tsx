@@ -131,10 +131,15 @@ export const LocalBackupPanel: React.FC = () => {
   useEffect(() => {
     loadLocal();
     loadCloud();
+    const onFocus = () => {
+      loadLocal();
+    };
+    window.addEventListener('focus', onFocus);
     const unsubLocal = subscribeToLocalBackupChanges(loadLocal);
     const unsubBackup = subscribeToRealtimeEvent('BACKUP_UPDATED', loadCloud);
     const unsubFail = subscribeToRealtimeEvent('BACKUP_FAILED', loadCloud);
     return () => {
+      window.removeEventListener('focus', onFocus);
       unsubLocal();
       unsubBackup();
       unsubFail();
@@ -434,15 +439,25 @@ export const LocalBackupPanel: React.FC = () => {
             </label>
 
             {perm === 'needs_permission' ? (
-              <button
-                type="button"
-                onClick={handleReauth}
-                disabled={Boolean(busy)}
-                className="inline-flex items-center gap-1 text-amber-700 font-semibold hover:underline cursor-pointer whitespace-nowrap"
-              >
-                <ShieldCheck className="w-3.5 h-3.5" />
-                <span>Allow Folder</span>
-              </button>
+              <div className="inline-flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleReauth}
+                  disabled={Boolean(busy)}
+                  className="inline-flex items-center gap-1 text-amber-700 font-semibold hover:underline cursor-pointer whitespace-nowrap"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>Allow Folder</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDisconnectFolder}
+                  className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                  title="Disconnect"
+                >
+                  <FolderX className="w-3.5 h-3.5" />
+                </button>
+              </div>
             ) : localState?.supported && perm !== 'iframe_blocked' ? (
               <div className="inline-flex items-center gap-2">
                 <button
@@ -509,6 +524,12 @@ export const LocalBackupPanel: React.FC = () => {
           </div>
         )}
       </div>
+
+      {target === 'local' && perm === 'needs_permission' && (
+        <div className="px-5 py-2 text-[11px] text-amber-700 bg-amber-50/60">
+          Chrome-এ একবার &ldquo;Allow on every visit&rdquo; সিলেক্ট করলে আর বারবার অনুমতি চাইবে না। Cloud ব্যাকআপ অনুমতি ছাড়াই চলে।
+        </div>
+      )}
 
       {/* History */}
       <div>

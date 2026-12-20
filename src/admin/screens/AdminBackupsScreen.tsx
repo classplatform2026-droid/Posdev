@@ -21,7 +21,6 @@ import {
   AdminLocalFolderState,
   getAdminLocalFolderState,
   pickAdminBackupFolder,
-  grantAdminBackupFolderPermission,
   clearAdminBackupFolder,
   syncDateFolderToAdminLocal,
   syncAllFoldersToAdminLocal,
@@ -243,9 +242,14 @@ export const AdminBackupsScreen: React.FC<AdminBackupsScreenProps> = ({
         }
       }
     };
+    const onFocus = () => {
+      getAdminLocalFolderState().then(setLocalFolder).catch(() => {});
+    };
+    window.addEventListener('focus', onFocus);
     const u1 = subscribeToRealtimeEvent('BACKUP_UPDATED', refresh);
     const u2 = subscribeToRealtimeEvent('BACKUP_FAILED', () => refresh());
     return () => {
+      window.removeEventListener('focus', onFocus);
       u1();
       u2();
     };
@@ -330,20 +334,13 @@ export const AdminBackupsScreen: React.FC<AdminBackupsScreenProps> = ({
     if (busy) return;
     setBusy('sync-folder');
     try {
-      if (localFolder.permissionState === 'needs_permission') {
-        const granted = await grantAdminBackupFolderPermission();
-        setLocalFolder(granted);
-        if (granted.permissionState !== 'connected') {
-          onShowToast?.(granted.lastError || 'Permission denied.', 'danger');
-          return;
-        }
-      }
       const dateKeys = folders.filter((f) => f.successCount > 0).map((f) => f.dateKey);
       const res = await syncAllFoldersToAdminLocal(dateKeys, settings.retentionDays || 7, true);
+      const updated = await getAdminLocalFolderState();
+      setLocalFolder(updated);
       if (res.ok) {
-        setLocalFolder(await getAdminLocalFolderState());
         onShowToast?.(
-          `Saved ${res.foldersSynced} folder(s) (${res.filesWritten} files) to ${localFolder.folderName || 'folder'}`,
+          `Saved ${res.foldersSynced} folder(s) (${res.filesWritten} files) to ${updated.folderName || 'folder'}`,
           'success'
         );
       } else {
@@ -368,14 +365,18 @@ export const AdminBackupsScreen: React.FC<AdminBackupsScreenProps> = ({
       const res = await api.adminRunBackup({ all: true });
       const sum = res?.summary;
       let localNote = '';
-      if (sum?.dateKey && localFolderRef.current.permissionState === 'connected') {
-        const synced = await syncDateFolderToAdminLocal(sum.dateKey, {
-          retentionDays: settings.retentionDays || 7,
-          promptPermission: false,
-        });
-        if (synced.ok) {
-          localNote = ` → ${localFolderRef.current.folderName}`;
-          getAdminLocalFolderState().then(setLocalFolder).catch(() => {});
+      if (sum?.dateKey && localFolderRef.current.folderName) {
+        const liveState = await getAdminLocalFolderState();
+        setLocalFolder(liveState);
+        if (liveState.permissionState === 'connected') {
+          const synced = await syncDateFolderToAdminLocal(sum.dateKey, {
+            retentionDays: settings.retentionDays || 7,
+            promptPermission: false,
+          });
+          if (synced.ok) {
+            localNote = ` → ${liveState.folderName}`;
+            getAdminLocalFolderState().then(setLocalFolder).catch(() => {});
+          }
         }
       }
       onShowToast?.(
@@ -398,11 +399,15 @@ export const AdminBackupsScreen: React.FC<AdminBackupsScreenProps> = ({
       const res = await api.adminRunBackup({ storeId });
       const bkp = res?.backup;
       let localNote = '';
-      if (bkp?._id && bkp?.dateKey && localFolderRef.current.permissionState === 'connected') {
-        const saved = await syncSingleShopBackupToAdminLocal(bkp._id, bkp.dateKey, storeName, storeId);
-        if (saved.ok) {
-          localNote = ` → ${localFolderRef.current.folderName}`;
-          getAdminLocalFolderState().then(setLocalFolder).catch(() => {});
+      if (bkp?._id && bkp?.dateKey && localFolderRef.current.folderName) {
+        const liveState = await getAdminLocalFolderState();
+        setLocalFolder(liveState);
+        if (liveState.permissionState === 'connected') {
+          const saved = await syncSingleShopBackupToAdminLocal(bkp._id, bkp.dateKey, storeName, storeId);
+          if (saved.ok) {
+            localNote = ` → ${liveState.folderName}`;
+            getAdminLocalFolderState().then(setLocalFolder).catch(() => {});
+          }
         }
       }
       onShowToast?.(`Backed up ${storeName}${localNote}`, 'success');
@@ -721,6 +726,11 @@ export const AdminBackupsScreen: React.FC<AdminBackupsScreenProps> = ({
                 {localFolder.folderName || 'Not selected'}
               </span>
             </div>
+            {localFolder.permissionState === 'needs_permission' && !localFolder.lastError && (
+              <p className="text-[11px] text-amber-700 mt-0.5">
+                সার্ভার ব্যাকআপ অনুমতি ছাড়াই চলছে। পিসির ফোল্ডারের জন্য Chrome-এ &ldquo;Allow on every visit&rdquo; সিলেক্ট করুন।
+              </p>
+            )}
             {localFolder.lastError && (
               <p className="text-[11px] text-rose-600 mt-0.5">{localFolder.lastError}</p>
             )}
@@ -776,6 +786,15 @@ export const AdminBackupsScreen: React.FC<AdminBackupsScreenProps> = ({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer disabled:opacity-50 whitespace-nowrap"
               >
                 <span>Change</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleDisconnectFolder}
+                disabled={Boolean(busy)}
+                title="Disconnect folder"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer disabled:opacity-50"
+              >
+                <X className="w-4 h-4" />
               </button>
             </>
           ) : (
