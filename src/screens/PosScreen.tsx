@@ -38,6 +38,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
     cart,
     addToCart,
     updateCartQuantity,
+    setCartQuantity,
     updateCartItemPrice,
     removeFromCart,
     clearCart,
@@ -86,6 +87,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
   // Cart-only Price Override Modal
   const [editingCartItem, setEditingCartItem] = useState<CartItem | null>(null);
   const [tempCartPrice, setTempCartPrice] = useState('');
+  const [tempCartQty, setTempCartQty] = useState('1');
 
   // Live Scanned Product Confirmation Popup State
   const [pendingScan, setPendingScan] = useState<{
@@ -161,14 +163,20 @@ export const PosScreen: React.FC<PosScreenProps> = ({
     const activePrice = typeof item.customPrice === 'number' ? item.customPrice : item.product.price;
     setEditingCartItem(item);
     setTempCartPrice(activePrice.toString());
+    setTempCartQty(item.quantity.toString());
   };
 
   const handleSaveCartPriceEdit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingCartItem) return;
-    const parsed = parseFloat(tempCartPrice);
-    if (!Number.isNaN(parsed) && parsed >= 0) {
-      updateCartItemPrice(editingCartItem.product.id, parsed);
+    const parsedPrice = parseFloat(tempCartPrice);
+    if (!Number.isNaN(parsedPrice) && parsedPrice >= 0) {
+      updateCartItemPrice(editingCartItem.product.id, parsedPrice);
+    }
+    const parsedQty = parseFloat(tempCartQty);
+    if (!Number.isNaN(parsedQty) && parsedQty > 0) {
+      const clampedQty = Math.min(editingCartItem.product.stock, parsedQty);
+      setCartQuantity(editingCartItem.product.id, clampedQty);
     }
     setEditingCartItem(null);
   };
@@ -1017,13 +1025,79 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                 </div>
               </div>
 
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-bold text-slate-700">
+                    পরিমাণ ({editingCartItem.product.unit || 'Pcs'}) *
+                  </label>
+                  <span className="text-[11px] text-slate-500 font-mono">
+                    স্টক: {editingCartItem.product.stock}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const cur = parseFloat(tempCartQty) || editingCartItem.quantity;
+                      const next = Math.max(1, cur - 1);
+                      setTempCartQty(next.toString());
+                    }}
+                    disabled={(parseFloat(tempCartQty) || 0) <= 1}
+                    aria-label="পরিমাণ কমান"
+                    className="w-10 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-40 text-slate-700 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                  >
+                    <Minus className="w-4 h-4" />
+                  </button>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0.01"
+                    max={editingCartItem.product.stock}
+                    required
+                    onFocus={(e) => e.target.select()}
+                    value={tempCartQty}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      if (raw === '') {
+                        setTempCartQty('');
+                        return;
+                      }
+                      const num = parseFloat(raw);
+                      if (!Number.isNaN(num) && num > editingCartItem.product.stock) {
+                        setTempCartQty(editingCartItem.product.stock.toString());
+                        return;
+                      }
+                      setTempCartQty(raw);
+                    }}
+                    className="flex-1 min-w-0 px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-center text-sm font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const cur = parseFloat(tempCartQty) || 0;
+                      const next = Math.min(editingCartItem.product.stock, cur + 1);
+                      setTempCartQty(next.toString());
+                    }}
+                    disabled={(parseFloat(tempCartQty) || 0) >= editingCartItem.product.stock}
+                    aria-label="পরিমাণ বাড়ান"
+                    className="w-10 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-40 text-slate-700 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                  >
+                    <Plus className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
               <div className="flex items-center justify-between p-2.5 bg-slate-50 border border-slate-200/80 rounded-xl text-xs">
                 <span className="text-slate-600 font-semibold">
-                  মোট ({editingCartItem.quantity} {editingCartItem.product.unit || 'Pcs'})
+                  মোট ({Math.max(0, Math.min(editingCartItem.product.stock, parseFloat(tempCartQty) || 0))}{' '}
+                  {editingCartItem.product.unit || 'Pcs'})
                 </span>
                 <span className="font-mono font-black text-slate-900 text-sm">
                   {storeInfo.currency}{' '}
-                  {((Math.max(0, parseFloat(tempCartPrice) || 0)) * editingCartItem.quantity).toLocaleString()}
+                  {(
+                    Math.max(0, parseFloat(tempCartPrice) || 0) *
+                    Math.max(0, Math.min(editingCartItem.product.stock, parseFloat(tempCartQty) || 0))
+                  ).toLocaleString()}
                 </span>
               </div>
 

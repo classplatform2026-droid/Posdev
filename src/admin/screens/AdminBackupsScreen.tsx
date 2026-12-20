@@ -608,71 +608,6 @@ export const AdminBackupsScreen: React.FC<AdminBackupsScreenProps> = ({
             </select>
           </div>
 
-          {localFolder.permissionState === 'connected' && localFolder.folderName ? (
-            <div className="inline-flex items-center bg-emerald-50/80 border border-emerald-200/80 rounded-lg text-xs overflow-hidden">
-              <button
-                type="button"
-                onClick={handleSelectFolder}
-                disabled={Boolean(busy)}
-                title="Change backup folder"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-emerald-800 hover:bg-emerald-100/70 font-semibold cursor-pointer disabled:opacity-50 max-w-[160px]"
-              >
-                <FolderOpen className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">{localFolder.folderName}</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleSyncLocalFolder}
-                disabled={Boolean(busy)}
-                title="Sync all folders to disk"
-                className="px-2 py-1.5 border-l border-emerald-200/80 text-emerald-700 hover:bg-emerald-100/70 cursor-pointer disabled:opacity-50"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${busy === 'sync-folder' ? 'animate-spin' : ''}`} />
-              </button>
-              <button
-                type="button"
-                onClick={handleDisconnectFolder}
-                disabled={Boolean(busy)}
-                title="Disconnect folder"
-                className="px-1.5 py-1.5 border-l border-emerald-200/80 text-emerald-700 hover:bg-rose-50 hover:text-rose-600 cursor-pointer disabled:opacity-50"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          ) : localFolder.permissionState === 'needs_permission' && localFolder.folderName ? (
-            <div className="inline-flex items-center bg-amber-50 border border-amber-200 rounded-lg text-xs overflow-hidden">
-              <button
-                type="button"
-                onClick={handleSyncLocalFolder}
-                disabled={Boolean(busy)}
-                title="Grant folder access & sync"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-amber-800 hover:bg-amber-100/70 font-semibold cursor-pointer disabled:opacity-50 max-w-[170px]"
-              >
-                <Folder className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">{localFolder.folderName}</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleSelectFolder}
-                disabled={Boolean(busy)}
-                title="Change folder"
-                className="px-2 py-1.5 border-l border-amber-200 text-amber-700 hover:bg-amber-100/70 text-[11px] font-medium cursor-pointer disabled:opacity-50"
-              >
-                Change
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={handleSelectFolder}
-              disabled={Boolean(busy)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 border border-slate-200/80 text-slate-700 rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap"
-            >
-              <FolderOpen className="w-3.5 h-3.5" />
-              <span>{busy === 'pick-folder' ? 'Selecting...' : 'Select Folder'}</span>
-            </button>
-          )}
-
           <input
             ref={fileInputRef}
             type="file"
@@ -753,6 +688,107 @@ export const AdminBackupsScreen: React.FC<AdminBackupsScreenProps> = ({
           <div className="mt-1.5 text-2xl font-bold text-slate-900 font-mono tabular-nums">
             {formatBytes(summary.totalSizeBytes)}
           </div>
+        </div>
+      </div>
+
+      {/* Local Backup Folder Bar */}
+      <div className="bg-white border border-slate-200/80 rounded-xl px-4 sm:px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div
+            className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+              localFolder.permissionState === 'connected'
+                ? 'bg-emerald-50 text-emerald-600'
+                : localFolder.permissionState === 'needs_permission'
+                ? 'bg-amber-50 text-amber-600'
+                : 'bg-slate-100 text-slate-600'
+            }`}
+          >
+            {localFolder.permissionState === 'connected' ? (
+              <FolderOpen className="w-4 h-4" />
+            ) : (
+              <Folder className="w-4 h-4" />
+            )}
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-xs font-semibold text-slate-900">Backup Folder</span>
+              <span aria-hidden="true" className="text-slate-300">·</span>
+              <span
+                className={`text-xs font-mono truncate ${
+                  localFolder.folderName ? 'text-slate-800 font-medium' : 'text-slate-400'
+                }`}
+              >
+                {localFolder.folderName || 'Not selected'}
+              </span>
+            </div>
+            {localFolder.lastError && (
+              <p className="text-[11px] text-rose-600 mt-0.5">{localFolder.lastError}</p>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {localFolder.permissionState === 'connected' && localFolder.folderName ? (
+            <>
+              <button
+                type="button"
+                onClick={handleSyncLocalFolder}
+                disabled={Boolean(busy)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${busy === 'sync-folder' ? 'animate-spin' : ''}`} />
+                <span>Sync</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleSelectFolder}
+                disabled={Boolean(busy)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              >
+                <FolderOpen className="w-3.5 h-3.5" />
+                <span>Change Folder</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleDisconnectFolder}
+                disabled={Boolean(busy)}
+                title="Disconnect folder"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer disabled:opacity-50"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </>
+          ) : localFolder.permissionState === 'needs_permission' && localFolder.folderName ? (
+            <>
+              <button
+                type="button"
+                onClick={handleSyncLocalFolder}
+                disabled={Boolean(busy)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              >
+                <FolderOpen className="w-3.5 h-3.5" />
+                <span>Allow Access</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleSelectFolder}
+                disabled={Boolean(busy)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              >
+                <span>Change</span>
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={handleSelectFolder}
+              disabled={Boolean(busy)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+            >
+              <FolderOpen className="w-3.5 h-3.5" />
+              <span>{busy === 'pick-folder' ? 'Selecting...' : 'Select Folder'}</span>
+            </button>
+          )}
         </div>
       </div>
 
